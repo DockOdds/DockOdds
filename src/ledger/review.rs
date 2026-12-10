@@ -1,0 +1,274 @@
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Europe::London;
+use rusqlite::{Connection, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    calculator::{Mode, pence},
+    server::{Error, Result, Shared},
+    store::{self, Row},
+};
+
+use super::Bet;
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Settlement {
+    net_pence: i64,
+    date: NaiveDate,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    withdrawals: Vec<Withdrawal>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Venue {
+    Bookmaker,
+    Exchange,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Withdrawal {
+    venue: Venue,
+    amount_pence: i64,
+    withdrawn_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+pub struct Settle {
+    net: f64,
+    bookmaker_withdrawal: Option<f64>,
+    exchange_withdrawal: Option<f64>,
+}
+
+pub async fn settle(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Settle>,
+) -> Result<StatusCode> {
+    let net = net_amount(input.net)?;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut bet = find(&tx, &id)?;
+    let withdrawals = planned_withdrawals(&bet, &input)?;
+    if let Some(previous) = &bet.settlement {
+        if previous.net_pence == net && same_plan(&previous.withdrawals, &withdrawals) {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        return Err(Error(StatusCode::CONFLICT, "This bet is already settled."));
+    }
+    bet.settlement = Some(Settlement {
+        net_pence: net,
+        date: Utc::now().with_timezone(&London).date_naive(),
+        withdrawals,
+    });
+    store::put(&tx, "bet", &id, &bet)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn planned_withdrawals(bet: &Bet, input: &Settle) -> Result<Vec<Withdrawal>> {
+    [
+        (Venue::Bookmaker, input.bookmaker_withdrawal),
+        (Venue::Exchange, input.exchange_withdrawal),
+    ]
+    .into_iter()
+    .filter_map(|(venue, amount)| {
+        amount
+            .filter(|amount| *amount != 0.0)
+            .map(|amount| (venue, amount))
+    })
+    .map(|(venue, amount)| {
+        if !(0.01..=10_000_000.0).contains(&amount) || account(bet, venue).is_none() {
+            return Err(Error::bad(
+                "Enter a positive amount for each withdrawal and choose a recorded venue.",
+            ));
+        }
+        Ok(Withdrawal {
+            venue,
+            amount_pence: pence(amount),
+            withdrawn_at: None,
+        })
+    })
+    .collect()
+}
+
+fn account(bet: &Bet, venue: Venue) -> Option<&str> {
+    let id = match venue {
+        Venue::Bookmaker => Some(bet.book.as_str()),
+        Venue::Exchange => bet.exchange.as_deref(),
+    };
+    id.filter(|id| !id.trim().is_empty())
+}
+
+fn net_amount(net: f64) -> Result<i64> {
+    if !(-10_000_000.0..=10_000_000.0).contains(&net) {
+        return Err(Error::bad(
+            "Enter the actual net profit or loss for both bets combined.",
+        ));
+    }
+    Ok(pence(net))
+}
+
+fn same_plan(a: &[Withdrawal], b: &[Withdrawal]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a.venue == b.venue && a.amount_pence == b.amount_pence)
+}
+
+pub async fn withdraw(
+    State(app): State<Shared>,
+    Path((id, venue)): Path<(String, Venue)>,
+) -> Result<StatusCode> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut bet = find(&tx, &id)?;
+    let entry = bet
+        .settlement
+        .as_mut()
+        .and_then(|settled| {
+            settled
+                .withdrawals
+                .iter_mut()
+                .find(|entry| entry.venue == venue)
+        })
+        .ok_or(Error(
+            StatusCode::NOT_FOUND,
+            "This withdrawal is not in the bet log.",
+        ))?;
+    if entry.withdrawn_at.is_none() {
+        entry.withdrawn_at = Some(Utc::now());
+        store::put(&tx, "bet", &id, &bet)?;
+    }
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn find(db: &Connection, id: &str) -> Result<Bet> {
+    let bet: Bet =
+        store::get(db, "bet", id)?.ok_or(Error(StatusCode::NOT_FOUND, "Bet not found."))?;
+    if bet.archived || bet.mode == Mode::Manual {
+        return Err(Error::bad("Choose an active matched bet."));
+    }
+    Ok(bet)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Rollup {
+    net_pence: i64,
+    count: usize,
+}
+
+#[derive(Deserialize)]
+struct CompactHistory {
+    native: Rollup,
+    legacy: Rollup,
+}
+
+#[derive(Serialize)]
+struct WithdrawalRow {
+    bet_id: String,
+    event: String,
+    account: String,
+    date: NaiveDate,
+    #[serde(flatten)]
+    withdrawal: Withdrawal,
+}
+
+#[derive(Serialize, Default)]
+pub struct Report {
+    open: Vec<Row<Bet>>,
+    recent_settled: Vec<Row<Bet>>,
+    withdrawals: Vec<WithdrawalRow>,
+    withdrawn: Vec<WithdrawalRow>,
+    realised_pence: i64,
+    open_expected_pence: i64,
+    pending_withdrawal_pence: i64,
+    compacted_count: usize,
+}
+
+pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction()?;
+    let mut report = Report::default();
+    if let Some(history) = store::get::<CompactHistory>(&tx, "ledger", "compacted")? {
+        report.realised_pence = history
+            .native
+            .net_pence
+            .saturating_add(history.legacy.net_pence);
+        report.compacted_count = history.native.count.saturating_add(history.legacy.count);
+    }
+    let mut bets = store::list::<Bet>(&tx, "bet")?;
+    bets.retain(|row| !row.value.archived);
+    bets.sort_by_key(|row| std::cmp::Reverse(row.value.logged_at));
+    for row in bets {
+        report.add(row);
+    }
+    report.recent_settled.sort_by_key(|row| {
+        let date = row
+            .value
+            .settlement
+            .as_ref()
+            .map(|entry| entry.date)
+            .unwrap_or_else(|| row.value.logged_at.with_timezone(&London).date_naive());
+        std::cmp::Reverse((date, row.value.logged_at))
+    });
+    report.recent_settled.truncate(100);
+    report
+        .withdrawals
+        .sort_by_key(|row| std::cmp::Reverse(row.date));
+    report
+        .withdrawn
+        .sort_by_key(|row| std::cmp::Reverse(row.withdrawal.withdrawn_at));
+    report.withdrawn.truncate(100);
+    Ok(Json(report))
+}
+
+impl Report {
+    fn add(&mut self, row: Row<Bet>) {
+        if let Some(settled) = &row.value.settlement {
+            self.realised_pence = self.realised_pence.saturating_add(settled.net_pence);
+            for withdrawal in &settled.withdrawals {
+                self.add_withdrawal(&row, settled.date, withdrawal);
+            }
+            self.recent_settled.push(row);
+        } else if row.value.mode == Mode::Manual {
+            self.realised_pence = self
+                .realised_pence
+                .saturating_add(row.value.expected_pence.unwrap_or(0));
+            self.recent_settled.push(row);
+        } else {
+            self.open_expected_pence = self
+                .open_expected_pence
+                .saturating_add(row.value.expected_pence.unwrap_or(0));
+            self.open.push(row);
+        }
+    }
+
+    fn add_withdrawal(&mut self, row: &Row<Bet>, date: NaiveDate, withdrawal: &Withdrawal) {
+        let Some(account) = account(&row.value, withdrawal.venue) else {
+            return;
+        };
+        let entry = WithdrawalRow {
+            bet_id: row.id.clone(),
+            event: row.value.event.clone(),
+            account: account.into(),
+            date,
+            withdrawal: withdrawal.clone(),
+        };
+        if withdrawal.withdrawn_at.is_some() {
+            self.withdrawn.push(entry);
+        } else {
+            self.pending_withdrawal_pence = self
+                .pending_withdrawal_pence
+                .saturating_add(withdrawal.amount_pence);
+            self.withdrawals.push(entry);
+        }
+    }
+}

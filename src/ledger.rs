@@ -1,3 +1,7 @@
+pub mod review;
+
+use std::collections::BTreeMap;
+
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use chrono_tz::Europe::London;
@@ -42,13 +46,9 @@ pub struct Bet {
     #[serde(default)]
     task_title: Option<String>,
     #[serde(default)]
-    settlement: Option<Settlement>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Settlement {
-    net_pence: i64,
-    date: chrono::NaiveDate,
+    settlement: Option<review::Settlement>,
+    #[serde(flatten)]
+    details: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +125,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
         offer_id: task.as_ref().and_then(|task| task.plan.offer_id.clone()),
         task_title: task.map(|task| task.title),
         settlement: None,
+        details: BTreeMap::new(),
     };
     store::put(&tx, "bet", &input.id, &bet)?;
     tx.commit()?;

@@ -36,6 +36,10 @@ def seed():
     os.setgid(10001)
     os.setuid(10001)
     rows = [
+        ("ledger", "compacted", {
+            "native": {"net_pence": 300, "count": 1},
+            "legacy": {"net_pence": -100, "count": 1},
+        }),
         ("book", "coral", {"name": "Coral", "feed": "coral", "status": "known"}),
         ("book", "other", {"name": "Other Book", "feed": "other", "status": "known"}),
         ("book", "expired", {"name": "Expired Book", "feed": "expired", "status": "known"}),

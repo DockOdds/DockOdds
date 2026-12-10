@@ -117,11 +117,34 @@ request "$base/api/tasks" | jq -e 'length == 1' >/dev/null
 request -d "$bet" "$base/api/bets" | jq -e '.already_logged == false and .expected_pence > 0' >/dev/null
 request -d "$bet" "$base/api/bets" | jq -e '.already_logged == true' >/dev/null
 request "$base/api/tasks" | jq -e 'length == 0' >/dev/null
+bet_url="$base/api/bets/00000000000000000000000000000001"
+request "$base/api/ledger" | jq -e '.realised_pence == 200 and .compacted_count == 2 and (.open | length) == 1' >/dev/null
+settlement='{"net":-2.35,"bookmaker_withdrawal":12.5,"exchange_withdrawal":4}'
+test "$(status -X PUT -d '{"net":-2.35,"bookmaker_withdrawal":-1}' "$bet_url/settlement")" = 400
+request -X PUT -d "$settlement" "$bet_url/settlement" >/dev/null
+request -X PUT -d "$settlement" "$bet_url/settlement" >/dev/null
+test "$(status -X PUT -d '{"net":0}' "$bet_url/settlement")" = 409
+request "$base/api/ledger" | jq -e '
+    (.open | length) == 0 and .realised_pence == -35 and .open_expected_pence == 0
+    and (.recent_settled | length) == 1 and .pending_withdrawal_pence == 1650
+    and ([.withdrawals[].account] | sort) == ["coral", "smarkets"]
+' >/dev/null
+request -X PUT "$bet_url/withdrawals/bookmaker" >/dev/null
+request -X PUT "$bet_url/withdrawals/bookmaker" >/dev/null
+request -X PUT -d "$settlement" "$bet_url/settlement" >/dev/null
+request "$base/api/ledger" | jq -e '
+    .realised_pence == -35 and .pending_withdrawal_pence == 400
+    and .withdrawals[0].account == "smarkets"
+    and .withdrawn[0].account == "coral" and .withdrawn[0].withdrawn_at != null
+' >/dev/null
 
 docker restart "$name" >/dev/null
 wait_for_app
 login
 request "$base/api/bets" | jq -e 'length == 1 and .[0].value.offer_id == "offer-1"' >/dev/null
+request "$base/api/ledger" | jq -e '
+    .realised_pence == -35 and .pending_withdrawal_pence == 400 and (.withdrawn | length) == 1
+' >/dev/null
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null

@@ -70,6 +70,12 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/bets", get(ledger::list).post(ledger::log))
+        .route("/api/ledger", get(ledger::review::report))
+        .route("/api/bets/{id}/settlement", put(ledger::review::settle))
+        .route(
+            "/api/bets/{id}/withdrawals/{venue}",
+            put(ledger::review::withdraw),
+        )
         .route("/api/matches", post(odds::list))
         .route("/api/matches/select", post(odds::select))
         .route("/api/matches/refresh", post(odds::refresh::prepare))

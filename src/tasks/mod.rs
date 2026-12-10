@@ -97,8 +97,11 @@ impl Details {
 
     pub fn can_match_football(&self) -> bool {
         let text = match &self.offer {
-            Some(offer) => format!("{} {} {}", self.task.title, offer.title, offer.terms),
-            None => self.task.title.clone(),
+            Some(offer) => format!(
+                "{} {} {} {}",
+                self.task.title, self.task.note, offer.title, offer.terms
+            ),
+            None => format!("{} {}", self.task.title, self.task.note),
         }
         .to_lowercase()
         .replace('-', " ");

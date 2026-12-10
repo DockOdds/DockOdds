@@ -18,14 +18,14 @@ def firm(key, market, price, updated, size=None):
     }
 
 
-def fixture(key, size, age_hours=0, back=3.1):
+def fixture(key, size, age_hours=0, back=3.1, book="coral", back_age_hours=0):
     return {
         "id": key,
         "home_team": "Home",
         "away_team": key.capitalize(),
         "commence_time": (NOW + timedelta(hours=2)).isoformat(),
         "bookmakers": [
-            firm("coral", "h2h", back, NOW),
+            firm(book, "h2h", back, NOW - timedelta(hours=back_age_hours)),
             firm("smarkets", "h2h_lay", 3.2, NOW - timedelta(hours=age_hours), size),
         ],
     }
@@ -38,6 +38,7 @@ def seed():
     rows = [
         ("book", "coral", {"name": "Coral", "feed": "coral", "status": "known"}),
         ("book", "other", {"name": "Other Book", "feed": "other", "status": "known"}),
+        ("book", "expired", {"name": "Expired Book", "feed": "expired", "status": "known"}),
         ("offer", "offer-1", {
             "title": "Test offer", "book": "coral", "terms": "Back odds of at least 3.0.",
             "confirmed": True, "expiry": (NOW + timedelta(days=1)).date().isoformat(),
@@ -54,6 +55,12 @@ def seed():
                 fixture("ready", 25), fixture("old", 25, age_hours=7), fixture("thin", 2),
                 fixture("unknown", None), fixture("short", 40, back=2.5),
             ],
+        }),
+        ("odds", "soccer_epl/other/smarkets", {
+            "fetched_at": NOW.isoformat(), "events": [fixture("second", 40, book="other")],
+        }),
+        ("odds", "soccer_epl/expired/smarkets", {
+            "fetched_at": NOW.isoformat(), "events": [fixture("stale-back", 40, book="expired", back_age_hours=7)],
         }),
     ]
     with sqlite3.connect("/data/matchedbetter.sqlite") as db:

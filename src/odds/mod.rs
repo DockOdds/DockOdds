@@ -1,3 +1,4 @@
+pub mod availability;
 mod cache;
 mod providers;
 mod rank;

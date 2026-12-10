@@ -52,6 +52,32 @@ pub fn rank(saved: &Saved, search: &Search, feed: &Feed, now: DateTime<Utc>) -> 
     matches
 }
 
+pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Utc>) -> usize {
+    saved
+        .snapshot
+        .events
+        .iter()
+        .filter(|event| {
+            if event.commence_time <= now
+                || event.id.is_empty()
+                || event.id.len() > 128
+                || event.away_team.is_empty()
+            {
+                return false;
+            }
+            let Some(back) = market(event, &feed.back, "h2h") else {
+                return false;
+            };
+            back.1.outcomes.iter().any(|outcome| {
+                (1.0 < outcome.price && outcome.price <= 10_000.0)
+                    && quote_time(outcome, back).is_some_and(|time| {
+                        quote_status(saved, Some((time, time)), Some(0.0), now) == Status::Ready
+                    })
+            })
+        })
+        .count()
+}
+
 fn eligible(event: &Event, search: &Search, now: DateTime<Utc>) -> bool {
     let start = event.commence_time;
     !event.id.is_empty()

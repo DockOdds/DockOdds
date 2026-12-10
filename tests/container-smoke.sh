@@ -64,6 +64,20 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
 login
+request "$base/api/books/availability?league=soccer_epl" |
+    jq -e '.provider == "the_odds_api" and
+           ([.books[] | select(.fixtures > 0) | .book] | sort) == ["coral", "other"]' >/dev/null
+request "$base/api/books/availability?league=soccer_efl_champ" |
+    jq -e 'all(.books[]; .fixtures == 0)' >/dev/null
+request -d '{"book":"other","league":"soccer_epl"}' "$base/api/matches" |
+    jq -e '(.matches | map(.fixture.id)) == ["second"]' >/dev/null
+link='{"related_to":"other","league":"soccer_epl","provider":"the_odds_api"}'
+test "$(status -X PUT -d "$link" "$base/api/books/coral/link")" = 204
+request "$base/api/books" | jq -e 'any(.[]; .id == "coral" and .value.related_to == "other")' >/dev/null
+test "$(status -X PUT -d "$(jq '.provider = "oddspapi"' <<< "$link")" "$base/api/books/coral/link")" = 409
+test "$(status -X PUT -d "$(jq '.related_to = "expired"' <<< "$link")" "$base/api/books/coral/link")" = 400
+test "$(status -X PUT -d "$(jq '.related_to = "coral"' <<< "$link")" "$base/api/books/other/link")" = 400
+test "$(status -X PUT -d "$(jq '.related_to = null' <<< "$link")" "$base/api/books/coral/link")" = 204
 request "$base/api/tasks" | jq -e '.[0].value.offer.terms == "Back odds of at least 3.0."' >/dev/null
 request -X PUT -d '{"key":"synthetic-only"}' "$base/api/settings/keys/the_odds_api" >/dev/null
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null

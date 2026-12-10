@@ -40,6 +40,7 @@ pub struct Book {
 pub struct Summary {
     pub name: String,
     pub feed: String,
+    pub related_to: Option<String>,
 }
 
 pub fn active(db: &Connection, id: &str) -> Result<Book> {
@@ -89,21 +90,48 @@ fn blocked(books: &[Row<Book>], include_linked: bool) -> HashSet<&str> {
 
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Summary>>>> {
     let db = app.store.open()?;
-    let books = store::list::<Book>(&db, "book")?;
-    let blocked = blocked(&books, settings::read(&db)?.share_linked_blocks);
+    Ok(Json(
+        visible(&db)?
+            .into_iter()
+            .map(|row| Row {
+                id: row.id,
+                value: Summary {
+                    name: row.value.name,
+                    feed: row.value.feed,
+                    related_to: row.value.related_to,
+                },
+            })
+            .collect(),
+    ))
+}
+
+pub fn visible(db: &Connection) -> Result<Vec<Row<Book>>> {
+    let books = store::list::<Book>(db, "book")?;
+    let blocked = blocked(&books, settings::read(db)?.share_linked_blocks);
     let mut visible: Vec<_> = books
         .iter()
         .filter(|row| !blocked.contains(row.id.as_str()))
         .map(|row| Row {
             id: row.id.clone(),
-            value: Summary {
-                name: row.value.name.clone(),
-                feed: row.value.feed.clone(),
-            },
+            value: row.value.clone(),
         })
         .collect();
     visible.sort_by_key(|row| row.value.name.to_lowercase());
-    Ok(Json(visible))
+    Ok(visible)
+}
+
+pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result<()> {
+    let mut book = active(db, id)?;
+    let mut next = related_to.clone();
+    let mut visited = HashSet::from([id.to_owned()]);
+    while let Some(parent) = next {
+        if !visited.insert(parent.clone()) {
+            return Err(Error::bad("That link would create a loop."));
+        }
+        next = store::get::<Book>(db, "book", &parent)?.and_then(|book| book.related_to);
+    }
+    book.related_to = related_to;
+    store::put(db, "book", id, &book)
 }
 
 #[derive(Deserialize)]

@@ -2,6 +2,7 @@ mod auth;
 mod books;
 mod calculator;
 mod football;
+mod ledger;
 mod secret_cli;
 mod secrets;
 mod server;

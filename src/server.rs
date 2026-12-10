@@ -10,7 +10,9 @@ use axum::{
 };
 use serde_json::json;
 
-use crate::{auth::Auth, books, calculator, secrets::Secrets, settings, store::Store, tasks};
+use crate::{
+    auth::Auth, books, calculator, ledger, secrets::Secrets, settings, store::Store, tasks,
+};
 
 pub struct App {
     pub store: Store,
@@ -64,6 +66,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/calculate", post(calculator::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/{id}", delete(tasks::remove))
+        .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/settings", get(settings::show).put(settings::save))
         .route(
             "/api/settings/keys/{source}",

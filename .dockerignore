@@ -1,0 +1,12 @@
+*
+!Cargo.toml
+!Cargo.lock
+!docker/
+!docker/Dockerfile
+!docker/healthcheck.rs
+!src/
+!src/**/*.rs
+!web/
+!web/*.js
+!web/index.html
+!web/app.css

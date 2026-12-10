@@ -1,0 +1,22 @@
+services:
+  matchedbetter:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    ports:
+      - "127.0.0.1:${MB_WEB_PORT:-8080}:8080"
+    environment:
+      APP_SECURE_COOKIE: ${APP_SECURE_COOKIE:-false}
+      APP_LOCAL_SETTINGS_DIR: /local-settings
+      ODDS_MONTHLY_LIMIT: ${ODDS_MONTHLY_LIMIT:-500}
+      ODDSPAPI_MONTHLY_LIMIT: ${ODDSPAPI_MONTHLY_LIMIT:-250}
+    volumes:
+      - matchedbetter-data:/data
+      - "${MB_LOCAL_SETTINGS_DIR:-./local-settings}:/local-settings:ro"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+volumes:
+  matchedbetter-data:

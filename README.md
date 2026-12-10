@@ -23,12 +23,14 @@ docker compose run --rm matchedbetter secret set oddspapi-api-key
 
 To enable password-free access from the Docker host, add `-f compose.yaml -f docker/compose.local.yaml` to your existing Compose command. Open http://127.0.0.1:18081 on that host. The regular port still accepts a workspace password or the configured gateway token.
 
-1. In **Settings**, pick the odds provider and exchange, then add a bookmaker. The Odds API uses the bookmaker's feed key. OddsPapi covers the Premier League with supported bookmakers. Manual entry works without a key.
+1. In **Settings**, pick the odds provider and exchange. In **Bookies**, add or edit bookmakers, filter by current saved back odds, and preview matches for one bookmaker at a time. The Odds API uses the bookmaker's feed key. OddsPapi covers the Premier League with supported bookmakers. Manual entry works without a key.
 2. Open a **To-do** or choose a bookmaker and league in **Matches**. Comparing and selecting saved matches reads SQLite. **Use match** fills prices when both quotes are current and the exchange reports enough liquidity. For other selectable fixtures, check the prices and size yourself and enter the prices manually.
 3. **Refresh odds** shows the scope, estimated cost and last known balance before asking for confirmation. The app limits spending with ODDS_MONTHLY_LIMIT and ODDSPAPI_MONTHLY_LIMIT.
 4. After both bets are placed, **Log bet** writes the bet and completes the linked to-do in one transaction.
 
 The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The current screens cover manual to-dos, matching, settings and the latest 100 unarchived bets. Refreshes are initiated from the matcher.
+
+The bookmaker list comes from the workspace's SQLite database. Coverage and match previews read saved odds from the provider selected in Settings. A confirmed refresh fetches odds for the selected bookmaker, exchange and league. Bookie links group saved records while preserving each bookmaker's prices and to-do requirements.
 
 ## Code map
 

@@ -10,8 +10,9 @@
 <body>
   <header class="top">
     <div class="bar">
-      <a class="wordmark" href="#matches">DockOdds</a>
+      <a class="wordmark" href="#bookies">DockOdds</a>
       <nav id="nav" aria-label="Workspace" hidden>
+        <a href="#bookies">Bookies</a>
         <a href="#matches">Matches</a>
         <a href="#tasks">To-dos</a>
         <a href="#history">Bet log</a>
@@ -44,7 +45,57 @@
     <div id="workspace" hidden>
       <p class="notice" id="app-status" role="status"></p>
 
-      <section id="matches" data-page>
+      <section id="bookies" data-page>
+        <header class="page-title">
+          <h1>Bookies</h1>
+          <p id="bookies-provider"></p>
+        </header>
+        <div class="columns bookies-columns">
+          <section class="panel">
+            <h2>Bookmaker list</h2>
+            <label>League <select id="bookies-league"></select></label>
+            <label>Search bookies <input id="bookies-search" type="search" placeholder="Bookmaker name"></label>
+            <label class="check"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
+            <ul class="rows" id="bookies-list"></ul>
+            <p class="notice" id="bookies-status" role="status"></p>
+          </section>
+          <div class="stack">
+            <section class="panel" id="bookie-detail" hidden>
+              <div class="bookie-heading">
+                <div>
+                  <h2 id="bookie-name"></h2>
+                  <p class="muted" id="bookie-coverage"></p>
+                </div>
+                <button class="small" id="bookie-edit" type="button">Edit bookie</button>
+              </div>
+              <form id="book-link-form" method="post">
+                <label>Linked bookie <select id="bookie-link"></select></label>
+                <small>Link choices have current saved back odds for the selected league and provider.</small>
+                <button class="small" type="submit" id="save-book-link">Save link</button>
+              </form>
+              <p class="notice" id="bookie-incoming-links"></p>
+              <p class="notice" id="bookie-link-status" role="status"></p>
+              <h3>Saved matches</h3>
+              <ul class="rows" id="bookie-matches"></ul>
+              <p class="notice" id="bookie-match-status" role="status"></p>
+              <button class="primary" id="bookie-open-matcher" type="button">Open matcher</button>
+            </section>
+            <details class="panel bookie-editor" id="book-editor">
+              <summary>Add or edit a bookie</summary>
+              <form id="book-form" method="post">
+                <label>Bookmaker <select id="settings-book"></select></label>
+                <label>Name <input id="book-name" maxlength="100" required></label>
+                <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false"></label>
+                <small>Leave the feed key blank for manual odds.</small>
+                <button class="primary">Save bookmaker</button>
+              </form>
+              <p class="notice" id="book-status" role="status"></p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="matches" data-page hidden>
         <header class="page-title">
           <h1>Odds matcher</h1>
           <p id="matcher-source"></p>
@@ -187,17 +238,6 @@
               <p class="notice" id="key-status" role="status"></p>
             </section>
           </div>
-          <section class="panel">
-            <h2>Bookmakers</h2>
-            <form id="book-form" method="post">
-              <label>Choose a bookmaker <select id="settings-book"></select></label>
-              <label>Name <input id="book-name" maxlength="100" required></label>
-              <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false"></label>
-              <small>Leave the feed key blank for manual odds.</small>
-              <button class="primary">Save bookmaker</button>
-            </form>
-            <p class="notice" id="book-status" role="status"></p>
-          </section>
         </div>
       </section>
     </div>

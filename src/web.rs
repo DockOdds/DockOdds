@@ -29,6 +29,7 @@ pub fn routes() -> Router<Shared> {
 async fn script(Path(file): Path<String>) -> Response {
     let body = match file.as_str() {
         "app.js" => include_str!("../web/app.js"),
+        "bookies.js" => include_str!("../web/bookies.js"),
         "calculator.js" => include_str!("../web/calculator.js"),
         "matches.js" => include_str!("../web/matches.js"),
         "settings.js" => include_str!("../web/settings.js"),

@@ -61,6 +61,13 @@ export function setupMatcher({ onLogged }) {
     }
   }
 
+  function openBook(book, league) {
+    open(null);
+    $("match-book").value = book;
+    $("match-league").value = league;
+    run($("compare"), "match-status", compare);
+  }
+
   function clearMatches() {
     version += 1;
     quote = null;
@@ -131,7 +138,7 @@ export function setupMatcher({ onLogged }) {
     if (version === started) render(data);
   }));
 
-  return { configure, open };
+  return { configure, open, openBook };
 }
 
 function taskTerms(task) {

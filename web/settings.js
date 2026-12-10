@@ -1,4 +1,4 @@
-import { $, api, bookOptions, notice, number, options, run, submit } from "./ui.js";
+import { $, api, notice, number, run, submit } from "./ui.js";
 
 export function setupSettings(reload) {
   let workspace;
@@ -41,20 +41,6 @@ export function setupSettings(reload) {
     notice("key-status", "Key removed.");
   }));
 
-  function showBook() {
-    const book = workspace.books.find(row => row.id === $("settings-book").value)?.value;
-    $("book-name").value = book?.name ?? "";
-    $("book-feed").value = book?.feed ?? "";
-  }
-  $("settings-book").addEventListener("change", showBook);
-  submit("book-form", "book-status", async () => {
-    const id = $("settings-book").value;
-    const path = id ? "/api/books/" + encodeURIComponent(id) : "/api/books";
-    await api(path, id ? "PUT" : "POST", { name: $("book-name").value, feed: $("book-feed").value });
-    await reload({ resetMatcher: true });
-    notice("book-status", "Bookmaker saved.");
-  });
-
   return data => {
     workspace = data;
     const { provider, value } = data.settings;
@@ -63,8 +49,6 @@ export function setupSettings(reload) {
     $("commission").value = value.commission;
     $("default-stake").value = value.stake;
     $("linked-blocks").checked = value.share_linked_blocks;
-    options("settings-book", bookOptions(data.books), "New bookmaker", $("settings-book").value);
-    showBook();
     showKey();
   };
 }

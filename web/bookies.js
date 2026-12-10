@@ -1,0 +1,173 @@
+import {
+  $, api, bookName, bookOptions, button, dateTime, element, notice, options, providerName, submit,
+} from "./ui.js";
+
+export function setupBookies({ reload, openMatcher }) {
+  let workspace;
+  let coverage;
+  let selected = "";
+  let coverageRequest = 0;
+  let matchRequest = 0;
+
+  function league() {
+    return $("bookies-league").value;
+  }
+
+  function book() {
+    return workspace.books.find(row => row.id === selected);
+  }
+
+  function configure(data) {
+    workspace = data;
+    const current = league() || "soccer_epl";
+    options("bookies-league", data.settings.leagues, "Choose a league", current);
+    options("settings-book", bookOptions(data.books), "New bookie", $("settings-book").value);
+    showEditor();
+  }
+
+  async function load() {
+    const started = ++coverageRequest;
+    const competition = league();
+    coverage = null;
+    matchRequest += 1;
+    $("bookie-detail").hidden = true;
+    $("bookies-list").replaceChildren();
+    $("bookies-provider").textContent = providerName(workspace.settings.provider);
+    notice("bookies-status", "Checking saved odds…");
+    try {
+      const result = await api("/api/books/availability?league=" + encodeURIComponent(competition));
+      if (coverageRequest !== started) return;
+      coverage = result;
+      $("bookies-provider").textContent = providerName(result.provider) + " · saved odds";
+      draw();
+    } catch (error) {
+      if (coverageRequest === started) notice("bookies-status", error.message, true);
+    }
+  }
+
+  function draw() {
+    if (!coverage) return;
+    const query = $("bookies-search").value.trim().toLowerCase();
+    const onlyAvailable = $("bookies-available").checked;
+    const rows = workspace.books.filter(row =>
+      row.value.name.toLowerCase().includes(query) && (!onlyAvailable || fixtures(row.id) > 0)
+    ).sort((a, b) => Number(fixtures(b.id) > 0) - Number(fixtures(a.id) > 0));
+    if (!rows.some(row => row.id === selected)) {
+      selected = rows.find(row => fixtures(row.id) > 0)?.id ?? rows[0]?.id ?? "";
+    }
+    renderList(rows);
+    showBook();
+  }
+
+  function fixtures(id) {
+    return coverage.books.find(item => item.book === id)?.fixtures ?? 0;
+  }
+
+  function description(id) {
+    const available = coverage.books.find(item => item.book === id);
+    if (available?.fixtures) {
+      const count = available.fixtures;
+      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds";
+    }
+    return available?.feed ? "No current back odds" : "No feed for this provider and league";
+  }
+
+  function renderList(rows) {
+    $("bookies-list").replaceChildren(...rows.map(row => {
+      const item = element("li");
+      const pick = button(null, () => {
+        selected = row.id;
+        renderList(rows);
+        showBook();
+      }, "bookie-pick");
+      pick.setAttribute("aria-pressed", String(row.id === selected));
+      pick.append(element("strong", row.value.name), element("span", description(row.id), "muted"));
+      item.append(pick);
+      return item;
+    }));
+    const empty = workspace.books.length ? "No bookies match these filters." : "Add a bookie to get started.";
+    notice("bookies-status", rows.length ? "" : empty);
+  }
+
+  function showBook() {
+    const row = book();
+    $("bookie-detail").hidden = !row;
+    if (!row) return;
+    $("bookie-name").textContent = row.value.name;
+    $("bookie-coverage").textContent = description(row.id);
+    const links = coverage.books
+      .filter(item => item.book !== row.id && item.fixtures > 0)
+      .sort((a, b) => b.fixtures - a.fixtures || bookName(workspace, a.book).localeCompare(bookName(workspace, b.book)))
+      .slice(0, 6)
+      .map(item => [item.book, bookName(workspace, item.book)]);
+    const linked = row.value.related_to;
+    if (linked && !links.some(([id]) => id === linked)) links.push([linked, bookName(workspace, linked) + " (current link)"]);
+    options("bookie-link", links, "No linked bookie", linked ?? "");
+    const incoming = workspace.books.filter(other => other.value.related_to === row.id).map(other => other.value.name);
+    notice("bookie-incoming-links", incoming.length ? "Linked from " + incoming.join(", ") : "");
+    notice("bookie-link-status");
+    showMatches(row.id);
+  }
+
+  async function showMatches(bookId) {
+    const started = ++matchRequest;
+    $("bookie-matches").replaceChildren();
+    notice("bookie-match-status", "Loading saved matches…");
+    try {
+      const board = await api("/api/matches", "POST", { book: bookId, league: league() });
+      if (matchRequest !== started || selected !== bookId) return;
+      const rows = board.matches.slice(0, 8).map(matchPreview);
+      $("bookie-matches").replaceChildren(...rows);
+      notice("bookie-match-status", rows.length ? "" : "No saved matches meet the matcher requirements.");
+    } catch (error) {
+      if (matchRequest === started) notice("bookie-match-status", error.message, true);
+    }
+  }
+
+  function showEditor() {
+    const existing = workspace.books.find(row => row.id === $("settings-book").value)?.value;
+    $("book-name").value = existing?.name ?? "";
+    $("book-feed").value = existing?.feed ?? "";
+  }
+
+  $("bookies-league").addEventListener("change", load);
+  $("bookies-search").addEventListener("input", draw);
+  $("bookies-available").addEventListener("change", draw);
+  $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));
+  $("bookie-edit").addEventListener("click", () => {
+    $("settings-book").value = selected;
+    showEditor();
+    $("book-editor").open = true;
+    $("book-name").focus();
+  });
+  $("settings-book").addEventListener("change", showEditor);
+  submit("book-form", "book-status", async () => {
+    const id = $("settings-book").value;
+    const path = id ? "/api/books/" + encodeURIComponent(id) : "/api/books";
+    await api(path, id ? "PUT" : "POST", { name: $("book-name").value, feed: $("book-feed").value });
+    await reload({ resetMatcher: true });
+    await load();
+    notice("book-status", "Bookmaker saved.");
+  });
+  submit("book-link-form", "bookie-link-status", async () => {
+    const row = book();
+    const related_to = $("bookie-link").value || null;
+    if (!row || related_to === row.value.related_to) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/link", "PUT", {
+      related_to, league: league(), provider: coverage.provider,
+    });
+    await reload({ resetMatcher: true });
+    await load();
+    if (selected === row.id) notice("bookie-link-status", related_to ? "Bookies linked." : "Link removed.");
+  });
+  return { configure, load };
+}
+
+function matchPreview(match) {
+  const item = element("li", null, "row");
+  const detail = element("div");
+  const price = match.prices ? match.prices.back + " back / " + match.prices.lay + " lay" : "Check prices in matcher";
+  detail.append(element("strong", match.event), element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"));
+  item.append(detail, element("span", price, "amount"));
+  return item;
+}

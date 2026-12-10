@@ -1,13 +1,19 @@
+import { setupBookies } from "./bookies.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, bookName, dateTime, element, modeName, money, notice, run, submit } from "./ui.js";
 
-const pages = ["matches", "tasks", "history", "settings"];
+const pages = ["bookies", "matches", "tasks", "history", "settings"];
 let workspace;
 let access;
 
 const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }) });
+const bookies = setupBookies({ reload, openMatcher: (book, league) => {
+  location.hash = "matches";
+  matcher.openBook(book, league);
+  window.scrollTo(0, 0);
+} });
 const renderTasks = setupTasks({
   reload,
   open: task => {
@@ -22,6 +28,7 @@ async function reload({ resetMatcher = false } = {}) {
   const [books, tasks, settings] = await Promise.all([api("/api/books"), api("/api/tasks"), api("/api/settings")]);
   const first = !workspace;
   workspace = { books, tasks, settings };
+  bookies.configure(workspace);
   renderTasks(workspace);
   if (first || resetMatcher) renderSettings(workspace);
   matcher.configure(workspace, first || resetMatcher);
@@ -50,13 +57,14 @@ function showSignIn() {
 async function showPage() {
   if (!$("workspace").hidden) {
     const requested = location.hash.slice(1);
-    const page = pages.includes(requested) ? requested : "matches";
+    const page = pages.includes(requested) ? requested : "bookies";
     for (const id of pages) {
       $(id).hidden = id !== page;
       const link = $("nav").querySelector("a[href='#" + id + "']");
       if (id === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+    if (page === "bookies") await bookies.load();
     if (page === "history") {
       try {
         await renderHistory();

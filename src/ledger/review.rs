@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use chrono_tz::Europe::London;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -181,6 +181,13 @@ struct WithdrawalRow {
     withdrawal: Withdrawal,
 }
 
+#[derive(Serialize)]
+struct Month {
+    start: NaiveDate,
+    net_pence: i64,
+    entries: usize,
+}
+
 #[derive(Serialize, Default)]
 pub struct Report {
     open: Vec<Row<Bet>>,
@@ -191,18 +198,27 @@ pub struct Report {
     open_expected_pence: i64,
     pending_withdrawal_pence: i64,
     compacted_count: usize,
+    compacted_pence: i64,
+    realised_count: usize,
+    unpriced_open: usize,
+    months: Vec<Month>,
 }
 
 pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
-    let mut report = Report::default();
+    let mut report = Report {
+        months: recent_months(Utc::now().with_timezone(&London).date_naive()),
+        ..Report::default()
+    };
     if let Some(history) = store::get::<CompactHistory>(&tx, "ledger", "compacted")? {
-        report.realised_pence = history
+        report.compacted_pence = history
             .native
             .net_pence
             .saturating_add(history.legacy.net_pence);
         report.compacted_count = history.native.count.saturating_add(history.legacy.count);
+        report.realised_pence = report.compacted_pence;
+        report.realised_count = report.compacted_count;
     }
     let mut bets = store::list::<Bet>(&tx, "bet")?;
     bets.retain(|row| !row.value.archived);
@@ -233,21 +249,38 @@ pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
 impl Report {
     fn add(&mut self, row: Row<Bet>) {
         if let Some(settled) = &row.value.settlement {
-            self.realised_pence = self.realised_pence.saturating_add(settled.net_pence);
+            self.add_realised(settled.date, settled.net_pence);
             for withdrawal in &settled.withdrawals {
                 self.add_withdrawal(&row, settled.date, withdrawal);
             }
             self.recent_settled.push(row);
         } else if row.value.mode == Mode::Manual {
-            self.realised_pence = self
-                .realised_pence
-                .saturating_add(row.value.expected_pence.unwrap_or(0));
+            if let Some(amount) = row.value.expected_pence {
+                self.add_realised(
+                    row.value.logged_at.with_timezone(&London).date_naive(),
+                    amount,
+                );
+            }
             self.recent_settled.push(row);
         } else {
+            self.unpriced_open += usize::from(row.value.expected_pence.is_none());
             self.open_expected_pence = self
                 .open_expected_pence
                 .saturating_add(row.value.expected_pence.unwrap_or(0));
             self.open.push(row);
+        }
+    }
+
+    fn add_realised(&mut self, date: NaiveDate, amount: i64) {
+        self.realised_count = self.realised_count.saturating_add(1);
+        self.realised_pence = self.realised_pence.saturating_add(amount);
+        if let Some(month) = self
+            .months
+            .iter_mut()
+            .find(|month| month.start.year() == date.year() && month.start.month() == date.month())
+        {
+            month.net_pence = month.net_pence.saturating_add(amount);
+            month.entries += 1;
         }
     }
 
@@ -271,4 +304,17 @@ impl Report {
             self.withdrawals.push(entry);
         }
     }
+}
+
+fn recent_months(today: NaiveDate) -> Vec<Month> {
+    let month = today.with_day(1).unwrap();
+    (0..6)
+        .rev()
+        .filter_map(|back| month.checked_sub_months(Months::new(back)))
+        .map(|start| Month {
+            start,
+            net_pence: 0,
+            entries: 0,
+        })
+        .collect()
 }

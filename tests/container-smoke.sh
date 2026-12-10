@@ -130,6 +130,8 @@ test "$(status -X PUT -d '{"net":0}' "$bet_url/settlement")" = 409
 request "$base/api/ledger" | jq -e '
     (.open | length) == 0 and .realised_pence == -35 and .open_expected_pence == 0
     and (.recent_settled | length) == 1 and .pending_withdrawal_pence == 1650
+    and .compacted_pence == 200 and .realised_count == 3
+    and (.months | length) == 6 and (.months | map(.net_pence) | add) == -235
     and ([.withdrawals[].account] | sort) == ["coral", "smarkets"]
 ' >/dev/null
 request -X PUT "$bet_url/withdrawals/bookmaker" >/dev/null

@@ -30,7 +30,7 @@ pub struct Bet {
     logged_at: DateTime<Utc>,
     expected_pence: Option<i64>,
     prices: Option<Prices>,
-    exchange: Option<Exchange>,
+    exchange: Option<String>,
     #[serde(default)]
     task_id: Option<String>,
     #[serde(default)]
@@ -118,7 +118,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
         logged_at: Utc::now(),
         expected_pence,
         prices: Some(input.prices),
-        exchange: Some(input.exchange),
+        exchange: Some(input.exchange.key().into()),
         task_id: input.task_id,
         archived: false,
         fixture: input.fixture.filter(valid_fixture),

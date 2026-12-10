@@ -1,4 +1,4 @@
-import { $, api, bookName, button, dateTime, element, modeName, money, notice, number, run, submit } from "./ui.js";
+import { $, accountName, api, bookName, button, dateTime, element, modeName, money, notice, number, run, submit } from "./ui.js";
 
 export function setupLedger(workspace) {
   let selected;
@@ -98,11 +98,6 @@ export function setupLedger(workspace) {
 
 function betPath(id) {
   return "/api/bets/" + encodeURIComponent(id);
-}
-
-function accountName(workspace, venue, account) {
-  if (venue === "bookmaker") return bookName(workspace, account);
-  return { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange" }[account] ?? account ?? "exchange";
 }
 
 function fillList(id, rows, empty) {

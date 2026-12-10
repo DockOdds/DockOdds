@@ -34,6 +34,7 @@ async fn script(Path(file): Path<String>) -> Response {
         "ledger.js" => include_str!("../web/ledger.js"),
         "matches.js" => include_str!("../web/matches.js"),
         "settings.js" => include_str!("../web/settings.js"),
+        "summaries.js" => include_str!("../web/summaries.js"),
         "tasks.js" => include_str!("../web/tasks.js"),
         "ui.js" => include_str!("../web/ui.js"),
         _ => return StatusCode::NOT_FOUND.into_response(),

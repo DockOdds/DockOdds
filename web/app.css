@@ -144,6 +144,23 @@ button.primary:hover { background: #104c3a; }
 .ledger-totals dd { margin: .2rem 0 0; font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .ledger-history, .withdrawn-log { margin-top: 1rem; }
 #ledger-older { margin: 0 0 1rem; }
+.summary-totals dd small { display: block; margin-top: .2rem; font-size: .8rem; font-weight: 500; }
+.summary-months { list-style: none; margin: 0; padding: 0; }
+.summary-month {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: .6rem;
+  padding: .45rem 0;
+  border-top: 1px solid var(--line);
+}
+.summary-bars { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+.summary-bars meter { width: 100%; height: .8rem; accent-color: var(--green); }
+.summary-bars meter:first-child { transform: scaleX(-1); }
+.summary-bars meter::-webkit-meter-bar { border: 0; background: var(--wash); }
+.summary-bars meter::-webkit-meter-optimum-value { background: var(--green); }
+.summary-bars meter:first-child::-webkit-meter-optimum-value { background: #9d242a; }
+.summary-link { display: inline-block; margin-top: .8rem; color: var(--green); }
 .result { margin: 1rem 0; padding: .85rem; background: var(--wash); border-radius: .55rem; }
 .result div { display: flex; justify-content: space-between; gap: .5rem; padding: .15rem; }
 .result dd { margin: 0; font-weight: 650; }

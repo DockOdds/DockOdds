@@ -2,13 +2,15 @@ import { setupBookies } from "./bookies.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
+import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, notice, run, submit } from "./ui.js";
 
-const pages = ["bookies", "matches", "tasks", "history", "settings"];
+const pages = ["bookies", "matches", "tasks", "history", "summaries", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
+const renderSummaries = setupSummaries(() => workspace);
 
 const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }) });
 const bookies = setupBookies({ reload, openMatcher: (book, league) => {
@@ -68,6 +70,7 @@ async function showPage() {
     }
     if (page === "bookies") await bookies.load();
     if (page === "history") await renderHistory();
+    if (page === "summaries") await renderSummaries();
   }
 }
 

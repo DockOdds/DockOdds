@@ -46,6 +46,11 @@ export function bookName(workspace, id) {
   return workspace.books.find(row => row.id === id)?.value.name ?? id;
 }
 
+export function accountName(workspace, venue, account) {
+  if (venue === "bookmaker") return bookName(workspace, account);
+  return { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange" }[account] ?? account ?? "exchange";
+}
+
 export async function api(path, method = "GET", data) {
   const headers = { "x-matched-better": "web" };
   if (data !== undefined) headers["content-type"] = "application/json";

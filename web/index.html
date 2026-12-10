@@ -16,6 +16,7 @@
         <a href="#matches">Matches</a>
         <a href="#tasks">To-dos</a>
         <a href="#history">Bet log</a>
+        <a href="#summaries">Summaries</a>
         <a href="#settings">Settings</a>
       </nav>
       <button id="logout" class="small" type="button" hidden>Sign out</button>
@@ -214,6 +215,24 @@
           <h2>Recent settlements</h2>
           <ul id="bet-list" class="rows"></ul>
         </section>
+      </section>
+
+      <section id="summaries" data-page hidden>
+        <header class="page-title"><h1>Summaries</h1></header>
+        <p class="notice" id="summary-status" role="status"></p>
+        <dl class="ledger-totals summary-totals" id="summary-totals"></dl>
+        <div class="columns">
+          <section class="panel">
+            <h2>Monthly profit and loss</h2>
+            <ul class="summary-months" id="summary-months"></ul>
+            <p class="notice" id="summary-older"></p>
+          </section>
+          <section class="panel">
+            <h2>Withdrawals by venue</h2>
+            <ul class="rows" id="summary-venues"></ul>
+            <a class="summary-link" href="#history">Open Bet log</a>
+          </section>
+        </div>
       </section>
 
       <section id="settings" data-page hidden>

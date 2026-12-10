@@ -1,8 +1,11 @@
 mod cache;
+mod providers;
 mod rank;
+pub mod refresh;
 
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::Europe::London;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +94,8 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         .or(input.mode)
         .unwrap_or_default();
     let stake = task_info
-        .map_or(input.stake, |task| task.stake)
+        .and_then(|task| task.stake)
+        .or(input.stake)
         .unwrap_or(settings.stake);
     if !valid_stake(stake) || mode == Mode::Manual {
         return Err(Error::bad(
@@ -169,6 +173,7 @@ pub struct Board {
     provider: Source,
     feed_linked: bool,
     provider_configured: bool,
+    deadline_passed: bool,
     matches: Vec<Match>,
 }
 
@@ -182,6 +187,9 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         provider: search.source,
         feed_linked: search.feed.is_some(),
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
+        deadline_passed: search
+            .deadline
+            .is_some_and(|due| due < now.with_timezone(&London).date_naive()),
         matches,
     })
 }

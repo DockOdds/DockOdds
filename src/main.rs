@@ -38,6 +38,7 @@ async fn main() -> StartupResult<()> {
         store,
         secrets,
         auth,
+        refresh: odds::refresh::Refresh::new()?,
     });
     let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(address).await?;

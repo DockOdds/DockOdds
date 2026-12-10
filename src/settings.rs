@@ -145,6 +145,7 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
             "Enter a positive stake and an exchange commission below 100%.",
         ));
     }
+    let _guard = app.refresh.guard.lock().await;
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read(&tx)?;
@@ -184,6 +185,7 @@ pub async fn save_key(
             "Enter a key of up to 4096 characters without spaces.",
         ));
     }
+    let _guard = app.refresh.guard.lock().await;
     app.secrets.save(name, Some(key))?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -195,6 +197,7 @@ pub async fn remove_key(
     let name = source
         .key_name()
         .ok_or_else(|| Error::bad("Choose an odds provider."))?;
+    let _guard = app.refresh.guard.lock().await;
     app.secrets.save(name, None)?;
     Ok(StatusCode::NO_CONTENT)
 }

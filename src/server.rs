@@ -18,6 +18,7 @@ pub struct App {
     pub store: Store,
     pub secrets: Secrets,
     pub auth: Auth,
+    pub refresh: odds::refresh::Refresh,
 }
 
 pub type Shared = Arc<App>;
@@ -69,6 +70,8 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/matches", post(odds::list))
         .route("/api/matches/select", post(odds::select))
+        .route("/api/matches/refresh", post(odds::refresh::prepare))
+        .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
         .route("/api/settings", get(settings::show).put(settings::save))
         .route(
             "/api/settings/keys/{source}",

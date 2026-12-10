@@ -1,0 +1,68 @@
+use chrono::{Duration, Utc};
+use reqwest::{Client, Response};
+
+use crate::odds::cache::{Event, Feed, Snapshot};
+use crate::server::Result;
+
+use super::{Budget, check_response, unreachable};
+
+const ORIGIN: &str = "https://api.the-odds-api.com/v4";
+
+pub async fn fetch(
+    client: &Client,
+    league: &str,
+    feed: &Feed,
+    key: &str,
+    budget: &Budget<'_>,
+) -> Result<Snapshot> {
+    if budget
+        .read()?
+        .checked_at
+        .is_none_or(|at| at <= Utc::now() - Duration::hours(6))
+    {
+        let response = client
+            .get(format!("{ORIGIN}/sports/"))
+            .header("x-api-key", key)
+            .send()
+            .await
+            .map_err(unreachable)?;
+        check_response(&response)?;
+        budget.reconcile(header_number(&response, "x-requests-remaining"), None)?;
+    }
+    budget.reserve(1)?;
+    let venues = format!("{},{}", feed.remote_back, feed.remote_lay);
+    let response = client
+        .get(format!("{ORIGIN}/sports/{league}/odds/"))
+        .header("x-api-key", key)
+        .query(&[
+            ("bookmakers", venues.as_str()),
+            ("markets", "h2h"),
+            ("oddsFormat", "decimal"),
+            ("includeBetLimits", "true"),
+        ])
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let cost =
+        header_number(&response, "x-requests-last").filter(|_| response.status().is_success());
+    budget.reconcile(
+        header_number(&response, "x-requests-remaining"),
+        cost.map(|cost| (1, cost)),
+    )?;
+    check_response(&response)?;
+
+    let mut events: Vec<Event> = response.json().await.map_err(unreachable)?;
+    for event in &mut events {
+        event
+            .bookmakers
+            .retain(|firm| firm.key == feed.back || firm.key == feed.lay);
+    }
+    Ok(Snapshot {
+        fetched_at: Utc::now(),
+        events,
+    })
+}
+
+fn header_number(response: &Response, name: &str) -> Option<u32> {
+    response.headers().get(name)?.to_str().ok()?.parse().ok()
+}

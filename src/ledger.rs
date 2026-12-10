@@ -184,17 +184,16 @@ fn check_task(input: &Log, result: &Calculation, details: &tasks::Details) -> Re
             "The bet must meet the to-do's league and odds requirements.",
         ));
     }
-    if let Some(fixture) = &input.fixture {
-        if !valid_fixture(fixture)
+    if input.fixture.as_ref().is_some_and(|fixture| {
+        !valid_fixture(fixture)
             || Some(&fixture.league) != input.league.as_ref()
             || details
                 .deadline()
                 .is_some_and(|due| fixture.starts_at.with_timezone(&London).date_naive() > due)
-        {
-            return Err(Error::bad(
-                "Choose a fixture that meets the to-do's league and deadline.",
-            ));
-        }
+    }) {
+        return Err(Error::bad(
+            "Choose a fixture that meets the to-do's league and deadline.",
+        ));
     }
     Ok(())
 }

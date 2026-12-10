@@ -50,7 +50,7 @@ pub fn active(db: &Connection, id: &str) -> Result<Book> {
         }
     }
     let book: Book = store::get(db, "book", id)?
-        .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Choose a saved bookmaker."))?;
+        .ok_or(Error(StatusCode::NOT_FOUND, "Choose a saved bookmaker."))?;
     if book.status == Status::Blocked {
         return Err(Error::bad("This bookmaker is blocked."));
     }

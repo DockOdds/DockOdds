@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+image=$1
+name="dockodds-smoke-$$-$RANDOM"
+scratch=$(mktemp -d)
+cookie="$scratch/session"
+password='Synthetic smoke test password'
+
+cleanup() {
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    docker network rm "$name" >/dev/null 2>&1 || true
+    docker volume rm "$name" >/dev/null 2>&1 || true
+    rm -f "$cookie"
+    rmdir "$scratch"
+}
+trap cleanup EXIT
+trap 'echo "Container smoke test failed at line $LINENO" >&2' ERR
+
+docker volume create "$name" >/dev/null
+docker network create --internal "$name" >/dev/null
+printf '%s\n' "$password" | docker run --rm -i --network none -v "$name:/data" "$image" secret set app-password --stdin >/dev/null
+docker run --rm -i --network none -v "$name:/data" python:3.13-alpine \
+    python - < "$(dirname "$0")/seed.py"
+docker run -d --name "$name" --network "$name" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    -e ODDS_MONTHLY_LIMIT=0 -e ODDSPAPI_MONTHLY_LIMIT=0 -v "$name:/data" "$image" >/dev/null
+address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+base="http://$address:8080"
+export NO_PROXY="$address"
+
+wait_for_app() {
+    for _ in {1..30}; do
+        if curl -fs "$base/healthz" >/dev/null; then return; fi
+        sleep 1
+    done
+    echo 'DockOdds did not become ready.' >&2
+    return 1
+}
+
+request() {
+    curl -fsS -b "$cookie" -H 'x-matched-better: web' -H 'content-type: application/json' "$@"
+}
+
+status() {
+    curl -sS -b "$cookie" -H 'x-matched-better: web' -H 'content-type: application/json' \
+        -o /dev/null -w '%{http_code}' "$@"
+}
+
+login() {
+    local body
+    body=$(jq -n --arg password "$password" '{password: $password}')
+    curl -fsS -c "$cookie" -H 'x-matched-better: web' -H 'content-type: application/json' \
+        -d "$body" "$base/api/login" >/dev/null
+}
+
+wait_for_app
+test "$(status "$base/api/settings")" = 401
+[[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
+[[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
+login
+request "$base/api/tasks" | jq -e '.[0].value.offer.terms == "Back odds of at least 3.0."' >/dev/null
+request -X PUT -d '{"key":"synthetic-only"}' "$base/api/settings/keys/the_odds_api" >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
+
+scope='{"task_id":"todo-1","league":"soccer_epl"}'
+board=$(request -d "$scope" "$base/api/matches")
+jq -e '(.matches | map(.fixture.id) | sort) == ["old", "ready"] and
+        .matches[0].prices.mode == "freebet" and .matches[0].prices.stake == 10' <<< "$board" >/dev/null
+test "$(status -d '{"task_id":"todo-1","book":"other","league":"soccer_epl"}' "$base/api/matches")" = 400
+test "$(status -d '{"task_id":"todo-1","league":"soccer_efl_champ"}' "$base/api/matches")" = 400
+
+pick() {
+    jq -n --argjson scope "$scope" --arg id "$1" '{scope: $scope, event_id: $id, selection: "Home"}'
+}
+
+request -d "$(pick old)" "$base/api/matches/select" |
+    jq -e '.status == "expired" and .prices == null' >/dev/null
+match=$(request -d "$(pick ready)" "$base/api/matches/select")
+jq -e '.status == "ready" and .available == 25 and .prices.back == 3.1' <<< "$match" >/dev/null
+request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
+    jq -e '.matches[] | select(.fixture.id == "unknown" and .status == "check_liquidity" and .prices == null)' >/dev/null
+
+estimate=$(request -d "$scope" "$base/api/matches/refresh")
+jq -e '.cost == 1 and .spent == 0 and .remaining == null' <<< "$estimate" >/dev/null
+confirmation=$(jq '{id}' <<< "$estimate")
+# A just-saved snapshot fulfils the confirmation without a provider call.
+request -d "$confirmation" "$base/api/matches/refresh/confirm" | jq -e '.matches | length == 2' >/dev/null
+test "$(status -d "$confirmation" "$base/api/matches/refresh/confirm")" = 400
+
+request -d "$(jq -c '.prices' <<< "$match")" "$base/api/calculate" | jq -e '.lay_stake > 0' >/dev/null
+bet=$(jq '{
+    id:"00000000000000000000000000000001", book:"coral", task_id:"todo-1", exchange:"smarkets",
+    league:"soccer_epl", fixture, event, selection, prices
+}' <<< "$match")
+test "$(status -d "$(jq '.book = "other"' <<< "$bet")" "$base/api/bets")" = 400
+request "$base/api/tasks" | jq -e 'length == 1' >/dev/null
+request -d "$bet" "$base/api/bets" | jq -e '.already_logged == false and .expected_pence > 0' >/dev/null
+request -d "$bet" "$base/api/bets" | jq -e '.already_logged == true' >/dev/null
+request "$base/api/tasks" | jq -e 'length == 0' >/dev/null
+
+docker restart "$name" >/dev/null
+wait_for_app
+login
+request "$base/api/bets" | jq -e 'length == 1 and .[0].value.offer_id == "offer-1"' >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
+request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
+    jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null
+echo 'Container smoke test passed.'

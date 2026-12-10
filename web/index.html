@@ -219,6 +219,16 @@
       <section id="settings" data-page hidden>
         <header class="page-title"><h1>Settings</h1></header>
         <div class="columns settings-columns">
+          <section class="panel">
+            <h2>Expected value</h2>
+            <p id="settings-expected-value" class="amount">Calculate a bet in Matches to see its expected value here.</p>
+            <p class="notice">The lower of Back wins and Lay wins is saved in Bet log.</p>
+            <div class="log">
+              <label class="check"><input id="settings-bet-placed" type="checkbox" disabled> I placed both bets and checked the offer terms.</label>
+              <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
+            </div>
+            <p class="notice" id="settings-log-status" role="status"></p>
+          </section>
           <div class="stack">
             <section class="panel">
               <h2>Odds and calculator</h2>

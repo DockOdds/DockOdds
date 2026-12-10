@@ -107,14 +107,17 @@ confirmation=$(jq '{id}' <<< "$estimate")
 request -d "$confirmation" "$base/api/matches/refresh/confirm" | jq -e '.matches | length == 2' >/dev/null
 test "$(status -d "$confirmation" "$base/api/matches/refresh/confirm")" = 400
 
-request -d "$(jq -c '.prices' <<< "$match")" "$base/api/calculate" | jq -e '.lay_stake > 0' >/dev/null
+calculation=$(request -d "$(jq -c '.prices' <<< "$match")" "$base/api/calculate")
+jq -e '.lay_stake > 0 and .expected_pence == (([.win, .lose] | min) * 100 + 0.5 | floor)' <<< "$calculation" >/dev/null
 bet=$(jq '{
     id:"00000000000000000000000000000001", book:"coral", task_id:"todo-1", exchange:"smarkets",
     league:"soccer_epl", fixture, event, selection, prices
 }' <<< "$match")
 test "$(status -d "$(jq '.book = "other"' <<< "$bet")" "$base/api/bets")" = 400
 request "$base/api/tasks" | jq -e 'length == 1' >/dev/null
-request -d "$bet" "$base/api/bets" | jq -e '.already_logged == false and .expected_pence > 0' >/dev/null
+request -d "$bet" "$base/api/bets" | jq -e --argjson saved "$calculation" '
+    .already_logged == false and .expected_pence == $saved.expected_pence
+' >/dev/null
 request -d "$bet" "$base/api/bets" | jq -e '.already_logged == true' >/dev/null
 request "$base/api/tasks" | jq -e 'length == 0' >/dev/null
 bet_url="$base/api/bets/00000000000000000000000000000001"

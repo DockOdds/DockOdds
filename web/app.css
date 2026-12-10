@@ -52,6 +52,19 @@ main { max-width: 1160px; padding: 1.7rem 1.25rem 3rem; margin: auto; }
 .stack { display: grid; gap: 1rem; }
 .sign-in { max-width: 370px; margin: 3rem auto; }
 .sign-in h1 { margin-bottom: 1rem; }
+.sign-in-guide { margin-top: 1rem; font-size: .9rem; }
+.sign-in-guide summary { font-weight: 620; }
+.sign-in-guide p { margin-top: .65rem; }
+.sign-in-guide ol { margin: .65rem 0; padding-left: 1.25rem; }
+.sign-in-guide li + li { margin-top: .5rem; }
+.sign-in-guide code {
+  display: block;
+  margin-top: .25rem;
+  padding: .4rem;
+  overflow-wrap: anywhere;
+  background: var(--wash);
+  border-radius: .3rem;
+}
 .task-context {
   display: flex;
   align-items: start;

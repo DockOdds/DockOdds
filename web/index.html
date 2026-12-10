@@ -29,6 +29,16 @@
         <button class="primary">Sign in</button>
       </form>
       <p class="notice" id="login-status" role="status"></p>
+      <details class="sign-in-guide">
+        <summary>Set up or reset your password</summary>
+        <p>DockOdds uses a password you choose for this workspace. Use at least 16 characters.</p>
+        <ol>
+          <li>Open a terminal in the DockOdds project folder.</li>
+          <li>Set your password at the hidden prompt.<code>docker compose run --rm matchedbetter secret set app-password</code></li>
+          <li>Restart DockOdds, then sign in with the new password.<code>docker compose restart matchedbetter</code></li>
+        </ol>
+        <p>If your installation uses a Compose project name or environment file, use the same options for both commands.</p>
+      </details>
     </section>
 
     <div id="workspace" hidden>

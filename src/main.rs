@@ -3,6 +3,7 @@ mod books;
 mod calculator;
 mod football;
 mod ledger;
+mod odds;
 mod secret_cli;
 mod secrets;
 mod server;

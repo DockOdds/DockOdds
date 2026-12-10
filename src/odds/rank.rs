@@ -1,0 +1,169 @@
+use chrono::{DateTime, Duration, Utc};
+use chrono_tz::Europe::London;
+use serde::Serialize;
+
+use crate::{
+    calculator::{Calculation, Prices, calculate},
+    ledger::Fixture,
+};
+
+use super::{
+    Search,
+    cache::{Event, Feed, Firm, Market, Outcome, Saved},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Ready,
+    Expired,
+    CheckLiquidity,
+    Unverified,
+}
+
+#[derive(Serialize)]
+pub struct Match {
+    pub fixture: Fixture,
+    pub event: String,
+    pub selection: String,
+    pub status: Status,
+    pub available: Option<f64>,
+    pub prices: Option<Prices>,
+    pub result: Option<Calculation>,
+}
+
+pub fn rank(saved: &Saved, search: &Search, feed: &Feed, now: DateTime<Utc>) -> Vec<Match> {
+    let mut matches: Vec<_> = saved
+        .snapshot
+        .events
+        .iter()
+        .filter(|event| eligible(event, search, now))
+        .flat_map(|event| matches_for_event(event, feed, search, saved, now))
+        .collect();
+    matches.sort_by(|a, b| {
+        let value = |item: &Match| item.result.as_ref().map(|result| result.expected_pence);
+        value(b)
+            .cmp(&value(a))
+            .then(a.fixture.starts_at.cmp(&b.fixture.starts_at))
+            .then(a.fixture.id.cmp(&b.fixture.id))
+            .then(a.selection.cmp(&b.selection))
+    });
+    matches.truncate(40);
+    matches
+}
+
+fn eligible(event: &Event, search: &Search, now: DateTime<Utc>) -> bool {
+    let start = event.commence_time;
+    !event.id.is_empty()
+        && event.id.len() <= 128
+        && !event.away_team.is_empty()
+        && start > now
+        && start <= now + Duration::hours(i64::from(search.hours))
+        && search
+            .deadline
+            .is_none_or(|due| start.with_timezone(&London).date_naive() <= due)
+}
+
+fn matches_for_event(
+    event: &Event,
+    feed: &Feed,
+    search: &Search,
+    saved: &Saved,
+    now: DateTime<Utc>,
+) -> Vec<Match> {
+    let Some((back, lay)) =
+        market(event, &feed.back, "h2h").zip(market(event, feed.lay, "h2h_lay"))
+    else {
+        return Vec::new();
+    };
+    back.1
+        .outcomes
+        .iter()
+        .filter_map(|outcome| {
+            let opposite = one(lay
+                .1
+                .outcomes
+                .iter()
+                .filter(|other| other.name == outcome.name))?;
+            one(back
+                .1
+                .outcomes
+                .iter()
+                .filter(|other| other.name == outcome.name))?;
+            let prices = Prices {
+                back: outcome.price,
+                lay: opposite.price,
+                stake: search.stake,
+                commission: search.settings.commission,
+                mode: search.mode,
+                stake_returned: search.stake_returned,
+            };
+            let result = calculate(prices).ok()?;
+            if !search.filters.allows_prices(prices, &result) {
+                return None;
+            }
+            let available = opposite.bet_limit.filter(|n| n.is_finite() && *n >= 0.0);
+            if available.is_some_and(|size| size < search.filters.required_size(&result))
+                || (search.filters.min_liquidity.is_some() && available.is_none())
+            {
+                return None;
+            }
+            let times = quote_time(outcome, back).zip(quote_time(opposite, lay));
+            let status = quote_status(saved, times, available, now);
+            Some(Match {
+                fixture: Fixture {
+                    id: event.id.clone(),
+                    league: search.league.clone(),
+                    starts_at: event.commence_time,
+                },
+                event: format!("{} v {}", event.home_team, event.away_team),
+                selection: outcome.name.clone(),
+                status,
+                available,
+                prices: (status == Status::Ready).then_some(prices),
+                result: (status == Status::Ready).then_some(result),
+            })
+        })
+        .collect()
+}
+
+fn market<'a>(event: &'a Event, venue: &str, market: &str) -> Option<(&'a Firm, &'a Market)> {
+    let firm = one(event.bookmakers.iter().filter(|firm| firm.key == venue))?;
+    let market = one(firm.markets.iter().filter(|item| item.key == market))?;
+    Some((firm, market))
+}
+
+fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
+}
+
+fn quote_time(outcome: &Outcome, (firm, market): (&Firm, &Market)) -> Option<DateTime<Utc>> {
+    outcome
+        .last_update
+        .or(market.last_update)
+        .or(firm.last_update)
+}
+
+fn quote_status(
+    saved: &Saved,
+    times: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    available: Option<f64>,
+    now: DateTime<Utc>,
+) -> Status {
+    if saved.expires_at <= now
+        || times.is_some_and(|(back, lay)| back.min(lay) <= now - Duration::hours(saved.hours))
+    {
+        return Status::Expired;
+    }
+    let clock_limit = now + Duration::minutes(1);
+    if saved.snapshot.fetched_at > clock_limit
+        || times.is_none_or(|(back, lay)| back.max(lay) > clock_limit)
+    {
+        return Status::Unverified;
+    }
+    if available.is_none() {
+        return Status::CheckLiquidity;
+    }
+    Status::Ready
+}

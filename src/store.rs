@@ -11,6 +11,12 @@ use crate::{StartupResult, server::Result};
 #[derive(Clone)]
 pub struct Store(PathBuf);
 
+#[derive(Serialize)]
+pub struct Row<T> {
+    pub id: String,
+    pub value: T,
+}
+
 impl Store {
     pub fn new(directory: &Path) -> StartupResult<Self> {
         std::fs::create_dir_all(directory)?;
@@ -52,4 +58,18 @@ pub fn put<T: Serialize>(db: &Connection, kind: &str, id: &str, value: &T) -> Re
         params![kind, id, serde_json::to_string(value)?],
     )?;
     Ok(())
+}
+
+pub fn list<T: DeserializeOwned>(db: &Connection, kind: &str) -> Result<Vec<Row<T>>> {
+    let mut statement = db.prepare("SELECT id,value FROM records WHERE kind=?1 ORDER BY id")?;
+    let records = statement.query_map([kind], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    records
+        .map(|record| {
+            let (id, json) = record?;
+            Ok(Row {
+                id,
+                value: serde_json::from_str(&json)?,
+            })
+        })
+        .collect()
 }

@@ -10,7 +10,7 @@ use axum::{
 };
 use serde_json::json;
 
-use crate::{auth::Auth, secrets::Secrets, settings, store::Store};
+use crate::{auth::Auth, books, secrets::Secrets, settings, store::Store};
 
 pub struct App {
     pub store: Store,
@@ -59,6 +59,8 @@ pub fn routes(app: Shared) -> Router {
     let private = Router::new()
         .route("/api/session", get(crate::auth::session))
         .route("/api/logout", post(crate::auth::logout))
+        .route("/api/books", get(books::list).post(books::add))
+        .route("/api/books/{id}", put(books::edit))
         .route("/api/settings", get(settings::show).put(settings::save))
         .route(
             "/api/settings/keys/{source}",

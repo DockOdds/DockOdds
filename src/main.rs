@@ -34,7 +34,8 @@ async fn main() -> StartupResult<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir.join("local-settings"));
     let secure = std::env::var("APP_SECURE_COOKIE").is_ok_and(|value| value == "true");
-    let auth = auth::Auth::new(&secrets, &local_settings, secure)?;
+    let local_address = std::env::var_os("APP_LOCAL_BIND");
+    let auth = auth::Auth::new(&secrets, &local_settings, secure, local_address.is_some())?;
     let app = Arc::new(server::App {
         store,
         secrets,
@@ -44,10 +45,30 @@ async fn main() -> StartupResult<()> {
     let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
 
-    println!("DockOdds is ready.");
-    axum::serve(listener, server::routes(app))
-        .with_graceful_shutdown(shutdown())
+    let routes = server::routes(app);
+    let primary = async {
+        axum::serve(listener, routes.clone())
+            .with_graceful_shutdown(shutdown())
+            .await
+    };
+    if let Some(address) = local_address {
+        let local = tokio::net::TcpListener::bind(
+            address.to_str().ok_or("Invalid local listener address.")?,
+        )
         .await?;
+        let local_routes = routes
+            .clone()
+            .layer(axum::middleware::from_fn(auth::local_only));
+        println!("DockOdds is ready.");
+        tokio::try_join!(primary, async {
+            axum::serve(local, local_routes)
+                .with_graceful_shutdown(shutdown())
+                .await
+        })?;
+    } else {
+        println!("DockOdds is ready.");
+        primary.await?;
+    }
     Ok(())
 }
 

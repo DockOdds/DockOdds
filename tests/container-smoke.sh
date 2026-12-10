@@ -24,6 +24,7 @@ docker run --rm -i --network none -v "$name:/data" python:3.13-alpine \
     python - < "$(dirname "$0")/seed.py"
 docker run -d --name "$name" --network "$name" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
+    -e APP_LOCAL_BIND=0.0.0.0:8081 \
     -e ODDS_MONTHLY_LIMIT=0 -e ODDSPAPI_MONTHLY_LIMIT=0 -v "$name:/data" "$image" >/dev/null
 address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
 base="http://$address:8080"
@@ -56,6 +57,10 @@ login() {
 
 wait_for_app
 test "$(status "$base/api/settings")" = 401
+local_base="http://$address:8081"
+curl -fsS -H 'Host: 127.0.0.1:18081' "$local_base/api/session" | jq -e '.local' >/dev/null
+test "$(status "$local_base/api/settings")" = 403
+test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
 login
@@ -106,4 +111,9 @@ request "$base/api/bets" | jq -e 'length == 1 and .[0].value.offer_id == "offer-
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null
+docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
+docker restart "$name" >/dev/null
+wait_for_app
+test "$(status "$base/api/settings")" = 401
+curl -fsS -H 'Host: localhost' "$local_base/api/settings" | jq -e '.value' >/dev/null
 echo 'Container smoke test passed.'

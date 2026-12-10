@@ -1,0 +1,6 @@
+services:
+  matchedbetter:
+    environment:
+      APP_LOCAL_BIND: "0.0.0.0:8081"
+    ports:
+      - "127.0.0.1:18081:8081"

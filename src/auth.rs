@@ -6,7 +6,7 @@ use std::{
 };
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
@@ -26,7 +26,7 @@ use crate::{
 const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 
 pub struct Auth {
-    password_hash: String,
+    password_hash: Option<String>,
     gateway_hash: Option<[u8; 32]>,
     secure: bool,
     sessions: Mutex<HashMap<String, Instant>>,
@@ -34,12 +34,22 @@ pub struct Auth {
 }
 
 impl Auth {
-    pub fn new(secrets: &Secrets, local_settings: &Path, secure: bool) -> StartupResult<Self> {
+    pub fn new(
+        secrets: &Secrets,
+        local_settings: &Path,
+        secure: bool,
+        local_enabled: bool,
+    ) -> StartupResult<Self> {
+        let password_hash = secrets.get("app-password")?;
+        let gateway_hash = gateway_hash(local_settings)?;
+        if password_hash.is_none() && gateway_hash.is_none() && !local_enabled {
+            return Err(
+                "Set a workspace password or enable local access before starting DockOdds.".into(),
+            );
+        }
         Ok(Self {
-            password_hash: secrets
-                .get("app-password")?
-                .ok_or("Run dockodds secret set app-password to set up sign-in.")?,
-            gateway_hash: gateway_hash(local_settings)?,
+            password_hash,
+            gateway_hash,
             secure,
             sessions: Mutex::default(),
             attempts: Mutex::default(),
@@ -82,7 +92,11 @@ impl Auth {
                 "Wait a minute, then try again.",
             ));
         }
-        if !verify_password(&self.password_hash, password) {
+        if !self
+            .password_hash
+            .as_deref()
+            .is_some_and(|hash| verify_password(hash, password))
+        {
             attempts.push_back(Instant::now());
             return Err(Error(
                 StatusCode::UNAUTHORIZED,
@@ -146,7 +160,10 @@ fn web_request(headers: &HeaderMap) -> bool {
 }
 
 pub async fn require(State(app): State<Shared>, request: Request, next: Next) -> Response {
-    if !app.auth.signed_in(request.headers()) && !app.auth.gateway(request.headers()) {
+    if request.extensions().get::<LocalAccess>().is_none()
+        && !app.auth.signed_in(request.headers())
+        && !app.auth.gateway(request.headers())
+    {
         return Error(StatusCode::UNAUTHORIZED, "Sign in to open this workspace.").into_response();
     }
     if !matches!(*request.method(), Method::GET | Method::HEAD) && !web_request(request.headers()) {
@@ -176,8 +193,30 @@ pub async fn login(
     Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
 }
 
-pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
-    Json(json!({ "gateway": app.auth.gateway(&headers) }))
+pub async fn session(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    local: Option<Extension<LocalAccess>>,
+) -> Json<Value> {
+    Json(json!({ "gateway": app.auth.gateway(&headers), "local": local.is_some() }))
+}
+
+#[derive(Clone)]
+pub struct LocalAccess;
+
+pub async fn local_only(mut request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    let local = host
+        .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
+        .is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"));
+    if !local {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    request.extensions_mut().insert(LocalAccess);
+    next.run(request).await
 }
 
 pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {

@@ -1,12 +1,14 @@
 import { setupBookies } from "./bookies.js";
+import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, bookName, dateTime, element, modeName, money, notice, run, submit } from "./ui.js";
+import { $, api, notice, run, submit } from "./ui.js";
 
 const pages = ["bookies", "matches", "tasks", "history", "settings"];
 let workspace;
 let access;
+const renderHistory = setupLedger(() => workspace);
 
 const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }) });
 const bookies = setupBookies({ reload, openMatcher: (book, league) => {
@@ -65,32 +67,8 @@ async function showPage() {
       else link.removeAttribute("aria-current");
     }
     if (page === "bookies") await bookies.load();
-    if (page === "history") {
-      try {
-        await renderHistory();
-      } catch (error) {
-        notice("history-status", error.message, true);
-      }
-    }
+    if (page === "history") await renderHistory();
   }
-}
-
-async function renderHistory() {
-  const bets = await api("/api/bets");
-  if (!workspace) return;
-  const rows = bets.map(({ value }) => {
-    const row = element("li", null, "row");
-    const details = element("div");
-    details.append(
-      element("strong", value.event),
-      element("span", [value.selection, bookName(workspace, value.book), modeName(value.mode), dateTime(value.logged_at)].filter(Boolean).join(" · "), "muted"),
-    );
-    const amount = value.settlement?.net_pence ?? value.expected_pence;
-    row.append(details, element("strong", amount == null ? "" : money(amount / 100), "amount"));
-    return row;
-  });
-  $("bet-list").replaceChildren(...rows);
-  notice("history-status", bets.length ? "" : "No bets logged yet.");
 }
 
 window.addEventListener("hashchange", showPage);

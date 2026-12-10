@@ -134,6 +134,16 @@ button.primary:hover { background: #104c3a; }
 .row span { margin-top: .15rem; font-size: .86rem; }
 .row > button, .row-actions { flex-shrink: 0; }
 .amount { font-variant-numeric: tabular-nums; }
+.ledger-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: .7rem;
+  margin: 0 0 1rem;
+}
+.ledger-totals > div { padding: .85rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--wash); }
+.ledger-totals dd { margin: .2rem 0 0; font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ledger-history, .withdrawn-log { margin-top: 1rem; }
+#ledger-older { margin: 0 0 1rem; }
 .result { margin: 1rem 0; padding: .85rem; background: var(--wash); border-radius: .55rem; }
 .result div { display: flex; justify-content: space-between; gap: .5rem; padding: .15rem; }
 .result dd { margin: 0; font-weight: 650; }

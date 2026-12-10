@@ -193,8 +193,25 @@
 
       <section id="history" data-page hidden>
         <header class="page-title"><h1>Bet log</h1></header>
-        <section class="panel">
-          <p class="notice" id="history-status" role="status"></p>
+        <p class="notice" id="history-status" role="status"></p>
+        <dl class="ledger-totals" id="ledger-totals"></dl>
+        <p class="notice" id="ledger-older"></p>
+        <div class="columns">
+          <section class="panel">
+            <h2>Open bets</h2>
+            <ul class="rows" id="open-bet-list"></ul>
+          </section>
+          <section class="panel">
+            <h2>To withdraw</h2>
+            <ul class="rows" id="withdrawal-list"></ul>
+            <details class="withdrawn-log">
+              <summary>Withdrawal log</summary>
+              <ul class="rows" id="withdrawn-list"></ul>
+            </details>
+          </section>
+        </div>
+        <section class="panel ledger-history">
+          <h2>Recent settlements</h2>
           <ul id="bet-list" class="rows"></ul>
         </section>
       </section>
@@ -242,6 +259,29 @@
       </section>
     </div>
   </main>
+
+  <dialog id="settlement-dialog" aria-labelledby="settlement-title">
+    <h2 id="settlement-title">Settle bet</h2>
+    <p id="settlement-event"></p>
+    <form id="settlement-form" method="post">
+      <label>Actual net profit or loss (£)
+        <input id="settlement-net" type="number" min="-10000000" max="10000000" step="0.01" required>
+      </label>
+      <small>Enter the combined result across both bets. Use a minus sign for a loss.</small>
+      <label id="settlement-book-label"><span id="settlement-book-caption"></span>
+        <input id="settlement-book" type="number" min="0" max="10000000" step="0.01">
+      </label>
+      <label id="settlement-exchange-label"><span id="settlement-exchange-caption"></span>
+        <input id="settlement-exchange" type="number" min="0" max="10000000" step="0.01">
+      </label>
+      <small>Leave the withdrawal amounts blank if there’s nothing to collect.</small>
+      <div class="actions">
+        <button class="primary" type="submit">Save settlement</button>
+        <button id="cancel-settlement" type="button">Cancel</button>
+      </div>
+    </form>
+    <p class="notice" id="settlement-status" role="status"></p>
+  </dialog>
 
   <dialog id="refresh-dialog" aria-labelledby="refresh-title">
     <h2 id="refresh-title">Refresh provider odds?</h2>

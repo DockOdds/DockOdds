@@ -27,8 +27,9 @@ To enable password-free access from the Docker host, add `-f compose.yaml -f doc
 2. Open a **To-do** or choose a bookmaker and league in **Matches**. Comparing and selecting saved matches reads SQLite. **Use match** fills prices when both quotes are current and the exchange reports enough liquidity. For other selectable fixtures, check the prices and size yourself and enter the prices manually.
 3. **Refresh odds** shows the scope, estimated cost and last known balance before asking for confirmation. The app limits spending with ODDS_MONTHLY_LIMIT and ODDSPAPI_MONTHLY_LIMIT.
 4. After both bets are placed, **Log bet** writes the bet and completes the linked to-do in one transaction.
+5. In **Bet log**, settle the bet with the actual combined profit or loss. Enter any amounts to withdraw from the bookmaker or exchange. Settlement removes the bet from the open list. Mark each withdrawal after collecting it.
 
-The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The current screens cover manual to-dos, matching, settings and the latest 100 unarchived bets. Refreshes are initiated from the matcher.
+The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The Bet log shows all open bets and pending withdrawals, plus up to 100 recent settlements and completed withdrawals. Total settled profit and loss includes older entries already rolled up in SQLite. Refreshes are initiated from the matcher.
 
 The bookmaker list comes from the workspace's SQLite database. Coverage and match previews read saved odds from the provider selected in Settings. A confirmed refresh fetches odds for the selected bookmaker, exchange and league. Bookie links group saved records while preserving each bookmaker's prices and to-do requirements.
 

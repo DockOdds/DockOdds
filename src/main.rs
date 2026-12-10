@@ -1,10 +1,10 @@
+mod auth;
 mod secret_cli;
 mod secrets;
+mod server;
 mod store;
 
-use std::path::PathBuf;
-
-use axum::{Router, http::StatusCode, routing::get};
+use std::{path::PathBuf, sync::Arc};
 
 type StartupResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -20,14 +20,23 @@ async fn main() -> StartupResult<()> {
     if !args.is_empty() {
         return Err("Usage: dockodds [secret status]".into());
     }
-    store::Store::new(&data_dir)?;
-
+    let store = store::Store::new(&data_dir)?;
+    let secrets = secrets::Secrets::open(&data_dir)?;
+    let local_settings = std::env::var_os("APP_LOCAL_SETTINGS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("local-settings"));
+    let secure = std::env::var("APP_SECURE_COOKIE").is_ok_and(|value| value == "true");
+    let auth = auth::Auth::new(&secrets, &local_settings, secure)?;
+    let app = Arc::new(server::App {
+        store,
+        secrets,
+        auth,
+    });
     let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let app = Router::new().route("/healthz", get(|| async { StatusCode::NO_CONTENT }));
 
     println!("DockOdds is ready.");
-    axum::serve(listener, app)
+    axum::serve(listener, server::routes(app))
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

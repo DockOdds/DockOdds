@@ -1,0 +1,192 @@
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json,
+    extract::{Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use crate::{
+    StartupResult,
+    secrets::{Secrets, verify_password},
+    server::{Error, Result, Shared},
+};
+
+const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
+
+pub struct Auth {
+    password_hash: String,
+    gateway_hash: Option<[u8; 32]>,
+    secure: bool,
+    sessions: Mutex<HashMap<String, Instant>>,
+    attempts: Mutex<VecDeque<Instant>>,
+}
+
+impl Auth {
+    pub fn new(secrets: &Secrets, local_settings: &Path, secure: bool) -> StartupResult<Self> {
+        Ok(Self {
+            password_hash: secrets
+                .get("app-password")?
+                .ok_or("Run dockodds secret set app-password to set up sign-in.")?,
+            gateway_hash: gateway_hash(local_settings)?,
+            secure,
+            sessions: Mutex::default(),
+            attempts: Mutex::default(),
+        })
+    }
+
+    fn gateway(&self, headers: &HeaderMap) -> bool {
+        let Some(expected) = self.gateway_hash else {
+            return false;
+        };
+        headers
+            .get("x-matchedbetter-lan-token")
+            .is_some_and(|token| {
+                token.len() == 64
+                    && bool::from(Sha256::digest(token.as_bytes())[..].ct_eq(&expected))
+            })
+    }
+
+    fn signed_in(&self, headers: &HeaderMap) -> bool {
+        session_cookie(headers).is_some_and(|token| {
+            self.sessions
+                .lock()
+                .unwrap()
+                .get(token)
+                .is_some_and(|expiry| *expiry > Instant::now())
+        })
+    }
+
+    fn check_password(&self, password: &str) -> Result<()> {
+        let mut attempts = self.attempts.try_lock().map_err(|_| {
+            Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Sign-in is already in progress.",
+            )
+        })?;
+        attempts.retain(|at| at.elapsed() < Duration::from_secs(60));
+        if attempts.len() >= 8 {
+            return Err(Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Wait a minute, then try again.",
+            ));
+        }
+        if !verify_password(&self.password_hash, password) {
+            attempts.push_back(Instant::now());
+            return Err(Error(
+                StatusCode::UNAUTHORIZED,
+                "Incorrect workspace password.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn start_session(&self) -> Result<String> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let now = Instant::now();
+        sessions.retain(|_, expiry| *expiry > now);
+        if sessions.len() >= 128 {
+            return Err(Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many active sessions.",
+            ));
+        }
+        let token = format!(
+            "{:032x}{:032x}",
+            rand::random::<u128>(),
+            rand::random::<u128>()
+        );
+        sessions.insert(token.clone(), now + LIFETIME);
+        Ok(self.cookie(&token, LIFETIME.as_secs()))
+    }
+
+    fn cookie(&self, token: &str, max_age: u64) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!("mb_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
+    }
+}
+
+fn gateway_hash(directory: &Path) -> StartupResult<Option<[u8; 32]>> {
+    let token = match std::fs::read_to_string(directory.join("lan-gateway-token")) {
+        Ok(token) => token,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Could not read the gateway token.".into()),
+    };
+    let token = token.trim();
+    if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Use 64 hexadecimal characters in the gateway token file.".into());
+    }
+    Ok(Some(Sha256::digest(token).into()))
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("mb_session="))
+}
+
+fn web_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-matched-better")
+        .is_some_and(|value| value == "web")
+}
+
+pub async fn require(State(app): State<Shared>, request: Request, next: Next) -> Response {
+    if !app.auth.signed_in(request.headers()) && !app.auth.gateway(request.headers()) {
+        return Error(StatusCode::UNAUTHORIZED, "Sign in to open this workspace.").into_response();
+    }
+    if !matches!(*request.method(), Method::GET | Method::HEAD) && !web_request(request.headers()) {
+        return Error(StatusCode::FORBIDDEN, "Submit changes from the workspace.").into_response();
+    }
+    next.run(request).await
+}
+
+#[derive(Deserialize)]
+pub struct Login {
+    password: String,
+}
+
+pub async fn login(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(input): Json<Login>,
+) -> Result<Response> {
+    if !web_request(&headers) {
+        return Err(Error::bad("Use the workspace sign-in form."));
+    }
+    let check = app.clone();
+    tokio::task::spawn_blocking(move || check.auth.check_password(&input.password))
+        .await
+        .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Sign-in failed."))??;
+    let cookie = app.auth.start_session()?;
+    Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
+}
+
+pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    Json(json!({ "gateway": app.auth.gateway(&headers) }))
+}
+
+pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Some(token) = session_cookie(&headers) {
+        app.auth.sessions.lock().unwrap().remove(token);
+    }
+    (
+        [(header::SET_COOKIE, app.auth.cookie("", 0))],
+        StatusCode::NO_CONTENT,
+    )
+        .into_response()
+}

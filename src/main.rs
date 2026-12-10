@@ -1,11 +1,13 @@
 mod auth;
 mod books;
 mod calculator;
+mod football;
 mod secret_cli;
 mod secrets;
 mod server;
 mod settings;
 mod store;
+mod tasks;
 
 use std::{path::PathBuf, sync::Arc};
 

@@ -17,6 +17,10 @@ pub struct Row<T> {
     pub value: T,
 }
 
+pub fn id() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
+
 impl Store {
     pub fn new(directory: &Path) -> StartupResult<Self> {
         std::fs::create_dir_all(directory)?;
@@ -72,4 +76,12 @@ pub fn list<T: DeserializeOwned>(db: &Connection, kind: &str) -> Result<Vec<Row<
             })
         })
         .collect()
+}
+
+pub fn remove(db: &Connection, kind: &str, id: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM records WHERE kind=?1 AND id=?2",
+        params![kind, id],
+    )?;
+    Ok(())
 }

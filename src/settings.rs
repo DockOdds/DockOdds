@@ -119,6 +119,7 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let value = read(&db)?;
     Ok(Json(json!({
         "value": value,
+        "leagues": crate::football::LEAGUES,
         "provider": source(&app, &db)?,
         "commission_rates": {
             "smarkets": commission(&db, value, Exchange::Smarkets)?,

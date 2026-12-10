@@ -6,11 +6,11 @@ use axum::{
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde_json::json;
 
-use crate::{auth::Auth, books, calculator, secrets::Secrets, settings, store::Store};
+use crate::{auth::Auth, books, calculator, secrets::Secrets, settings, store::Store, tasks};
 
 pub struct App {
     pub store: Store,
@@ -62,6 +62,8 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books", get(books::list).post(books::add))
         .route("/api/books/{id}", put(books::edit))
         .route("/api/calculate", post(calculator::run))
+        .route("/api/tasks", get(tasks::list).post(tasks::add))
+        .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/settings", get(settings::show).put(settings::save))
         .route(
             "/api/settings/keys/{source}",

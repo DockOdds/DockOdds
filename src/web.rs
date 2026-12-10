@@ -1,0 +1,44 @@
+use axum::{
+    Router,
+    extract::Path,
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+
+use crate::server::Shared;
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/app.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../web/app.css"),
+                )
+            }),
+        )
+        .route("/{module}", get(script))
+}
+
+async fn script(Path(file): Path<String>) -> Response {
+    let body = match file.as_str() {
+        "app.js" => include_str!("../web/app.js"),
+        "calculator.js" => include_str!("../web/calculator.js"),
+        "matches.js" => include_str!("../web/matches.js"),
+        "settings.js" => include_str!("../web/settings.js"),
+        "tasks.js" => include_str!("../web/tasks.js"),
+        "ui.js" => include_str!("../web/ui.js"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}

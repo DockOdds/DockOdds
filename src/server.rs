@@ -85,6 +85,7 @@ pub fn routes(app: Shared) -> Router {
     Router::new()
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/login", post(crate::auth::login))
+        .merge(crate::web::routes())
         .merge(private)
         .layer(DefaultBodyLimit::max(32 * 1024))
         .layer(middleware::from_fn(response_headers))

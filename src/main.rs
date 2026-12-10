@@ -1,9 +1,18 @@
+mod store;
+
+use std::path::PathBuf;
+
 use axum::{Router, http::StatusCode, routing::get};
 
 type StartupResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::main]
 async fn main() -> StartupResult<()> {
+    let data_dir = std::env::var_os("APP_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "data".into());
+    store::Store::new(&data_dir)?;
+
     let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
     let app = Router::new().route("/healthz", get(|| async { StatusCode::NO_CONTENT }));

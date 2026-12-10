@@ -1,0 +1,17 @@
+/target/
+/.env
+/.env.*
+!/.env.example
+/local-settings/
+/.data/
+/data/
+/secrets/
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx

@@ -1,0 +1,48 @@
+# DockOdds
+
+A Rust workspace for comparing saved football odds, calculating a back and lay bet, and keeping track of to-dos and logged bets.
+
+## Start with Docker
+
+~~~sh
+docker compose build
+docker compose run --rm matchedbetter secret set app-password
+docker compose up -d
+~~~
+
+Open http://localhost:8080. For an existing installation, use the same Compose project and environment file. The service name, data volume and SQLite filenames match the previous deployment. The port binds to loopback. Use the existing HTTPS gateway for access from another device.
+
+Set optional deployment values in your private environment file using [.env.example](.env.example) as a reference. Set provider keys in the app or with the hidden secret prompt. Keys live under /data/private on the app volume.
+
+~~~sh
+docker compose run --rm matchedbetter secret set odds-api-key
+docker compose run --rm matchedbetter secret set oddspapi-api-key
+~~~
+
+## Use the workspace
+
+1. In **Settings**, pick the odds provider and exchange, then add a bookmaker. The Odds API uses the bookmaker's feed key. OddsPapi covers the Premier League with supported bookmakers. Manual entry works without a key.
+2. Open a **To-do** or choose a bookmaker and league in **Matches**. Comparing and selecting saved matches reads SQLite. **Use match** fills prices when both quotes are current and the exchange reports enough liquidity. For other selectable fixtures, check the prices and size yourself and enter the prices manually.
+3. **Refresh odds** shows the scope, estimated cost and last known balance before asking for confirmation. The app limits spending with ODDS_MONTHLY_LIMIT and ODDSPAPI_MONTHLY_LIMIT.
+4. After both bets are placed, **Log bet** writes the bet and completes the linked to-do in one transaction.
+
+The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The current screens cover manual to-dos, matching, settings and the latest 100 unarchived bets. Refreshes are initiated from the matcher.
+
+## Code map
+
+- [src/odds](src/odds) reads snapshots, ranks eligible selections and handles confirmed refreshes.
+- [src/settings.rs](src/settings.rs) stores the exchange, stake and odds provider.
+- [src/tasks](src/tasks) holds to-do details and offer requirements. [src/ledger.rs](src/ledger.rs) records completed bets.
+- [web](web) connects the forms to the Rust API.
+- [docker](docker) contains the image and runtime health check.
+
+## Verify
+
+Run the Docker smoke test on a Linux Docker host with curl and jq installed. It seeds synthetic data and runs on an internal network.
+
+~~~sh
+cargo test --locked
+node --check web/app.js
+docker build -f docker/Dockerfile -t dockodds-test .
+bash tests/container-smoke.sh dockodds-test
+~~~

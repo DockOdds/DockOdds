@@ -6,11 +6,11 @@ use axum::{
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::json;
 
-use crate::{auth::Auth, secrets::Secrets, store::Store};
+use crate::{auth::Auth, secrets::Secrets, settings, store::Store};
 
 pub struct App {
     pub store: Store,
@@ -28,6 +28,25 @@ impl Error {
     pub fn bad(message: &'static str) -> Self {
         Self(StatusCode::BAD_REQUEST, message)
     }
+
+    fn storage() -> Self {
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The workspace data could not be loaded or saved.",
+        )
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::storage()
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(_: serde_json::Error) -> Self {
+        Self::storage()
+    }
 }
 
 impl IntoResponse for Error {
@@ -40,6 +59,11 @@ pub fn routes(app: Shared) -> Router {
     let private = Router::new()
         .route("/api/session", get(crate::auth::session))
         .route("/api/logout", post(crate::auth::logout))
+        .route("/api/settings", get(settings::show).put(settings::save))
+        .route(
+            "/api/settings/keys/{source}",
+            put(settings::save_key).delete(settings::remove_key),
+        )
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             crate::auth::require,

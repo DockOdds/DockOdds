@@ -2,6 +2,7 @@ mod auth;
 mod secret_cli;
 mod secrets;
 mod server;
+mod settings;
 mod store;
 
 use std::{path::PathBuf, sync::Arc};

@@ -1,5 +1,6 @@
 mod auth;
 mod books;
+mod calculator;
 mod secret_cli;
 mod secrets;
 mod server;

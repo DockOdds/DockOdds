@@ -42,6 +42,10 @@ export function bookOptions(books) {
   return books.map(row => [row.id, row.value.name]);
 }
 
+export function goodBookOptions(books) {
+  return bookOptions(books.filter(row => row.value.saved_category === "good"));
+}
+
 export function bookName(workspace, id) {
   return workspace.books.find(row => row.id === id)?.value.name ?? id;
 }

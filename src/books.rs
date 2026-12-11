@@ -41,6 +41,7 @@ pub struct Summary {
     pub name: String,
     pub feed: String,
     pub related_to: Option<String>,
+    pub saved_category: Category,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,7 +67,6 @@ pub struct DirectoryEntry {
     #[serde(flatten)]
     summary: Summary,
     category: Category,
-    saved_category: Category,
 }
 
 pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<DirectoryEntry>>>> {
@@ -90,9 +90,9 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
                         name: row.value.name.clone(),
                         feed: row.value.feed.clone(),
                         related_to: row.value.related_to.clone(),
+                        saved_category,
                     },
                     category,
-                    saved_category,
                 },
             }
         })
@@ -157,6 +157,7 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Summary>>>> 
                     name: row.value.name,
                     feed: row.value.feed,
                     related_to: row.value.related_to,
+                    saved_category: Category::from(&row.value.status),
                 },
             })
             .collect(),

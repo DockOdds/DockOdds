@@ -1,6 +1,6 @@
 import { setupCalculator } from "./calculator.js";
 import {
-  $, api, bookOptions, button, dateTime, element, exchangeName, money, notice,
+  $, api, bookName, goodBookOptions, button, dateTime, element, exchangeName, money, notice,
   number, options, providerName, run, submit,
 } from "./ui.js";
 
@@ -38,8 +38,8 @@ export function setupMatcher({ onLogged }) {
     task = row;
     const settings = workspace.settings;
     const value = task?.value;
-    const books = bookOptions(workspace.books);
-    if (value && !books.some(([id]) => id === value.book)) books.push([value.book, value.book]);
+    const books = goodBookOptions(workspace.books);
+    if (value && !books.some(([id]) => id === value.book)) books.push([value.book, bookName(workspace, value.book)]);
     options("match-book", books, "Choose bookmaker", value?.book);
     options("match-league", settings.leagues, "Choose league", value?.plan.league ?? "soccer_epl");
     $("match-book").disabled = Boolean(value);
@@ -65,7 +65,7 @@ export function setupMatcher({ onLogged }) {
     open(null);
     $("match-book").value = book;
     $("match-league").value = league;
-    run($("compare"), "match-status", compare);
+    if ($("match-book").value) run($("compare"), "match-status", compare);
   }
 
   function clearMatches() {

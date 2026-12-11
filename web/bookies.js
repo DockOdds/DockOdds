@@ -108,12 +108,15 @@ export function setupBookies({ reload, openMatcher }) {
     $("bookie-name").textContent = row.value.name;
     $("bookie-coverage").textContent = description(row.id);
     $("bookie-actions").hidden = row.value.category === "gubbed";
+    $("bookie-open-matcher").hidden = row.value.category !== "good";
     if (row.value.category === "gubbed") {
       matchRequest += 1;
       return;
     }
     const links = coverage.books
-      .filter(item => item.book !== row.id && item.fixtures > 0)
+      .filter(item => item.book !== row.id && item.fixtures > 0 && directory.some(
+        other => other.id === item.book && other.value.category === "good"
+      ))
       .sort((a, b) => b.fixtures - a.fixtures || bookName(workspace, a.book).localeCompare(bookName(workspace, b.book)))
       .slice(0, 6)
       .map(item => [item.book, bookName(workspace, item.book)]);

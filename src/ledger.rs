@@ -67,7 +67,7 @@ pub struct Log {
     fixture: Option<Fixture>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Logged {
     expected_pence: Option<i64>,
     already_logged: bool,
@@ -204,4 +204,171 @@ fn check_task(input: &Log, result: &Calculation, details: &tasks::Details) -> Re
 
 fn valid_fixture(fixture: &Fixture) -> bool {
     !fixture.id.is_empty() && fixture.id.len() <= 128 && league_name(&fixture.league).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        store::Store,
+        tasks::{Filters, Format, Plan, Task},
+    };
+    use chrono::TimeZone;
+    use serde_json::json;
+
+    fn sample_prices(mode: Mode, stake: f64, back: f64) -> Prices {
+        Prices {
+            back,
+            lay: back + 0.1,
+            stake,
+            commission: 2.0,
+            mode,
+            stake_returned: false,
+        }
+    }
+
+    fn seed_book_and_task(store: &Store) {
+        let db = store.open().unwrap();
+        store::put(
+            &db,
+            "book",
+            "coral",
+            &json!({ "name": "Coral", "feed": "coral", "status": "known" }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "book",
+            "other",
+            &json!({ "name": "Other", "feed": "other", "status": "known" }),
+        )
+        .unwrap();
+        let task = Task {
+            book: "coral".into(),
+            title: "Bet £10 get £10".into(),
+            mode: Mode::Qualifying,
+            stake: Some(10.0),
+            format: Format::Single,
+            note: String::new(),
+            plan: Plan {
+                league: Some("soccer_epl".into()),
+                due: chrono::NaiveDate::from_ymd_opt(2026, 12, 20),
+                offer_id: None,
+                filters: Filters {
+                    min_back: Some(2.0),
+                    max_back: None,
+                    max_liability: None,
+                    min_liquidity: None,
+                },
+                free_stake_returned: false,
+            },
+            club_id: None,
+        };
+        store::put(&db, "task", "todo-1", &task).unwrap();
+    }
+
+    #[test]
+    fn logs_bet_and_completes_task_atomically_and_handles_retries() {
+        let dir = std::env::temp_dir().join(format!("dockodds-ledger-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        seed_book_and_task(&store);
+
+        let fixture = Fixture {
+            id: "fx-1".into(),
+            league: "soccer_epl".into(),
+            starts_at: Utc.with_ymd_and_hms(2026, 12, 18, 15, 0, 0).unwrap(),
+        };
+        let input = Log {
+            id: "0000000000000000000000000000000a".into(),
+            book: "coral".into(),
+            event: "Arsenal v Chelsea".into(),
+            selection: "Arsenal".into(),
+            prices: sample_prices(Mode::Qualifying, 10.0, 2.5),
+            exchange: Exchange::Smarkets,
+            task_id: Some("todo-1".into()),
+            league: Some("soccer_epl".into()),
+            fixture: Some(fixture.clone()),
+        };
+
+        let first = record(&store, input).unwrap();
+        assert!(!first.already_logged);
+        assert!(first.expected_pence.is_some());
+        assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_none());
+
+        let retry = record(
+            &store,
+            Log {
+                id: "0000000000000000000000000000000a".into(),
+                book: "coral".into(),
+                event: "Arsenal v Chelsea".into(),
+                selection: "Arsenal".into(),
+                prices: sample_prices(Mode::Qualifying, 10.0, 2.5),
+                exchange: Exchange::Smarkets,
+                task_id: Some("todo-1".into()),
+                league: Some("soccer_epl".into()),
+                fixture: Some(fixture.clone()),
+            },
+        )
+        .unwrap();
+        assert!(retry.already_logged);
+        assert_eq!(retry.expected_pence, first.expected_pence);
+
+        let conflict = record(
+            &store,
+            Log {
+                id: "0000000000000000000000000000000a".into(),
+                book: "other".into(),
+                event: "Arsenal v Chelsea".into(),
+                selection: "Arsenal".into(),
+                prices: sample_prices(Mode::Qualifying, 10.0, 2.5),
+                exchange: Exchange::Smarkets,
+                task_id: None,
+                league: Some("soccer_epl".into()),
+                fixture: Some(fixture),
+            },
+        );
+        assert_eq!(conflict.unwrap_err().0, StatusCode::CONFLICT);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_mismatched_task_requirements_without_removing_task() {
+        let dir = std::env::temp_dir().join(format!("dockodds-ledger-check-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        seed_book_and_task(&store);
+
+        let bad_odds = Log {
+            id: "0000000000000000000000000000000b".into(),
+            book: "coral".into(),
+            event: "Arsenal v Chelsea".into(),
+            selection: "Arsenal".into(),
+            prices: sample_prices(Mode::Qualifying, 10.0, 1.5),
+            exchange: Exchange::Smarkets,
+            task_id: Some("todo-1".into()),
+            league: Some("soccer_epl".into()),
+            fixture: None,
+        };
+        assert_eq!(record(&store, bad_odds).unwrap_err().0, StatusCode::BAD_REQUEST);
+
+        let late_fixture = Log {
+            id: "0000000000000000000000000000000c".into(),
+            book: "coral".into(),
+            event: "Arsenal v Chelsea".into(),
+            selection: "Arsenal".into(),
+            prices: sample_prices(Mode::Qualifying, 10.0, 2.5),
+            exchange: Exchange::Smarkets,
+            task_id: Some("todo-1".into()),
+            league: Some("soccer_epl".into()),
+            fixture: Some(Fixture {
+                id: "late".into(),
+                league: "soccer_epl".into(),
+                starts_at: Utc.with_ymd_and_hms(2026, 12, 22, 15, 0, 0).unwrap(),
+            }),
+        };
+        assert_eq!(record(&store, late_fixture).unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_some());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

@@ -229,3 +229,49 @@ pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
     )
         .into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn extracts_session_cookie_and_checks_web_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("theme=light; mb_session=abc123; other=1"),
+        );
+        assert_eq!(session_cookie(&headers), Some("abc123"));
+        assert!(!web_request(&headers));
+
+        headers.insert("x-matched-better", HeaderValue::from_static("web"));
+        assert!(web_request(&headers));
+    }
+
+    #[test]
+    fn validates_gateway_token_file_and_header() {
+        let dir = std::env::temp_dir().join(format!("dockodds-auth-{}", crate::store::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = "a".repeat(64);
+        std::fs::write(dir.join("lan-gateway-token"), &token).unwrap();
+
+        let secrets = Secrets::open(&dir).unwrap();
+        let auth = Auth::new(&secrets, &dir, false, false).unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-matchedbetter-lan-token",
+            HeaderValue::from_str(&token).unwrap(),
+        );
+        assert!(auth.gateway(&headers));
+
+        headers.insert(
+            "x-matchedbetter-lan-token",
+            HeaderValue::from_str(&"b".repeat(64)).unwrap(),
+        );
+        assert!(!auth.gateway(&headers));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

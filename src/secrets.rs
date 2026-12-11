@@ -127,3 +127,26 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 pub fn valid_provider_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_verifies_and_enforces_password_length() {
+        assert!(hash_password("too-short").is_err());
+        let password = "a-sufficiently-long-test-password";
+        let hash = hash_password(password).unwrap();
+        assert!(verify_password(&hash, password));
+        assert!(!verify_password(&hash, "wrong-password-12345"));
+    }
+
+    #[test]
+    fn validates_provider_keys() {
+        assert!(valid_provider_key("abc123_XYZ-456"));
+        assert!(!valid_provider_key(""));
+        assert!(!valid_provider_key("has space"));
+        assert!(!valid_provider_key("line\nbreak"));
+        assert!(!valid_provider_key(&"x".repeat(4097)));
+    }
+}

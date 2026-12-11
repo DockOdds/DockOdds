@@ -1,4 +1,4 @@
-import { $, api, notice, number, run, submit } from "./ui.js";
+import { $, api, badge, notice, number, run, submit } from "./ui.js";
 
 export function setupSettings(reload) {
   let workspace;
@@ -15,7 +15,7 @@ export function setupSettings(reload) {
       },
     });
     await reload({ resetMatcher: true });
-    notice("settings-status", "Settings saved.");
+    notice("settings-status", "Settings saved.", "success");
   });
 
   function keyPath() {
@@ -25,20 +25,21 @@ export function setupSettings(reload) {
     const configured = workspace.settings.keys[$("key-provider").value];
     $("remove-key").hidden = !configured;
     $("api-key").value = "";
-    notice("key-status", configured ? "Key configured." : "No key saved.");
+    $("key-badge").replaceChildren(badge(configured ? "Configured" : "Not set", configured ? "good" : "neutral"));
+    notice("key-status", configured ? "Key saved in private store." : "No key saved for this provider.");
   }
   $("key-provider").addEventListener("change", showKey);
   submit("key-form", "key-status", async () => {
     await api(keyPath(), "PUT", { key: $("api-key").value });
     $("api-key").value = "";
     await reload({ resetMatcher: true });
-    notice("key-status", "Key saved.");
+    notice("key-status", "Key saved.", "success");
   });
   $("remove-key").addEventListener("click", () => run($("remove-key"), "key-status", async () => {
     if (!window.confirm("Remove the selected provider key?")) return;
     await api(keyPath(), "DELETE");
     await reload({ resetMatcher: true });
-    notice("key-status", "Key removed.");
+    notice("key-status", "Key removed.", "success");
   }));
 
   return data => {

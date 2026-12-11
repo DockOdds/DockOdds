@@ -2,10 +2,23 @@ export const $ = id => document.getElementById(id);
 
 const pounds = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 const ukTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" });
+const ukDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/London" });
+const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export const money = value => pounds.format(value);
 export const dateTime = value => ukTime.format(new Date(value));
 export const number = id => $(id).value === "" ? null : $(id).valueAsNumber;
+
+export function signedMoney(value) {
+  if (value > 0) return "+" + pounds.format(value);
+  return pounds.format(value);
+}
+
+export function amountClass(value) {
+  if (value > 0) return "amount positive";
+  if (value < 0) return "amount negative";
+  return "amount";
+}
 
 export const providerName = value => ({
   the_odds_api: "The Odds API", oddspapi: "OddsPapi", manual: "Manual entry",
@@ -20,6 +33,10 @@ export function element(tag, text, className) {
   return item;
 }
 
+export function badge(text, tone = "neutral") {
+  return element("span", text, "badge badge-" + tone);
+}
+
 export function button(text, action, className = "") {
   const item = element("button", text, className);
   item.type = "button";
@@ -27,9 +44,42 @@ export function button(text, action, className = "") {
   return item;
 }
 
-export function notice(id, text = "", error = false) {
-  $(id).textContent = text;
-  $(id).classList.toggle("error", error);
+export function notice(id, text = "", tone = false) {
+  const node = $(id);
+  const kind = tone === true ? "error" : (tone || "");
+  node.textContent = text;
+  node.classList.toggle("error", kind === "error");
+  node.classList.toggle("success", kind === "success");
+  node.classList.toggle("info", kind === "info");
+}
+
+export function setCountBadge(id, total) {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = total > 0 ? String(total) : "";
+  node.hidden = total <= 0;
+}
+
+export function dueBadge(isoDate) {
+  if (!isoDate) return null;
+  const today = ukDay.format(new Date());
+  if (isoDate < today) return { text: "Overdue · " + shortDate.format(new Date(isoDate + "T00:00:00Z")), tone: "bad" };
+  if (isoDate === today) return { text: "Due today", tone: "warn" };
+  return { text: "Due " + shortDate.format(new Date(isoDate + "T00:00:00Z")), tone: "neutral" };
+}
+
+export async function copyText(text, control, label = "Copy") {
+  if (!navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (control) {
+      control.textContent = "Copied";
+      window.setTimeout(() => { control.textContent = label; }, 1400);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function options(id, choices, label, selected = "") {

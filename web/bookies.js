@@ -1,6 +1,13 @@
 import {
-  $, api, bookName, bookOptions, button, dateTime, element, notice, options, providerName, submit,
+  $, api, badge, bookName, bookOptions, button, dateTime, element, notice, options,
+  providerName, setCountBadge, submit,
 } from "./ui.js";
+
+const categoryMeta = {
+  good: ["Good", "good"],
+  gubbed: ["Gubbed", "bad"],
+  prospective: ["Prospective", "warn"],
+};
 
 export function setupBookies({ reload, openMatcher }) {
   let workspace;
@@ -32,8 +39,9 @@ export function setupBookies({ reload, openMatcher }) {
     matchRequest += 1;
     $("bookie-detail").hidden = true;
     $("bookies-list").replaceChildren();
+    setCountBadge("bookies-count", 0);
     $("bookies-provider").textContent = providerName(workspace.settings.provider);
-    notice("bookies-status", "Checking saved odds…");
+    notice("bookies-status", "Checking saved odds…", "info");
     try {
       const [result, books] = await Promise.all([
         api("/api/books/availability?league=" + encodeURIComponent(competition)),
@@ -44,10 +52,20 @@ export function setupBookies({ reload, openMatcher }) {
       directory = books;
       options("settings-book", bookOptions(directory), "New bookie", $("settings-book").value);
       showEditor();
-      $("bookies-provider").textContent = providerName(result.provider) + " · saved odds";
+      updateTabCounts();
+      $("bookies-provider").textContent = providerName(result.provider) + " · saved odds only";
       draw();
     } catch (error) {
       if (coverageRequest === started) notice("bookies-status", error.message, true);
+    }
+  }
+
+  function updateTabCounts() {
+    for (const tab of $("bookie-tabs").querySelectorAll("button[data-category]")) {
+      const key = tab.dataset.category;
+      const total = directory.filter(row => row.value.category === key).length;
+      const [label] = categoryMeta[key] ?? [key];
+      tab.textContent = label + " (" + total + ")";
     }
   }
 
@@ -63,6 +81,7 @@ export function setupBookies({ reload, openMatcher }) {
     if (!rows.some(row => row.id === selected)) {
       selected = rows.find(row => fixtures(row.id) > 0)?.id ?? rows[0]?.id ?? "";
     }
+    setCountBadge("bookies-count", rows.length);
     renderList(rows);
     showBook();
   }
@@ -84,6 +103,13 @@ export function setupBookies({ reload, openMatcher }) {
     return available?.feed ? "No current back odds" : "No feed for this provider and league";
   }
 
+  function statusPill(row) {
+    if (row.value.category === "gubbed") return badge("Gubbed", "bad");
+    const count = fixtures(row.id);
+    if (count > 0) return badge(count + (count === 1 ? " match" : " matches"), "good");
+    return badge("No odds", "neutral");
+  }
+
   function renderList(rows) {
     $("bookies-list").replaceChildren(...rows.map(row => {
       const item = element("li");
@@ -93,7 +119,9 @@ export function setupBookies({ reload, openMatcher }) {
         showBook();
       }, "bookie-pick");
       pick.setAttribute("aria-pressed", String(row.id === selected));
-      pick.append(element("strong", row.value.name), element("span", description(row.id), "muted"));
+      const meta = element("div", null, "bookie-pick-meta");
+      meta.append(element("strong", row.value.name), element("span", description(row.id), "muted"));
+      pick.append(meta, statusPill(row));
       item.append(pick);
       return item;
     }));
@@ -106,6 +134,8 @@ export function setupBookies({ reload, openMatcher }) {
     $("bookie-detail").hidden = !row;
     if (!row) return;
     $("bookie-name").textContent = row.value.name;
+    const [label, tone] = categoryMeta[row.value.category] ?? [row.value.category, "neutral"];
+    $("bookie-category-badge").replaceChildren(badge(label, tone));
     $("bookie-coverage").textContent = description(row.id);
     $("bookie-actions").hidden = row.value.category === "gubbed";
     $("bookie-open-matcher").hidden = row.value.category !== "good";
@@ -124,19 +154,23 @@ export function setupBookies({ reload, openMatcher }) {
     if (linked && !links.some(([id]) => id === linked)) links.push([linked, bookName(workspace, linked) + " (current link)"]);
     options("bookie-link", links, "No linked bookie", linked ?? "");
     const incoming = workspace.books.filter(other => other.value.related_to === row.id).map(other => other.value.name);
-    notice("bookie-incoming-links", incoming.length ? "Linked from " + incoming.join(", ") : "");
+    notice("bookie-incoming-links", incoming.length ? "Linked from " + incoming.join(", ") : "", "info");
     notice("bookie-link-status");
-    showMatches(row.id);
+    showMatches(row);
   }
 
-  async function showMatches(bookId) {
+  async function showMatches(row) {
+    const bookId = row.id;
+    const canMatch = row.value.category === "good";
     const started = ++matchRequest;
     $("bookie-matches").replaceChildren();
-    notice("bookie-match-status", "Loading saved matches…");
+    notice("bookie-match-status", "Loading saved matches…", "info");
     try {
       const board = await api("/api/matches", "POST", { book: bookId, league: league() });
       if (matchRequest !== started || selected !== bookId) return;
-      const rows = board.matches.slice(0, 8).map(matchPreview);
+      const rows = board.matches.slice(0, 8).map(match => matchPreview(match, canMatch, () => {
+        openMatcher(bookId, league(), { eventId: match.fixture.id, selection: match.selection });
+      }));
       $("bookie-matches").replaceChildren(...rows);
       notice("bookie-match-status", rows.length ? "" : "No saved matches meet the matcher requirements.");
     } catch (error) {
@@ -149,6 +183,14 @@ export function setupBookies({ reload, openMatcher }) {
     $("book-name").value = existing?.name ?? "";
     $("book-feed").value = existing?.feed ?? "";
     $("book-category").value = existing?.saved_category ?? "prospective";
+  }
+
+  function openEditor(bookId = "") {
+    $("settings-book").value = bookId;
+    showEditor();
+    $("book-editor").open = true;
+    $("book-editor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("book-name").focus();
   }
 
   function chooseCategory(next) {
@@ -167,12 +209,8 @@ export function setupBookies({ reload, openMatcher }) {
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
   $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));
-  $("bookie-edit").addEventListener("click", () => {
-    $("settings-book").value = selected;
-    showEditor();
-    $("book-editor").open = true;
-    $("book-name").focus();
-  });
+  $("bookie-add").addEventListener("click", () => openEditor(""));
+  $("bookie-edit").addEventListener("click", () => openEditor(selected));
   $("settings-book").addEventListener("change", showEditor);
   submit("book-form", "book-status", async () => {
     const id = $("settings-book").value;
@@ -184,7 +222,7 @@ export function setupBookies({ reload, openMatcher }) {
     await reload({ resetMatcher: true });
     await load();
     chooseCategory(directory.find(row => row.id === id)?.value.category ?? savedCategory);
-    notice("book-status", "Bookmaker saved.");
+    notice("book-status", "Bookmaker saved.", "success");
   });
   submit("book-link-form", "bookie-link-status", async () => {
     const row = book();
@@ -195,16 +233,29 @@ export function setupBookies({ reload, openMatcher }) {
     });
     await reload({ resetMatcher: true });
     await load();
-    if (selected === row.id) notice("bookie-link-status", related_to ? "Bookies linked." : "Link removed.");
+    if (selected === row.id) notice("bookie-link-status", related_to ? "Bookies linked." : "Link removed.", "success");
   });
   return { configure, load };
 }
 
-function matchPreview(match) {
+function matchPreview(match, canMatch, onUse) {
   const item = element("li", null, "row");
   const detail = element("div");
-  const price = match.prices ? match.prices.back + " back / " + match.prices.lay + " lay" : "Check prices in matcher";
-  detail.append(element("strong", match.event), element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"));
-  item.append(detail, element("span", price, "amount"));
+  detail.append(
+    element("strong", match.event),
+    element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"),
+  );
+  const side = element("div", null, "row-side");
+  if (match.prices) {
+    side.append(element("span", match.prices.back + " / " + match.prices.lay, "amount"));
+  } else {
+    side.append(badge("Check prices", "warn"));
+  }
+  if (canMatch) {
+    const use = button("Use", onUse, "small");
+    use.setAttribute("aria-label", "Use " + match.selection + " in " + match.event);
+    side.append(use);
+  }
+  item.append(detail, side);
   return item;
 }

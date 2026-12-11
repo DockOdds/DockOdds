@@ -4,7 +4,7 @@ import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, notice, run, submit } from "./ui.js";
+import { $, api, notice, run, setCountBadge, submit } from "./ui.js";
 
 const pages = ["bookies", "matches", "tasks", "history", "summaries", "settings"];
 let workspace;
@@ -13,9 +13,9 @@ const renderHistory = setupLedger(() => workspace);
 const renderSummaries = setupSummaries(() => workspace);
 
 const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }) });
-const bookies = setupBookies({ reload, openMatcher: (book, league) => {
+const bookies = setupBookies({ reload, openMatcher: (book, league, pick = null) => {
   location.hash = "matches";
-  matcher.openBook(book, league);
+  matcher.openBook(book, league, pick);
   window.scrollTo(0, 0);
 } });
 const renderTasks = setupTasks({
@@ -29,9 +29,12 @@ const renderTasks = setupTasks({
 const renderSettings = setupSettings(reload);
 
 async function reload({ resetMatcher = false } = {}) {
-  const [books, tasks, settings] = await Promise.all([api("/api/books"), api("/api/tasks"), api("/api/settings")]);
+  const [books, tasks, settings, ledger] = await Promise.all([
+    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/ledger"),
+  ]);
   const first = !workspace;
   workspace = { books, tasks, settings };
+  setCountBadge("nav-history-count", ledger.open.length + ledger.withdrawals.length);
   bookies.configure(workspace);
   renderTasks(workspace);
   if (first || resetMatcher) renderSettings(workspace);

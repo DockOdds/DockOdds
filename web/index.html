@@ -13,26 +13,32 @@
     <div class="bar">
       <a class="wordmark" href="#bookies">
         <img src="/dockodds.png" width="32" height="32" alt="">
-        DockOdds
+        <span>DockOdds</span>
       </a>
       <nav id="nav" aria-label="Workspace" hidden>
         <a href="#bookies">Bookies</a>
         <a href="#matches">Matches</a>
-        <a href="#tasks">To-dos</a>
-        <a href="#history">Bet log</a>
+        <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
+        <a href="#history">Bet log <span class="nav-badge" id="nav-history-count" hidden></span></a>
         <a href="#summaries">Summaries</a>
         <a href="#settings">Settings</a>
       </nav>
-      <button id="logout" class="small" type="button" hidden>Sign out</button>
+      <button id="logout" class="small ghost-top" type="button" hidden>Sign out</button>
     </div>
   </header>
 
   <main>
     <section class="panel sign-in" id="signin" hidden>
-      <h1>Sign in</h1>
+      <div class="sign-in-brand">
+        <img src="/dockodds.png" width="40" height="40" alt="">
+        <div>
+          <h1>Sign in</h1>
+          <p class="muted">Private matched-betting workspace</p>
+        </div>
+      </div>
       <form id="login-form" method="post">
         <label>Workspace password <input id="password" type="password" autocomplete="current-password" required></label>
-        <button class="primary">Sign in</button>
+        <button class="primary full-width">Sign in</button>
       </form>
       <p class="notice" id="login-status" role="status"></p>
       <details class="sign-in-guide">
@@ -52,8 +58,13 @@
 
       <section id="bookies" data-page>
         <header class="page-title">
-          <h1>Bookies</h1>
-          <p id="bookies-provider"></p>
+          <div>
+            <h1>Bookies</h1>
+            <p class="subtitle" id="bookies-provider"></p>
+          </div>
+          <div class="actions">
+            <button class="primary small" id="bookie-add" type="button">+ Add bookie</button>
+          </div>
         </header>
         <div class="bookie-tabs" id="bookie-tabs" role="group" aria-label="Bookie categories">
           <button type="button" data-category="good" aria-pressed="true">Good</button>
@@ -62,49 +73,71 @@
         </div>
         <div class="columns bookies-columns">
           <section class="panel">
-            <h2>Bookmaker list</h2>
-            <label>League <select id="bookies-league"></select></label>
-            <label>Search bookies <input id="bookies-search" type="search" placeholder="Bookmaker name"></label>
-            <label class="check" id="bookies-available-label"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
-            <ul class="rows" id="bookies-list"></ul>
+            <div class="panel-head">
+              <h2>Bookmaker list</h2>
+              <span class="count-pill" id="bookies-count" hidden></span>
+            </div>
+            <div class="filters-stack">
+              <label>League <select id="bookies-league"></select></label>
+              <label>Search bookies <input id="bookies-search" type="search" placeholder="Filter by bookmaker name"></label>
+              <label class="check" id="bookies-available-label"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
+            </div>
+            <ul class="rows bookie-rows" id="bookies-list"></ul>
             <p class="notice" id="bookies-status" role="status"></p>
           </section>
           <div class="stack">
             <section class="panel" id="bookie-detail" hidden>
               <div class="bookie-heading">
                 <div>
-                  <h2 id="bookie-name"></h2>
+                  <div class="title-with-badge">
+                    <h2 id="bookie-name"></h2>
+                    <span id="bookie-category-badge"></span>
+                  </div>
                   <p class="muted" id="bookie-coverage"></p>
                 </div>
-                <button class="small" id="bookie-edit" type="button">Edit bookie</button>
+                <div class="actions">
+                  <button class="primary small" id="bookie-open-matcher" type="button">Open matcher</button>
+                  <button class="small" id="bookie-edit" type="button">Edit bookie</button>
+                </div>
               </div>
               <div id="bookie-actions">
-              <form id="book-link-form" method="post">
-                <label>Linked bookie <select id="bookie-link"></select></label>
-                <small>Link choices have current saved back odds for the selected league and provider.</small>
-                <button class="small" type="submit" id="save-book-link">Save link</button>
-              </form>
-              <p class="notice" id="bookie-incoming-links"></p>
-              <p class="notice" id="bookie-link-status" role="status"></p>
-              <h3>Saved matches</h3>
-              <ul class="rows" id="bookie-matches"></ul>
-              <p class="notice" id="bookie-match-status" role="status"></p>
-              <button class="primary" id="bookie-open-matcher" type="button">Open matcher</button>
+                <div class="subpanel">
+                  <div class="panel-head">
+                    <h3>Saved matches</h3>
+                    <span class="muted small">Click Use to load directly in calculator</span>
+                  </div>
+                  <ul class="rows" id="bookie-matches"></ul>
+                  <p class="notice" id="bookie-match-status" role="status"></p>
+                </div>
+                <div class="subpanel">
+                  <h3>Linked firm</h3>
+                  <form id="book-link-form" method="post">
+                    <div class="inline-form">
+                      <label>Linked bookie <select id="bookie-link"></select></label>
+                      <button class="small" type="submit" id="save-book-link">Save link</button>
+                    </div>
+                    <small>Link choices have current saved back odds for the selected league and provider.</small>
+                  </form>
+                  <p class="notice" id="bookie-incoming-links"></p>
+                  <p class="notice" id="bookie-link-status" role="status"></p>
+                </div>
               </div>
             </section>
             <details class="panel bookie-editor" id="book-editor">
               <summary>Add or edit a bookie</summary>
               <form id="book-form" method="post">
                 <label>Bookmaker <select id="settings-book"></select></label>
-                <label>Name <input id="book-name" maxlength="100" required></label>
-                <label>Category
-                  <select id="book-category">
-                    <option value="good">Good</option>
-                    <option value="gubbed">Gubbed</option>
-                    <option value="prospective">Prospective</option>
-                  </select>
-                </label>
-                <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false"></label>
+                <div class="fields">
+                  <label>Name <input id="book-name" maxlength="100" required></label>
+                  <label>Category
+                    <select id="book-category">
+                      <option value="good">Good</option>
+                      <option value="gubbed">Gubbed</option>
+                      <option value="prospective">Prospective</option>
+                    </select>
+                  </label>
+                </div>
+                <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. coral"></label>
                 <small>Leave the feed key blank for manual odds.</small>
                 <button class="primary">Save bookmaker</button>
               </form>
@@ -116,19 +149,25 @@
 
       <section id="matches" data-page hidden>
         <header class="page-title">
-          <h1>Odds matcher</h1>
-          <p id="matcher-source"></p>
+          <div>
+            <h1>Odds matcher</h1>
+            <p class="subtitle" id="matcher-source"></p>
+          </div>
         </header>
         <section class="task-context" id="open-task" hidden aria-label="Open to-do">
           <div>
+            <span class="eyebrow">Working on to-do</span>
             <h2 id="open-task-title"></h2>
             <p id="open-task-terms"></p>
           </div>
-          <button id="clear-task" type="button">Close to-do</button>
+          <button id="clear-task" class="small" type="button">Close to-do</button>
         </section>
-        <div class="columns">
+        <div class="columns matcher-columns">
           <section class="panel" aria-labelledby="saved-title">
-            <h2 id="saved-title">Saved matches</h2>
+            <div class="panel-head">
+              <h2 id="saved-title">Saved matches</h2>
+              <span class="count-pill" id="match-count" hidden></span>
+            </div>
             <form id="scope-form" method="post">
               <div class="fields">
                 <label>Bookmaker <select id="match-book" required></select></label>
@@ -141,6 +180,14 @@
                 </label>
                 <label>Stake (£) <input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
               </div>
+              <div class="presets" id="match-stake-presets" role="group" aria-label="Quick stake amounts">
+                <span class="presets-label">Quick stake</span>
+                <button type="button" class="chip" data-stake="5">£5</button>
+                <button type="button" class="chip" data-stake="10">£10</button>
+                <button type="button" class="chip" data-stake="20">£20</button>
+                <button type="button" class="chip" data-stake="25">£25</button>
+                <button type="button" class="chip" data-stake="50">£50</button>
+              </div>
               <label class="check" id="match-returned-label" hidden><input id="match-returned" type="checkbox"> Free bet stake returned</label>
               <div class="actions">
                 <button class="primary" id="compare">Compare saved matches</button>
@@ -148,41 +195,55 @@
               </div>
             </form>
             <p class="notice" id="match-status" role="status"></p>
-            <ul id="match-list" class="rows"></ul>
+            <ul id="match-list" class="rows match-rows"></ul>
           </section>
-          <section class="panel" aria-labelledby="calculator-title">
-            <h2 id="calculator-title">Calculator</h2>
+          <section class="panel calculator-panel" aria-labelledby="calculator-title">
+            <div class="panel-head">
+              <h2 id="calculator-title">Calculator</h2>
+              <span class="muted small" id="commission-note"></span>
+            </div>
             <form id="calculator-form" method="post">
-              <label>Event <input id="event" maxlength="200"></label>
-              <label>Selection <input id="selection" maxlength="150"></label>
+              <label>Event <input id="event" maxlength="200" placeholder="Home v Away"></label>
+              <label>Selection <input id="selection" maxlength="150" placeholder="Team or Draw"></label>
               <div class="fields">
                 <label>Back odds <input id="back" type="number" min="1.0001" max="10000" step="any" required></label>
                 <label>Lay odds <input id="lay" type="number" min="1.0001" max="10000" step="any" required></label>
               </div>
-              <p class="muted" id="commission-note"></p>
-              <button id="calculate" type="submit">Calculate</button>
+              <button id="calculate" type="submit" class="full-width">Calculate</button>
             </form>
-            <dl id="calculation" class="result" hidden></dl>
+            <div id="calculation" class="calc-card" hidden></div>
             <div class="log" id="log-controls" hidden>
               <label class="check"><input id="placed" type="checkbox"> I placed both bets and checked the offer terms.</label>
-              <button id="log-bet" type="button" class="primary">Log bet</button>
+              <button id="log-bet" type="button" class="primary full-width">Log bet</button>
             </div>
             <p class="notice" id="calculator-status" role="status"></p>
+            <div class="after-actions" id="calculator-after" hidden>
+              <a class="inline-link" href="#history">Open Bet log</a>
+              <a class="inline-link" href="#tasks">Back to To-dos</a>
+            </div>
           </section>
         </div>
       </section>
 
       <section id="tasks" data-page hidden>
-        <header class="page-title"><h1>To-dos</h1></header>
+        <header class="page-title">
+          <div>
+            <h1>To-dos</h1>
+            <p class="subtitle">Track offers and jump straight into matching odds.</p>
+          </div>
+        </header>
         <div class="columns">
           <section class="panel">
-            <h2>Open to-dos</h2>
+            <div class="panel-head">
+              <h2>Open to-dos</h2>
+              <span class="count-pill" id="task-count" hidden></span>
+            </div>
             <ul class="rows" id="task-list"></ul>
           </section>
           <section class="panel">
             <h2>Add a to-do</h2>
             <form id="task-form" method="post">
-              <label>Title <input id="task-title" maxlength="200" required></label>
+              <label>Title <input id="task-title" maxlength="200" placeholder="e.g. Bet £10 get £10 free bet" required></label>
               <label>Bookmaker <select id="task-book" required></select></label>
               <div class="fields">
                 <label>Bet type
@@ -191,6 +252,14 @@
                 <label>Stake (£) <input id="task-stake" type="number" min="0.01" max="10000" step="0.01"></label>
                 <label>League <select id="task-league"></select></label>
                 <label>Deadline (UK date) <input id="task-due" type="date"></label>
+              </div>
+              <div class="presets" id="task-stake-presets" role="group" aria-label="Quick stake amounts">
+                <span class="presets-label">Quick stake</span>
+                <button type="button" class="chip" data-stake="5">£5</button>
+                <button type="button" class="chip" data-stake="10">£10</button>
+                <button type="button" class="chip" data-stake="20">£20</button>
+                <button type="button" class="chip" data-stake="25">£25</button>
+                <button type="button" class="chip" data-stake="50">£50</button>
               </div>
               <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
               <details>
@@ -202,8 +271,8 @@
                   <label>Minimum lay liquidity (£) <input id="min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
                 </div>
               </details>
-              <label>Offer terms or notes <textarea id="task-note" maxlength="4000" rows="3"></textarea></label>
-              <button class="primary">Add to-do</button>
+              <label>Offer terms or notes <textarea id="task-note" maxlength="4000" rows="3" placeholder="Qualifying terms, minimum odds, expiry details…"></textarea></label>
+              <button class="primary full-width">Add to-do</button>
             </form>
             <p class="notice" id="task-status" role="status"></p>
           </section>
@@ -211,17 +280,28 @@
       </section>
 
       <section id="history" data-page hidden>
-        <header class="page-title"><h1>Bet log</h1></header>
+        <header class="page-title">
+          <div>
+            <h1>Bet log</h1>
+            <p class="subtitle">Settle finished bets and track withdrawals back to your bank.</p>
+          </div>
+        </header>
         <p class="notice" id="history-status" role="status"></p>
         <dl class="ledger-totals" id="ledger-totals"></dl>
         <p class="notice" id="ledger-older"></p>
         <div class="columns">
           <section class="panel">
-            <h2>Open bets</h2>
+            <div class="panel-head">
+              <h2>Open bets</h2>
+              <span class="count-pill" id="open-bet-count" hidden></span>
+            </div>
             <ul class="rows" id="open-bet-list"></ul>
           </section>
           <section class="panel">
-            <h2>To withdraw</h2>
+            <div class="panel-head">
+              <h2>To withdraw</h2>
+              <span class="count-pill" id="withdrawal-count" hidden></span>
+            </div>
             <ul class="rows" id="withdrawal-list"></ul>
             <details class="withdrawn-log">
               <summary>Withdrawal log</summary>
@@ -236,7 +316,13 @@
       </section>
 
       <section id="summaries" data-page hidden>
-        <header class="page-title"><h1>Summaries</h1></header>
+        <header class="page-title">
+          <div>
+            <h1>Summaries</h1>
+            <p class="subtitle">Monthly performance, pending venues, and manual entries.</p>
+          </div>
+          <a class="inline-link" href="#history">Open Bet log</a>
+        </header>
         <p class="notice" id="summary-status" role="status"></p>
         <dl class="ledger-totals summary-totals" id="summary-totals"></dl>
         <div class="columns">
@@ -263,11 +349,17 @@
       </section>
 
       <section id="settings" data-page hidden>
-        <header class="page-title"><h1>Settings</h1></header>
+        <header class="page-title">
+          <div>
+            <h1>Settings</h1>
+            <p class="subtitle">Provider preferences, exchange defaults, and API keys.</p>
+          </div>
+        </header>
         <div class="columns settings-columns">
           <section class="panel">
             <h2>Expected value</h2>
-            <p id="settings-expected-value" class="amount">Calculate a bet in Matches to see its expected value here.</p>
+            <p id="settings-expected-meta" class="muted small"></p>
+            <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Matches to see its expected value here.</p>
             <p class="notice">The lower of Back wins and Lay wins is saved in Bet log.</p>
             <div class="log">
               <label class="check"><input id="settings-bet-placed" type="checkbox" disabled> I placed both bets and checked the offer terms.</label>
@@ -299,13 +391,16 @@
               <p class="notice" id="settings-status" role="status"></p>
             </section>
             <section class="panel">
-              <h2>Provider keys</h2>
+              <div class="panel-head">
+                <h2>Provider keys</h2>
+                <span id="key-badge"></span>
+              </div>
               <form id="key-form" method="post">
                 <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option></select></label>
                 <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
                 <div class="actions">
-                  <button type="submit">Save key</button>
-                  <button type="button" id="remove-key">Remove key</button>
+                  <button type="submit" class="primary">Save key</button>
+                  <button type="button" id="remove-key" class="danger-ghost">Remove key</button>
                 </div>
               </form>
               <p class="notice" id="key-status" role="status"></p>
@@ -318,7 +413,15 @@
 
   <dialog id="settlement-dialog" aria-labelledby="settlement-title">
     <h2 id="settlement-title">Settle bet</h2>
-    <p id="settlement-event"></p>
+    <p class="dialog-event" id="settlement-event"></p>
+    <p class="settlement-recap" id="settlement-summary" hidden></p>
+    <div class="quick-settle" id="settlement-quick" hidden>
+      <span class="presets-label">Quick fill</span>
+      <div class="actions">
+        <button type="button" class="small" id="settle-back-won">Back won</button>
+        <button type="button" class="small" id="settle-lay-won">Lay won</button>
+      </div>
+    </div>
     <form id="settlement-form" method="post">
       <label>Actual net profit or loss (£)
         <input id="settlement-net" type="number" min="-10000000" max="10000000" step="0.01" required>
@@ -332,8 +435,8 @@
       </label>
       <small>Leave the withdrawal amounts blank if there’s nothing to collect.</small>
       <div class="actions">
-        <button class="primary" type="submit">Save settlement</button>
         <button id="cancel-settlement" type="button">Cancel</button>
+        <button class="primary" type="submit">Save settlement</button>
       </div>
     </form>
     <p class="notice" id="settlement-status" role="status"></p>

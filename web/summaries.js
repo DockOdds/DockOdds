@@ -1,7 +1,10 @@
-import { $, accountName, api, bookName, dateTime, element, money, notice } from "./ui.js";
+import {
+  $, accountName, amountClass, api, bookName, dateTime, element, money, notice, signedMoney,
+} from "./ui.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 const pounds = pence => money(pence / 100);
+const signedPounds = pence => signedMoney(pence / 100);
 
 export function setupSummaries(workspace) {
   let revision = 0;
@@ -26,18 +29,18 @@ function renderTotals(report) {
   const openNote = count(report.open.length, "open bet")
     + (report.unpriced_open ? " · " + report.unpriced_open + " without an estimate" : "");
   const totals = [
-    ["Settled profit and loss", report.realised_pence, count(report.realised_count, "settled entry", "settled entries")],
-    ["Expected from open bets", report.open_expected_pence, openNote],
-    ["Settled + open estimates", report.overall_pence, "Settled profit and loss plus expected value from open bets"],
-    ["To withdraw", report.pending_withdrawal_pence, count(report.withdrawals.length, "pending withdrawal")],
+    ["Settled profit and loss", report.realised_pence, count(report.realised_count, "settled entry", "settled entries"), true],
+    ["Expected from open bets", report.open_expected_pence, openNote, true],
+    ["Settled + open estimates", report.overall_pence, "Settled profit and loss plus open estimates", true],
+    ["To withdraw", report.pending_withdrawal_pence, count(report.withdrawals.length, "pending withdrawal"), false],
   ];
   showTotals("summary-totals", totals);
 }
 
 function showTotals(id, totals) {
-  $(id).replaceChildren(...totals.map(([label, amount, detail]) => {
+  $(id).replaceChildren(...totals.map(([label, pence, detail, signed]) => {
     const cell = element("div");
-    const value = element("dd", pounds(amount));
+    const value = element("dd", signed ? signedPounds(pence) : pounds(pence), signed ? amountClass(pence / 100) : "amount");
     if (detail) value.append(element("small", detail));
     cell.append(element("dt", label), value);
     return cell;
@@ -46,8 +49,8 @@ function showTotals(id, totals) {
 
 function renderManual(workspace, manual) {
   showTotals("summary-manual-totals", [
-    ["Settled manual profit and loss", manual.realised_pence],
-    ["Expected from open manual bets", manual.open_expected_pence],
+    ["Settled manual profit and loss", manual.realised_pence, null, true],
+    ["Expected from open manual bets", manual.open_expected_pence, null, true],
   ]);
   const rows = manual.recent.map(entry => {
     const row = element("li", null, "row");
@@ -57,10 +60,13 @@ function renderManual(workspace, manual) {
       element("strong", entry.event),
       element("span", [entry.book && bookName(workspace, entry.book), dateTime(entry.logged_at), label].filter(Boolean).join(" · "), "muted"),
     );
-    row.append(detail, element("strong", entry.amount_pence == null ? "No estimate" : pounds(entry.amount_pence), "amount"));
+    const amount = entry.amount_pence == null
+      ? element("strong", "No estimate", "muted")
+      : element("strong", signedPounds(entry.amount_pence), amountClass(entry.amount_pence / 100));
+    row.append(detail, amount);
     return row;
   });
-  $("summary-manual-items").replaceChildren(...(rows.length ? rows : [element("li", "No manually logged items.", "muted")]));
+  $("summary-manual-items").replaceChildren(...(rows.length ? rows : [element("li", "No manually logged items.", "empty-row")]));
 }
 
 function renderMonths(report) {
@@ -75,13 +81,16 @@ function renderMonths(report) {
       bar.value = amount;
       bars.append(bar);
     }
-    const number = element("strong", pounds(month.net_pence), "amount");
-    number.title = count(month.entries, "settled entry", "settled entries");
-    item.append(element("span", monthFormat.format(new Date(month.start))), bars, number);
+    const right = element("div", null, "summary-month-val");
+    right.append(
+      element("strong", signedPounds(month.net_pence), amountClass(month.net_pence / 100)),
+      element("small", count(month.entries, "entry", "entries"), "muted"),
+    );
+    item.append(element("span", monthFormat.format(new Date(month.start))), bars, right);
     return item;
   }));
   notice("summary-older", report.compacted_count
-    ? pounds(report.compacted_pence) + " in carried-forward totals is included in settled profit and loss. Those entries have no month breakdown."
+    ? signedPounds(report.compacted_pence) + " in carried-forward totals is included in settled profit and loss. Those entries have no month breakdown."
     : "");
 }
 
@@ -102,7 +111,7 @@ function renderVenues(workspace, withdrawals) {
     row.append(label, element("strong", pounds(group.amount), "amount"));
     return row;
   });
-  $("summary-venues").replaceChildren(...(rows.length ? rows : [element("li", "Nothing to withdraw.", "muted")]));
+  $("summary-venues").replaceChildren(...(rows.length ? rows : [element("li", "Nothing to withdraw.", "empty-row")]));
 }
 
 function count(total, singular, plural = singular + "s") {

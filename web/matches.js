@@ -1,13 +1,15 @@
 import { setupCalculator } from "./calculator.js";
 import {
-  $, api, bookName, goodBookOptions, button, dateTime, element, exchangeName, money, notice,
-  number, options, providerName, run, submit,
+  $, amountClass, api, badge, bookName, button, dateTime, element, exchangeName,
+  goodBookOptions, money, notice, number, options, providerName, run, setCountBadge,
+  signedMoney, submit,
 } from "./ui.js";
 
-const statusText = {
-  expired: "Prices expired",
-  check_liquidity: "Check lay liquidity",
-  unverified: "Check price times",
+const statusMeta = {
+  ready: ["Ready", "good"],
+  expired: ["Prices expired", "bad"],
+  check_liquidity: ["Check liquidity", "warn"],
+  unverified: ["Check price times", "warn"],
 };
 
 export function setupMatcher({ onLogged }) {
@@ -15,6 +17,9 @@ export function setupMatcher({ onLogged }) {
   let task = null;
   let version = 0;
   let quote = null;
+  let selectedKey = "";
+  let currentMatches = [];
+  let stakeTimer = null;
   const calculator = setupCalculator({ scope, settings: () => workspace.settings.value, onLogged });
 
   function scope() {
@@ -48,74 +53,155 @@ export function setupMatcher({ onLogged }) {
     $("match-mode").disabled = Boolean(value);
     $("match-stake").value = value?.stake ?? settings.value.stake;
     $("match-stake").readOnly = value?.stake != null;
+    $("match-stake-presets").hidden = value?.stake != null;
+    syncStakePresets();
     $("match-returned").disabled = Boolean(value);
     $("match-returned").checked = Boolean(value?.plan.free_stake_returned);
     $("open-task").hidden = !value;
     $("open-task-title").textContent = value?.title ?? "";
     $("open-task-terms").textContent = taskTerms(value);
-    $("matcher-source").textContent = [providerName(settings.provider), exchangeName(settings.value.exchange)].join(" · ");
-    $("commission-note").textContent = exchangeName(settings.value.exchange) + " commission " + settings.value.commission + "%";
+    $("matcher-source").textContent = [providerName(settings.provider), exchangeName(settings.value.exchange), "saved odds"].join(" · ");
+    $("commission-note").textContent = exchangeName(settings.value.exchange) + " " + settings.value.commission + "%";
     clearMatches();
     if (task && $("match-book").value && $("match-league").value) {
-      run($("compare"), "match-status", compare);
+      run($("compare"), "match-status", () => compare());
     }
   }
 
-  function openBook(book, league) {
+  function openBook(book, league, pick = null) {
     open(null);
     $("match-book").value = book;
     $("match-league").value = league;
-    if ($("match-book").value) run($("compare"), "match-status", compare);
+    if ($("match-book").value) run($("compare"), "match-status", () => compare(pick));
   }
 
   function clearMatches() {
+    window.clearTimeout(stakeTimer);
     version += 1;
     quote = null;
+    selectedKey = "";
+    currentMatches = [];
+    setCountBadge("match-count", 0);
     $("match-returned-label").hidden = $("match-mode").value !== "freebet";
     $("match-list").replaceChildren();
     calculator.reset();
     notice("match-status");
   }
 
-  async function compare() {
+  function canAutoCompare() {
+    const stake = number("match-stake");
+    return Boolean($("match-book").value && $("match-league").value && stake != null && stake > 0 && stake <= 10000);
+  }
+
+  async function compare(pick = null) {
     const started = ++version;
+    notice("match-status", "Checking saved matches…", "info");
     const data = await api("/api/matches", "POST", scope());
-    if (version === started) render(data);
+    if (version !== started) return;
+    render(data);
+    if (pick) {
+      const target = data.matches.find(
+        match => match.fixture.id === pick.eventId && match.selection === pick.selection
+      );
+      if (target) await selectMatch(target);
+    }
+  }
+
+  async function selectMatch(match, trigger = null) {
+    const started = ++version;
+    const selected = await api("/api/matches/select", "POST", {
+      scope: scope(), event_id: match.fixture.id, selection: match.selection,
+    });
+    if (version !== started) return;
+    selectedKey = matchKey(match);
+    drawRows();
+    calculator.fill(selected);
+    if (trigger && window.innerWidth <= 820) {
+      $("calculator-title").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   function render(data) {
-    $("match-list").replaceChildren(...data.matches.map(matchRow));
-    if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.");
-    else if (data.provider === "manual") notice("match-status", "Enter prices in the calculator.");
+    currentMatches = data.matches;
+    if (!currentMatches.some(match => matchKey(match) === selectedKey)) {
+      selectedKey = "";
+    }
+    setCountBadge("match-count", currentMatches.length);
+    drawRows();
+    if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.", true);
+    else if (data.provider === "manual") notice("match-status", "Enter prices directly in the calculator.", "info");
     else if (!data.feed_linked) notice("match-status", "The selected provider has no feed for this bookmaker and league.");
     else if (!data.matches.length) notice("match-status", "No saved matches meet these requirements.");
     else notice("match-status");
   }
 
+  function drawRows() {
+    $("match-list").replaceChildren(...currentMatches.map(matchRow));
+  }
+
   function matchRow(match) {
-    const row = element("li", null, "row");
+    const key = matchKey(match);
+    const active = key === selectedKey;
+    const row = element("li", null, active ? "row active" : "row");
     const detail = element("div");
-    detail.append(element("strong", match.event), element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"));
+    detail.append(
+      element("strong", match.event),
+      element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"),
+    );
+
+    const badges = element("div", null, "badge-row");
+    const [statusLabel, statusTone] = statusMeta[match.status] ?? [match.status, "neutral"];
+    badges.append(badge(statusLabel, statusTone));
     if (match.prices) {
-      const prices = match.prices.back + " back / " + match.prices.lay + " lay";
-      detail.append(element("span", prices + " · " + money(match.result.expected_pence / 100) + " minimum"));
-    } else {
-      detail.append(element("span", statusText[match.status], "muted"));
+      badges.append(badge(match.prices.back + " / " + match.prices.lay, "neutral"));
     }
-    const use = button("Use match", () => run(use, "match-status", async () => {
-      const started = ++version;
-      const selected = await api("/api/matches/select", "POST", {
-        scope: scope(), event_id: match.fixture.id, selection: match.selection,
-      });
-      if (version === started) calculator.fill(selected);
-    }), "small");
+    if (match.available != null) {
+      badges.append(badge(money(match.available) + " lay avail", "neutral"));
+    }
+    detail.append(badges);
+
+    const side = element("div", null, "row-side");
+    if (match.result) {
+      const value = match.result.expected_pence / 100;
+      side.append(element("strong", signedMoney(value), amountClass(value)));
+    }
+    const use = button(active ? "Selected" : "Use match", () => run(use, "match-status", () => selectMatch(match, use)), active ? "primary small" : "small");
+    use.setAttribute("aria-pressed", String(active));
     use.setAttribute("aria-label", "Use match " + match.selection + " in " + match.event);
-    row.append(detail, use);
+    side.append(use);
+
+    row.append(detail, side);
     return row;
   }
 
-  $("scope-form").addEventListener("input", clearMatches);
-  submit("scope-form", "match-status", compare);
+  function syncStakePresets() {
+    const current = $("match-stake").value;
+    for (const chip of $("match-stake-presets").querySelectorAll("button[data-stake]")) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.stake === current));
+    }
+  }
+
+  function onScopeChange(event) {
+    clearMatches();
+    syncStakePresets();
+    if (!canAutoCompare()) return;
+    if (event.target.id === "match-stake") {
+      stakeTimer = window.setTimeout(() => run($("compare"), "match-status", () => compare()), 240);
+    } else {
+      run($("compare"), "match-status", () => compare());
+    }
+  }
+
+  $("scope-form").addEventListener("input", onScopeChange);
+  $("match-stake-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-stake]");
+    if (!chip || $("match-stake").readOnly) return;
+    $("match-stake").value = chip.dataset.stake;
+    syncStakePresets();
+    clearMatches();
+    if (canAutoCompare()) run($("compare"), "match-status", () => compare());
+  });
+  submit("scope-form", "match-status", () => compare());
   $("clear-task").addEventListener("click", () => open(null));
   $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
     if (!$("scope-form").reportValidity()) return;
@@ -132,12 +218,16 @@ export function setupMatcher({ onLogged }) {
     const started = version;
     quote = null;
     $("refresh-dialog").close();
-    notice("match-status", "Refreshing odds…");
+    notice("match-status", "Refreshing odds…", "info");
     const data = await api("/api/matches/refresh/confirm", "POST", { id });
     if (version === started) render(data);
   }));
 
   return { configure, open, openBook };
+}
+
+function matchKey(match) {
+  return match.fixture.id + "\0" + match.selection;
 }
 
 function taskTerms(task) {

@@ -23,6 +23,24 @@ pub fn routes() -> Router<Shared> {
                 )
             }),
         )
+        .route(
+            "/dockodds.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    &include_bytes!("../web/dockodds.png")[..],
+                )
+            }),
+        )
+        .route(
+            "/favicon.ico",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/x-icon")],
+                    &include_bytes!("../web/favicon.ico")[..],
+                )
+            }),
+        )
         .route("/{module}", get(script))
 }
 

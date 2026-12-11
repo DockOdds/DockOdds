@@ -10,3 +10,5 @@
 !web/*.js
 !web/index.html
 !web/app.css
+!web/dockodds.png
+!web/favicon.ico

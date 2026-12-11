@@ -1,4 +1,4 @@
-import { $, accountName, api, element, money, notice } from "./ui.js";
+import { $, accountName, api, bookName, dateTime, element, money, notice } from "./ui.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 const pounds = pence => money(pence / 100);
@@ -14,6 +14,7 @@ export function setupSummaries(workspace) {
       renderTotals(report);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
+      renderManual(current, report.manual);
       notice("summary-status");
     } catch (error) {
       if (revision === started) notice("summary-status", error.message, true);
@@ -27,15 +28,39 @@ function renderTotals(report) {
   const totals = [
     ["Settled profit and loss", report.realised_pence, count(report.realised_count, "settled entry", "settled entries")],
     ["Expected from open bets", report.open_expected_pence, openNote],
+    ["Settled + open estimates", report.overall_pence, "Settled profit and loss plus expected value from open bets"],
     ["To withdraw", report.pending_withdrawal_pence, count(report.withdrawals.length, "pending withdrawal")],
   ];
-  $("summary-totals").replaceChildren(...totals.map(([label, amount, detail]) => {
+  showTotals("summary-totals", totals);
+}
+
+function showTotals(id, totals) {
+  $(id).replaceChildren(...totals.map(([label, amount, detail]) => {
     const cell = element("div");
     const value = element("dd", pounds(amount));
-    value.append(element("small", detail));
+    if (detail) value.append(element("small", detail));
     cell.append(element("dt", label), value);
     return cell;
   }));
+}
+
+function renderManual(workspace, manual) {
+  showTotals("summary-manual-totals", [
+    ["Settled manual profit and loss", manual.realised_pence],
+    ["Expected from open manual bets", manual.open_expected_pence],
+  ]);
+  const rows = manual.recent.map(entry => {
+    const row = element("li", null, "row");
+    const detail = element("div");
+    const label = entry.realised ? "Settled" : "Expected";
+    detail.append(
+      element("strong", entry.event),
+      element("span", [entry.book && bookName(workspace, entry.book), dateTime(entry.logged_at), label].filter(Boolean).join(" · "), "muted"),
+    );
+    row.append(detail, element("strong", entry.amount_pence == null ? "No estimate" : pounds(entry.amount_pence), "amount"));
+    return row;
+  });
+  $("summary-manual-items").replaceChildren(...(rows.length ? rows : [element("li", "No manually logged items.", "muted")]));
 }
 
 function renderMonths(report) {

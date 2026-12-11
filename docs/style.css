@@ -85,6 +85,12 @@ code, pre {
   font-weight: 660;
 }
 .nav a.nav-cta:hover { background: #26926f; }
+.nav a.nav-sponsor {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.nav a.nav-sponsor:hover { background: rgba(245, 158, 11, 0.28); color: #fff; }
 
 /* Hero */
 .hero {
@@ -149,6 +155,8 @@ code, pre {
 .btn-ghost:hover { background: rgba(255, 255, 255, 0.15); }
 .btn-dark { background: var(--green); color: #fff; }
 .btn-dark:hover { background: var(--green-hover); }
+.btn-sponsor { background: #b45309; color: #fff; }
+.btn-sponsor:hover { background: #92400e; }
 .btn-outline { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
 .btn-outline:hover { background: var(--surface-tint); border-color: var(--green); }
 
@@ -475,9 +483,14 @@ code.inline {
 /* Licensing */
 .license-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.25rem;
 }
+.card-sponsor {
+  border: 2px solid #d97706;
+  background: linear-gradient(180deg, #ffffff 0%, #fffaf0 100%);
+}
+.price-sponsor { color: #b45309; }
 .license-actions { margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: .6rem; }
 
 /* Footer */

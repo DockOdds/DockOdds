@@ -52,9 +52,10 @@ docker build -f docker/Dockerfile -t dockodds-test .
 bash tests/container-smoke.sh dockodds-test
 ~~~
 
-## License
+## License & Sponsorship
 
 DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)).
 
-- **Personal and non-commercial use:** free and permitted under the terms of [LICENSE](LICENSE).
+- **Personal basics:** basic close-enough football matching (using your own provider API key or manual entry) and bet logging are free for personal non-commercial use under [LICENSE](LICENSE).
+- **More features (GitHub Sponsors):** support DockOdds and fund additional features via [GitHub Sponsors](https://github.com/sponsors/DockOdds).
 - **Business or commercial use:** not covered by this license and requires a separate commercial license from DockOdds.

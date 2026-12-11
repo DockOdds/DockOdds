@@ -51,6 +51,8 @@ main { max-width: 1160px; padding: 1.7rem 1.25rem 3rem; margin: auto; }
 .settings-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .bookies-columns { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
 .bookies-columns label + label { margin-top: .7rem; }
+.bookie-tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; }
+.bookie-tabs button[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: white; }
 .bookie-pick { width: 100%; padding: .65rem; text-align: left; }
 .bookie-pick span { display: block; font-size: .85rem; font-weight: 400; }
 .bookie-pick[aria-pressed="true"] { border-color: var(--green); background: var(--wash); }

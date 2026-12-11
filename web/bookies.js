@@ -5,6 +5,8 @@ import {
 export function setupBookies({ reload, openMatcher }) {
   let workspace;
   let coverage;
+  let directory = [];
+  let category = "good";
   let selected = "";
   let coverageRequest = 0;
   let matchRequest = 0;
@@ -14,15 +16,13 @@ export function setupBookies({ reload, openMatcher }) {
   }
 
   function book() {
-    return workspace.books.find(row => row.id === selected);
+    return directory.find(row => row.id === selected);
   }
 
   function configure(data) {
     workspace = data;
     const current = league() || "soccer_epl";
     options("bookies-league", data.settings.leagues, "Choose a league", current);
-    options("settings-book", bookOptions(data.books), "New bookie", $("settings-book").value);
-    showEditor();
   }
 
   async function load() {
@@ -35,9 +35,15 @@ export function setupBookies({ reload, openMatcher }) {
     $("bookies-provider").textContent = providerName(workspace.settings.provider);
     notice("bookies-status", "Checking saved odds…");
     try {
-      const result = await api("/api/books/availability?league=" + encodeURIComponent(competition));
+      const [result, books] = await Promise.all([
+        api("/api/books/availability?league=" + encodeURIComponent(competition)),
+        api("/api/books/directory"),
+      ]);
       if (coverageRequest !== started) return;
       coverage = result;
+      directory = books;
+      options("settings-book", bookOptions(directory), "New bookie", $("settings-book").value);
+      showEditor();
       $("bookies-provider").textContent = providerName(result.provider) + " · saved odds";
       draw();
     } catch (error) {
@@ -48,9 +54,11 @@ export function setupBookies({ reload, openMatcher }) {
   function draw() {
     if (!coverage) return;
     const query = $("bookies-search").value.trim().toLowerCase();
-    const onlyAvailable = $("bookies-available").checked;
-    const rows = workspace.books.filter(row =>
-      row.value.name.toLowerCase().includes(query) && (!onlyAvailable || fixtures(row.id) > 0)
+    const onlyAvailable = category !== "gubbed" && $("bookies-available").checked;
+    $("bookies-available-label").hidden = category === "gubbed";
+    const rows = directory.filter(row =>
+      row.value.category === category && row.value.name.toLowerCase().includes(query)
+      && (!onlyAvailable || fixtures(row.id) > 0)
     ).sort((a, b) => Number(fixtures(b.id) > 0) - Number(fixtures(a.id) > 0));
     if (!rows.some(row => row.id === selected)) {
       selected = rows.find(row => fixtures(row.id) > 0)?.id ?? rows[0]?.id ?? "";
@@ -64,6 +72,10 @@ export function setupBookies({ reload, openMatcher }) {
   }
 
   function description(id) {
+    const row = directory.find(row => row.id === id);
+    if (row?.value.category === "gubbed") {
+      return row.value.saved_category === "gubbed" ? "Gubbed" : "Blocked through a linked bookie";
+    }
     const available = coverage.books.find(item => item.book === id);
     if (available?.fixtures) {
       const count = available.fixtures;
@@ -85,7 +97,7 @@ export function setupBookies({ reload, openMatcher }) {
       item.append(pick);
       return item;
     }));
-    const empty = workspace.books.length ? "No bookies match these filters." : "Add a bookie to get started.";
+    const empty = directory.length ? "No bookies in this category match the filters." : "Add a bookie to get started.";
     notice("bookies-status", rows.length ? "" : empty);
   }
 
@@ -95,6 +107,11 @@ export function setupBookies({ reload, openMatcher }) {
     if (!row) return;
     $("bookie-name").textContent = row.value.name;
     $("bookie-coverage").textContent = description(row.id);
+    $("bookie-actions").hidden = row.value.category === "gubbed";
+    if (row.value.category === "gubbed") {
+      matchRequest += 1;
+      return;
+    }
     const links = coverage.books
       .filter(item => item.book !== row.id && item.fixtures > 0)
       .sort((a, b) => b.fixtures - a.fixtures || bookName(workspace, a.book).localeCompare(bookName(workspace, b.book)))
@@ -125,11 +142,24 @@ export function setupBookies({ reload, openMatcher }) {
   }
 
   function showEditor() {
-    const existing = workspace.books.find(row => row.id === $("settings-book").value)?.value;
+    const existing = directory.find(row => row.id === $("settings-book").value)?.value;
     $("book-name").value = existing?.name ?? "";
     $("book-feed").value = existing?.feed ?? "";
+    $("book-category").value = existing?.saved_category ?? "prospective";
   }
 
+  function chooseCategory(next) {
+    category = next;
+    for (const tab of $("bookie-tabs").querySelectorAll("button")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.category === category));
+    }
+    draw();
+  }
+
+  $("bookie-tabs").addEventListener("click", event => {
+    const tab = event.target.closest("button[data-category]");
+    if (tab) chooseCategory(tab.dataset.category);
+  });
   $("bookies-league").addEventListener("change", load);
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
@@ -144,9 +174,13 @@ export function setupBookies({ reload, openMatcher }) {
   submit("book-form", "book-status", async () => {
     const id = $("settings-book").value;
     const path = id ? "/api/books/" + encodeURIComponent(id) : "/api/books";
-    await api(path, id ? "PUT" : "POST", { name: $("book-name").value, feed: $("book-feed").value });
+    const savedCategory = $("book-category").value;
+    await api(path, id ? "PUT" : "POST", {
+      name: $("book-name").value, feed: $("book-feed").value, category: savedCategory,
+    });
     await reload({ resetMatcher: true });
     await load();
+    chooseCategory(directory.find(row => row.id === id)?.value.category ?? savedCategory);
     notice("book-status", "Bookmaker saved.");
   });
   submit("book-link-form", "bookie-link-status", async () => {

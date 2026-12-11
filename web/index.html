@@ -55,12 +55,17 @@
           <h1>Bookies</h1>
           <p id="bookies-provider"></p>
         </header>
+        <div class="bookie-tabs" id="bookie-tabs" role="group" aria-label="Bookie categories">
+          <button type="button" data-category="good" aria-pressed="true">Good</button>
+          <button type="button" data-category="gubbed" aria-pressed="false">Gubbed</button>
+          <button type="button" data-category="prospective" aria-pressed="false">Prospective</button>
+        </div>
         <div class="columns bookies-columns">
           <section class="panel">
             <h2>Bookmaker list</h2>
             <label>League <select id="bookies-league"></select></label>
             <label>Search bookies <input id="bookies-search" type="search" placeholder="Bookmaker name"></label>
-            <label class="check"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
+            <label class="check" id="bookies-available-label"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
             <ul class="rows" id="bookies-list"></ul>
             <p class="notice" id="bookies-status" role="status"></p>
           </section>
@@ -73,6 +78,7 @@
                 </div>
                 <button class="small" id="bookie-edit" type="button">Edit bookie</button>
               </div>
+              <div id="bookie-actions">
               <form id="book-link-form" method="post">
                 <label>Linked bookie <select id="bookie-link"></select></label>
                 <small>Link choices have current saved back odds for the selected league and provider.</small>
@@ -84,12 +90,20 @@
               <ul class="rows" id="bookie-matches"></ul>
               <p class="notice" id="bookie-match-status" role="status"></p>
               <button class="primary" id="bookie-open-matcher" type="button">Open matcher</button>
+              </div>
             </section>
             <details class="panel bookie-editor" id="book-editor">
               <summary>Add or edit a bookie</summary>
               <form id="book-form" method="post">
                 <label>Bookmaker <select id="settings-book"></select></label>
                 <label>Name <input id="book-name" maxlength="100" required></label>
+                <label>Category
+                  <select id="book-category">
+                    <option value="good">Good</option>
+                    <option value="gubbed">Gubbed</option>
+                    <option value="prospective">Prospective</option>
+                  </select>
+                </label>
                 <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false"></label>
                 <small>Leave the feed key blank for manual odds.</small>
                 <button class="primary">Save bookmaker</button>

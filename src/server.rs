@@ -113,3 +113,387 @@ async fn response_headers(request: Request, next: Next) -> Response {
     );
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{secrets::hash_password, store};
+    use chrono::{Duration, Utc};
+    use serde_json::{Value, json};
+    use std::path::PathBuf;
+    use tokio::net::TcpListener;
+
+    struct TestServer {
+        base: String,
+        dir: PathBuf,
+        store: Store,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.handle.abort();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    async fn spawn_test_server(password: &str) -> TestServer {
+        let dir = std::env::temp_dir().join(format!("dockodds-http-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        secrets
+            .save("app-password", Some(&hash_password(password).unwrap()))
+            .unwrap();
+        let auth = Auth::new(&secrets, &dir, false, false).unwrap();
+        let refresh = odds::refresh::Refresh::new().unwrap();
+        let app = Arc::new(App {
+            store: store.clone(),
+            secrets,
+            auth,
+            refresh,
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, routes(app)).await.unwrap();
+        });
+        TestServer {
+            base: format!("http://{addr}"),
+            dir,
+            store,
+            handle,
+        }
+    }
+
+    async fn sign_in(client: &reqwest::Client, base: &str, password: &str) -> String {
+        let response = client
+            .post(format!("{base}/api/login"))
+            .header("x-matched-better", "web")
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn security_headers_and_auth_guards_protect_routes() {
+        let password = "integration-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+
+        let health = client.get(format!("{}/healthz", server.base)).send().await.unwrap();
+        assert_eq!(health.status(), StatusCode::NO_CONTENT);
+        assert_eq!(health.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        assert_eq!(health.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+        assert!(health.headers().get(header::CONTENT_SECURITY_POLICY).is_some());
+
+        let unauth = client.get(format!("{}/api/settings", server.base)).send().await.unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let no_header = client
+            .post(format!("{}/api/login", server.base))
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_header.status(), StatusCode::BAD_REQUEST);
+
+        let wrong_pw = client
+            .post(format!("{}/api/login", server.base))
+            .header("x-matched-better", "web")
+            .json(&json!({ "password": "wrong-password-long-enough" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_pw.status(), StatusCode::UNAUTHORIZED);
+
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let csrf_blocked = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csrf_blocked.status(), StatusCode::FORBIDDEN);
+
+        let logout = client
+            .post(format!("{}/api/logout", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+
+        let after_logout = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after_logout.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn end_to_end_matched_betting_flow_on_cached_odds() {
+        let password = "integration-test-password-456";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let now = Utc::now();
+        let snapshot = json!({
+            "fetched_at": now,
+            "events": [{
+                "id": "fx-ready",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "commence_time": now + Duration::hours(4),
+                "bookmakers": [
+                    {
+                        "key": "coral",
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Arsenal", "price": 3.1, "last_update": now, "bet_limit": null }]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h_lay",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Arsenal", "price": 3.2, "last_update": now, "bet_limit": 40.0 }]
+                        }]
+                    }
+                ]
+            }]
+        });
+        store::put(
+            &server.store.open().unwrap(),
+            "odds",
+            "soccer_epl/coral/smarkets",
+            &snapshot,
+        )
+        .unwrap();
+
+        let task: Value = client
+            .post(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Bet £10 free bet",
+                "mode": "freebet",
+                "stake": 10.0,
+                "plan": { "league": "soccer_epl", "filters": { "min_back": 3.0 } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let task_id = task["id"].as_str().unwrap();
+
+        let board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "task_id": task_id, "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(board["matches"][0]["status"], "ready");
+
+        let selected: Value = client
+            .post(format!("{}/api/matches/select", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "scope": { "task_id": task_id, "league": "soccer_epl" },
+                "event_id": "fx-ready",
+                "selection": "Arsenal"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        let bet_id = "00000000000000000000000000000099";
+        let logged: Value = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": bet_id,
+                "book": "coral",
+                "task_id": task_id,
+                "exchange": "smarkets",
+                "league": "soccer_epl",
+                "fixture": selected["fixture"],
+                "event": selected["event"],
+                "selection": selected["selection"],
+                "prices": selected["prices"]
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(logged["already_logged"], false);
+
+        let tasks_after: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tasks_after.as_array().unwrap().len(), 0);
+
+        let settled = client
+            .put(format!("{}/api/bets/{bet_id}/settlement", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "net": 6.45, "bookmaker_withdrawal": 21.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(settled.status(), StatusCode::NO_CONTENT);
+
+        let conflict = client
+            .put(format!("{}/api/bets/{bet_id}/settlement", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "net": 1.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+        let withdrawn = client
+            .put(format!("{}/api/bets/{bet_id}/withdrawals/bookmaker", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(withdrawn.status(), StatusCode::NO_CONTENT);
+
+        let ledger: Value = client
+            .get(format!("{}/api/ledger", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ledger["realised_pence"], 645);
+        assert_eq!(ledger["pending_withdrawal_pence"], 0);
+        assert_eq!(ledger["withdrawn"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn refresh_requires_confirmation_and_rejects_replay() {
+        let password = "integration-test-password-789";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        client
+            .put(format!("{}/api/settings/keys/the_odds_api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "key": "synthetic-key-only" }))
+            .send()
+            .await
+            .unwrap();
+
+        let now = Utc::now();
+        store::put(
+            &server.store.open().unwrap(),
+            "odds",
+            "soccer_epl/coral/smarkets",
+            &json!({ "fetched_at": now, "events": [] }),
+        )
+        .unwrap();
+
+        let estimate: Value = client
+            .post(format!("{}/api/matches/refresh", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(estimate["cost"], 1);
+        let id = estimate["id"].as_str().unwrap();
+
+        let confirmed = client
+            .post(format!("{}/api/matches/refresh/confirm", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "id": id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(confirmed.status(), StatusCode::OK);
+
+        let replayed = client
+            .post(format!("{}/api/matches/refresh/confirm", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "id": id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replayed.status(), StatusCode::BAD_REQUEST);
+    }
+}

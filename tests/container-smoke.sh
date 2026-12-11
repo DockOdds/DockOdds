@@ -63,9 +63,13 @@ test "$(status "$local_base/api/settings")" = 403
 test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
+[[ $(curl -fsS "$base/") == *'id="settlement-quick"'* ]]
+[[ $(curl -fsS "$base/") == *'id="match-stake-presets"'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
+[[ $(curl -fsS "$base/ui.js") == *'signedMoney'* ]]
+[[ $(curl -fsS "$base/ledger.js") == *'applyQuickFill'* ]]
 login
 request "$base/api/books/directory" | jq -e '
     any(.[]; .id == "coral" and .value.category == "good")

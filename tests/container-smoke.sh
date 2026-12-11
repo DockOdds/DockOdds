@@ -62,6 +62,7 @@ curl -fsS -H 'Host: 127.0.0.1:18081' "$local_base/api/session" | jq -e '.local' 
 test "$(status "$local_base/api/settings")" = 403
 test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
+[[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]

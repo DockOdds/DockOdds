@@ -72,7 +72,6 @@ export function setupMatcher({ onLogged }) {
     version += 1;
     quote = null;
     $("match-returned-label").hidden = $("match-mode").value !== "freebet";
-    $("refresh").hidden = true;
     $("match-list").replaceChildren();
     calculator.reset();
     notice("match-status");
@@ -85,7 +84,6 @@ export function setupMatcher({ onLogged }) {
   }
 
   function render(data) {
-    $("refresh").hidden = !data.feed_linked || !data.provider_configured || data.deadline_passed;
     $("match-list").replaceChildren(...data.matches.map(matchRow));
     if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.");
     else if (data.provider === "manual") notice("match-status", "Enter prices in the calculator.");
@@ -120,6 +118,7 @@ export function setupMatcher({ onLogged }) {
   submit("scope-form", "match-status", compare);
   $("clear-task").addEventListener("click", () => open(null));
   $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
+    if (!$("scope-form").reportValidity()) return;
     const started = version;
     const estimate = await api("/api/matches/refresh", "POST", scope());
     if (version !== started) return;

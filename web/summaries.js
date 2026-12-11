@@ -1,5 +1,6 @@
 import {
-  $, accountName, amountClass, api, bookName, dateTime, element, money, notice, signedMoney,
+  $, accountName, amountClass, api, badge, bookName, dateTime, element, modeName, money,
+  notice, signedMoney,
 } from "./ui.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -11,13 +12,14 @@ export function setupSummaries(workspace) {
   return async function load() {
     const started = ++revision;
     try {
-      const report = await api("/api/ledger");
+      const [report, calculations] = await Promise.all([api("/api/ledger"), api("/api/calculations")]);
       const current = workspace();
       if (revision !== started || !current) return;
       renderTotals(report);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
       renderManual(current, report.manual);
+      renderCalculations(calculations);
       notice("summary-status");
     } catch (error) {
       if (revision === started) notice("summary-status", error.message, true);
@@ -67,6 +69,54 @@ function renderManual(workspace, manual) {
     return row;
   });
   $("summary-manual-items").replaceChildren(...(rows.length ? rows : [element("li", "No manually logged items.", "empty-row")]));
+}
+
+function renderCalculations(data) {
+  const cells = [
+    ["Saved raw calculations", String(data.raw_count), "Awaiting cleanup window", "amount"],
+    ["Condensed calculations", String(data.totals.condensed_count), pounds(data.totals.condensed_stake_pence) + " total stake", "amount"],
+    [
+      "Condensed expected P&L",
+      signedPounds(data.totals.condensed_expected_pence),
+      count(data.summaries.length, "summarised day"),
+      amountClass(data.totals.condensed_expected_pence / 100),
+    ],
+  ];
+  $("summary-calc-totals").replaceChildren(...cells.map(([label, text, detail, cls]) => {
+    const cell = element("div");
+    const value = element("dd", text, cls);
+    if (detail) value.append(element("small", detail));
+    cell.append(element("dt", label), value);
+    return cell;
+  }));
+
+  const dayRows = data.summaries.map(day => {
+    const row = element("li", null, "row");
+    const detail = element("div");
+    detail.append(
+      element("strong", day.day),
+      element("span", count(day.count, "calculation") + " · Stake " + pounds(day.total_stake_pence)
+        + " · Best " + signedPounds(day.best_expected_pence) + " / Worst " + signedPounds(day.worst_expected_pence), "muted"),
+    );
+    row.append(detail, element("strong", signedPounds(day.total_expected_pence), amountClass(day.total_expected_pence / 100)));
+    return row;
+  });
+  $("summary-calc-days").replaceChildren(...(dayRows.length ? dayRows : [element("li", "No condensed daily summaries yet.", "empty-row")]));
+
+  const recentRows = data.recent.map(calc => {
+    const row = element("li", null, "row");
+    const detail = element("div");
+    detail.append(
+      element("strong", money(calc.stake) + " @ " + calc.back + " / " + calc.lay),
+      element("span", "Lay " + money(calc.lay_stake) + " · Liability " + money(calc.liability) + " · " + dateTime(calc.calculated_at), "muted"),
+    );
+    const badges = element("div", null, "badge-row");
+    badges.append(badge(modeName(calc.mode) ?? calc.mode, calc.mode === "freebet" ? "accent" : "neutral"));
+    detail.append(badges);
+    row.append(detail, element("strong", signedPounds(calc.expected_pence), amountClass(calc.expected_pence / 100)));
+    return row;
+  });
+  $("summary-calc-recent").replaceChildren(...(recentRows.length ? recentRows : [element("li", "No calculations stored yet.", "empty-row")]));
 }
 
 function renderMonths(report) {

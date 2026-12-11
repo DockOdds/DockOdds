@@ -346,6 +346,24 @@
             <ul class="rows" id="summary-manual-items"></ul>
           </details>
         </section>
+        <section class="panel ledger-history">
+          <div class="panel-head">
+            <h2>Stored calculations</h2>
+            <a class="inline-link" href="/api/calculations.csv">Export CSV</a>
+          </div>
+          <p class="muted">Calculator runs are saved in SQLite and condensed into daily summaries by the cleanup timer.</p>
+          <dl class="ledger-totals summary-totals" id="summary-calc-totals"></dl>
+          <div class="stack">
+            <details>
+              <summary>Condensed daily summaries</summary>
+              <ul class="rows" id="summary-calc-days"></ul>
+            </details>
+            <details>
+              <summary>Recent calculations</summary>
+              <ul class="rows" id="summary-calc-recent"></ul>
+            </details>
+          </div>
+        </section>
       </section>
 
       <section id="settings" data-page hidden>
@@ -356,17 +374,42 @@
           </div>
         </header>
         <div class="columns settings-columns">
-          <section class="panel">
-            <h2>Expected value</h2>
-            <p id="settings-expected-meta" class="muted small"></p>
-            <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Matches to see its expected value here.</p>
-            <p class="notice">The lower of Back wins and Lay wins is saved in Bet log.</p>
-            <div class="log">
-              <label class="check"><input id="settings-bet-placed" type="checkbox" disabled> I placed both bets and checked the offer terms.</label>
-              <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
-            </div>
-            <p class="notice" id="settings-log-status" role="status"></p>
-          </section>
+          <div class="stack">
+            <section class="panel">
+              <h2>Expected value</h2>
+              <p id="settings-expected-meta" class="muted small"></p>
+              <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Matches to see its expected value here.</p>
+              <p class="notice">The lower of Back wins and Lay wins is saved in Bet log.</p>
+              <div class="log">
+                <label class="check"><input id="settings-bet-placed" type="checkbox" disabled> I placed both bets and checked the offer terms.</label>
+                <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
+              </div>
+              <p class="notice" id="settings-log-status" role="status"></p>
+            </section>
+            <section class="panel">
+              <h2>Cleanup &amp; summarise timer</h2>
+              <form id="maintenance-form" method="post">
+                <label>Run every (minutes)
+                  <input id="cleanup-interval" type="number" min="0" max="10080" step="1" required>
+                </label>
+                <small>Set to 0 to pause automatic cleanup. Minimum active timer is 5 minutes.</small>
+                <div class="fields">
+                  <label>Keep raw calculations (days)
+                    <input id="calc-retention" type="number" min="0" max="3650" step="1" required>
+                  </label>
+                  <label>Keep settled bets (days)
+                    <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
+                  </label>
+                </div>
+                <div class="actions">
+                  <button type="submit" class="primary">Save timer</button>
+                  <button type="button" id="run-cleanup">Run cleanup now</button>
+                </div>
+              </form>
+              <p class="notice" id="maintenance-last-run"></p>
+              <p class="notice" id="maintenance-status" role="status"></p>
+            </section>
+          </div>
           <div class="stack">
             <section class="panel">
               <h2>Odds and calculator</h2>

@@ -87,7 +87,7 @@ export function setupLedger(workspace) {
 
     if (!bet.prices || bet.prices.mode === "manual") return;
     try {
-      const calc = await api("/api/calculate", "POST", bet.prices);
+      const calc = await api("/api/calculate?preview=1", "POST", bet.prices);
       if (selected?.id !== row.id) return;
       settledMath = { prices: bet.prices, calc };
       $("settlement-summary").textContent = [

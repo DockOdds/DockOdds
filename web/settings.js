@@ -1,4 +1,4 @@
-import { $, api, badge, notice, number, run, submit } from "./ui.js";
+import { $, api, badge, dateTime, notice, number, run, submit } from "./ui.js";
 
 export function setupSettings(reload) {
   let workspace;
@@ -42,6 +42,36 @@ export function setupSettings(reload) {
     notice("key-status", "Key removed.", "success");
   }));
 
+  function showMaintenance(status) {
+    if (!status) return;
+    $("cleanup-interval").value = status.config.interval_minutes;
+    $("calc-retention").value = status.config.calc_retention_days;
+    $("bet-retention").value = status.config.bet_retention_days;
+    const last = status.last_run;
+    notice(
+      "maintenance-last-run",
+      last ? formatRun(last) : "No cleanup run yet.",
+      last ? "info" : false,
+    );
+  }
+
+  submit("maintenance-form", "maintenance-status", async () => {
+    await api("/api/maintenance", "PUT", {
+      interval_minutes: Math.trunc(number("cleanup-interval") ?? 0),
+      calc_retention_days: Math.trunc(number("calc-retention") ?? 0),
+      bet_retention_days: Math.trunc(number("bet-retention") ?? 1),
+    });
+    await reload();
+    notice("maintenance-status", "Cleanup schedule saved.", "success");
+  });
+
+  $("run-cleanup").addEventListener("click", () => run($("run-cleanup"), "maintenance-status", async () => {
+    const report = await api("/api/maintenance/run", "POST");
+    await reload();
+    notice("maintenance-last-run", formatRun(report), "info");
+    notice("maintenance-status", "Cleanup and summarise complete.", "success");
+  }));
+
   return data => {
     workspace = data;
     const { provider, value } = data.settings;
@@ -51,5 +81,12 @@ export function setupSettings(reload) {
     $("default-stake").value = value.stake;
     $("linked-blocks").checked = value.share_linked_blocks;
     showKey();
+    showMaintenance(data.maintenance);
   };
+}
+
+function formatRun(report) {
+  return "Last run " + dateTime(report.ran_at)
+    + " · Condensed " + report.condensed_calculations + " calc, "
+    + report.condensed_bets + " bets · Pruned " + report.pruned_odds + " stale odds";
 }

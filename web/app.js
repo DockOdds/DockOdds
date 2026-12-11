@@ -29,15 +29,15 @@ const renderTasks = setupTasks({
 const renderSettings = setupSettings(reload);
 
 async function reload({ resetMatcher = false } = {}) {
-  const [books, tasks, settings, ledger] = await Promise.all([
-    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/ledger"),
+  const [books, tasks, settings, ledger, maintenance] = await Promise.all([
+    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/ledger"), api("/api/maintenance"),
   ]);
   const first = !workspace;
-  workspace = { books, tasks, settings };
+  workspace = { books, tasks, settings, maintenance };
   setCountBadge("nav-history-count", ledger.open.length + ledger.withdrawals.length);
   bookies.configure(workspace);
   renderTasks(workspace);
-  if (first || resetMatcher) renderSettings(workspace);
+  renderSettings(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }
 

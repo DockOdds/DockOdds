@@ -178,41 +178,35 @@
           <section class="panel">
             <h2>Open to-dos</h2>
             <ul class="rows" id="task-list"></ul>
-            <p class="notice" id="task-status" role="status"></p>
           </section>
-          <div class="stack">
-            <section class="panel">
-              <h2>Qualifying bet to-do</h2>
-              <form id="qualifying-task-form" method="post"></form>
-              <p class="notice" id="qualifying-task-status" role="status"></p>
-            </section>
-            <section class="panel">
-              <h2>Free bet to-do</h2>
-              <form id="freebet-task-form" method="post"></form>
-              <p class="notice" id="freebet-task-status" role="status"></p>
-            </section>
-          </div>
-          <template id="task-fields">
-              <label>Title <input name="title" maxlength="200" required></label>
-              <label>Bookmaker <select name="book" required></select></label>
+          <section class="panel">
+            <h2>Add a to-do</h2>
+            <form id="task-form" method="post">
+              <label>Title <input id="task-title" maxlength="200" required></label>
+              <label>Bookmaker <select id="task-book" required></select></label>
               <div class="fields">
-                <label><span data-stake-label>Stake (£)</span> <input name="stake" type="number" min="0.01" max="10000" step="0.01"></label>
-                <label>League <select name="league"></select></label>
-                <label>Deadline (UK date) <input name="due" type="date"></label>
+                <label>Bet type
+                  <select id="task-mode"><option value="qualifying">Qualifying</option><option value="freebet">Free bet</option></select>
+                </label>
+                <label>Stake (£) <input id="task-stake" type="number" min="0.01" max="10000" step="0.01"></label>
+                <label>League <select id="task-league"></select></label>
+                <label>Deadline (UK date) <input id="task-due" type="date"></label>
               </div>
-              <label class="check" data-freebet-only hidden><input name="stake_returned" type="checkbox"> Free bet stake returned</label>
+              <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
               <details>
                 <summary>Offer requirements</summary>
                 <div class="fields">
-                  <label>Minimum back odds <input name="min_back" type="number" min="1.01" max="10000" step="any"></label>
-                  <label>Maximum back odds <input name="max_back" type="number" min="1.01" max="10000" step="any"></label>
-                  <label>Maximum liability (£) <input name="max_liability" type="number" min="0.01" max="10000000" step="0.01"></label>
-                  <label>Minimum lay liquidity (£) <input name="min_liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label>Minimum back odds <input id="min-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum back odds <input id="max-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum liability (£) <input id="max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label>Minimum lay liquidity (£) <input id="min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
                 </div>
               </details>
-              <label>Offer terms or notes <textarea name="note" maxlength="4000" rows="3"></textarea></label>
+              <label>Offer terms or notes <textarea id="task-note" maxlength="4000" rows="3"></textarea></label>
               <button class="primary">Add to-do</button>
-          </template>
+            </form>
+            <p class="notice" id="task-status" role="status"></p>
+          </section>
         </div>
       </section>
 

@@ -1,10 +1,21 @@
-import { $, api, bookName, goodBookOptions, button, element, modeName, money, notice, options, run, submit } from "./ui.js";
+import { $, api, bookName, goodBookOptions, button, element, modeName, money, notice, number, options, run, submit } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
-  const cards = ["qualifying", "freebet"].map(mode => setupTaskCard(mode, reload));
+  $("task-mode").addEventListener("change", showStakeReturned);
+  submit("task-form", "task-status", async () => {
+    await api("/api/tasks", "POST", taskInput());
+    $("task-form").reset();
+    showStakeReturned();
+    await reload();
+    notice("task-status", "To-do added.");
+  });
 
   return workspace => {
-    for (const render of cards) render(workspace);
+    const book = $("task-book").value;
+    const league = $("task-league").value;
+    const bookies = goodBookOptions(workspace.books);
+    options("task-book", bookies, bookies.length ? "Choose bookmaker" : "No Good bookies", book);
+    options("task-league", workspace.settings.leagues, "Any league", league);
     const rows = workspace.tasks.map(row => {
       const task = row.value;
       const openable = task.format === "single" && task.mode !== "manual";
@@ -30,46 +41,21 @@ export function setupTasks({ open, reload }) {
   };
 }
 
-function setupTaskCard(mode, reload) {
-  const form = $(mode + "-task-form");
-  const status = mode + "-task-status";
-  const freebet = mode === "freebet";
-  form.append($("task-fields").content.cloneNode(true));
-  const fields = form.elements;
-  fields.book.id = mode + "-task-book";
-  fields.league.id = mode + "-task-league";
-  if (freebet) {
-    form.querySelector("[data-freebet-only]").hidden = false;
-    form.querySelector("[data-stake-label]").textContent = "Free bet amount (£)";
-    fields.stake.required = true;
-  }
-  const save = form.querySelector("button");
-  save.textContent = freebet ? "Add free bet to-do" : "Add qualifying to-do";
-  submit(form.id, status, async () => {
-    await api("/api/tasks", "POST", taskInput(fields, mode));
-    form.reset();
-    await reload();
-    notice(status, "To-do added.");
-  });
-  return workspace => {
-    const books = goodBookOptions(workspace.books);
-    options(fields.book.id, books, books.length ? "Choose bookmaker" : "No Good bookies", fields.book.value);
-    options(fields.league.id, workspace.settings.leagues, "Any league", fields.league.value);
-    save.disabled = books.length === 0;
-  };
+function showStakeReturned() {
+  $("task-returned-label").hidden = $("task-mode").value !== "freebet";
 }
 
-function taskInput(fields, mode) {
-  const amount = name => fields[name].value === "" ? null : fields[name].valueAsNumber;
+function taskInput() {
+  const mode = $("task-mode").value;
   return {
-    book: fields.book.value, title: fields.title.value, note: fields.note.value,
-    mode, stake: amount("stake"),
+    book: $("task-book").value, title: $("task-title").value, note: $("task-note").value,
+    mode, stake: number("task-stake"),
     plan: {
-      league: fields.league.value || null, due: fields.due.value || null,
-      free_stake_returned: mode === "freebet" && fields.stake_returned.checked,
+      league: $("task-league").value || null, due: $("task-due").value || null,
+      free_stake_returned: mode === "freebet" && $("task-returned").checked,
       filters: {
-        min_back: amount("min_back"), max_back: amount("max_back"),
-        max_liability: amount("max_liability"), min_liquidity: amount("min_liquidity"),
+        min_back: number("min-back"), max_back: number("max-back"),
+        max_liability: number("max-liability"), min_liquidity: number("min-liquidity"),
       },
     },
   };

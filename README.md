@@ -51,3 +51,10 @@ node --check web/app.js
 docker build -f docker/Dockerfile -t dockodds-test .
 bash tests/container-smoke.sh dockodds-test
 ~~~
+
+## License
+
+DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)).
+
+- **Personal and non-commercial use:** free and permitted under the terms of [LICENSE](LICENSE).
+- **Business or commercial use:** not covered by this license and requires a separate commercial license from DockOdds.

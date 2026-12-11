@@ -166,6 +166,18 @@ request "$base/api/ledger" | jq -e '
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null
+manual=$(jq '.id = "00000000000000000000000000000002" | .task_id = null | .fixture = null' <<< "$bet")
+request -d "$manual" "$base/api/bets" >/dev/null
+request "$base/api/ledger" | jq -e '
+    .manual.open_expected_pence == .open_expected_pence
+    and .overall_pence == (.realised_pence + .open_expected_pence)
+    and .manual.recent[0].realised == false
+' >/dev/null
+request -X PUT -d '{"net":7.25}' "$base/api/bets/00000000000000000000000000000002/settlement" >/dev/null
+request "$base/api/ledger" | jq -e '
+    .manual.realised_pence == 725 and .manual.open_expected_pence == 0
+    and .overall_pence == 690 and .manual.recent[0].realised
+' >/dev/null
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

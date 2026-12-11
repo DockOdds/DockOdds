@@ -188,6 +188,22 @@ struct Month {
     entries: usize,
 }
 
+#[derive(Serialize)]
+struct ManualEntry {
+    event: String,
+    book: String,
+    logged_at: DateTime<Utc>,
+    realised: bool,
+    amount_pence: Option<i64>,
+}
+
+#[derive(Serialize, Default)]
+struct ManualSummary {
+    realised_pence: i64,
+    open_expected_pence: i64,
+    recent: Vec<ManualEntry>,
+}
+
 #[derive(Serialize, Default)]
 pub struct Report {
     open: Vec<Row<Bet>>,
@@ -196,12 +212,14 @@ pub struct Report {
     withdrawn: Vec<WithdrawalRow>,
     realised_pence: i64,
     open_expected_pence: i64,
+    overall_pence: i64,
     pending_withdrawal_pence: i64,
     compacted_count: usize,
     compacted_pence: i64,
     realised_count: usize,
     unpriced_open: usize,
     months: Vec<Month>,
+    manual: ManualSummary,
 }
 
 pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
@@ -226,6 +244,9 @@ pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     for row in bets {
         report.add(row);
     }
+    report.overall_pence = report
+        .realised_pence
+        .saturating_add(report.open_expected_pence);
     report.recent_settled.sort_by_key(|row| {
         let date = row
             .value
@@ -248,6 +269,7 @@ pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
 
 impl Report {
     fn add(&mut self, row: Row<Bet>) {
+        self.manual.add(&row.value);
         if let Some(settled) = &row.value.settlement {
             self.add_realised(settled.date, settled.net_pence);
             for withdrawal in &settled.withdrawals {
@@ -306,6 +328,40 @@ impl Report {
     }
 }
 
+impl ManualSummary {
+    fn add(&mut self, bet: &Bet) {
+        let has_acca = bet
+            .details
+            .get("acca_legs")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|legs| !legs.is_empty());
+        if bet.mode != Mode::Manual && (bet.fixture.is_some() || has_acca) {
+            return;
+        }
+        let realised = bet.mode == Mode::Manual || bet.settlement.is_some();
+        let amount = bet
+            .settlement
+            .as_ref()
+            .map(|entry| entry.net_pence)
+            .or(bet.expected_pence);
+        let subtotal = if realised {
+            &mut self.realised_pence
+        } else {
+            &mut self.open_expected_pence
+        };
+        *subtotal = subtotal.saturating_add(amount.unwrap_or_default());
+        if self.recent.len() < 100 {
+            self.recent.push(ManualEntry {
+                event: bet.event.clone(),
+                book: bet.book.clone(),
+                logged_at: bet.logged_at,
+                realised,
+                amount_pence: amount,
+            });
+        }
+    }
+}
+
 fn recent_months(today: NaiveDate) -> Vec<Month> {
     let month = today.with_day(1).unwrap();
     (0..6)
@@ -317,4 +373,32 @@ fn recent_months(today: NaiveDate) -> Vec<Month> {
             entries: 0,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn includes_legacy_manual_entries_once_using_the_actual_settlement() {
+        let bet: Bet = serde_json::from_value(json!({
+            "book": "", "event": "Manual adjustment", "selection": "", "mode": "manual",
+            "logged_at": "2026-12-10T12:00:00Z", "expected_pence": 100,
+            "settlement": {"net_pence": 250, "date": "2026-12-10"}
+        }))
+        .unwrap();
+        let mut report = Report {
+            months: recent_months(NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()),
+            ..Report::default()
+        };
+        report.add(Row {
+            id: "manual".into(),
+            value: bet,
+        });
+        assert_eq!(report.realised_pence, 250);
+        assert_eq!(report.manual.realised_pence, 250);
+        assert_eq!(report.months.last().unwrap().net_pence, 250);
+        assert_eq!(report.realised_count, 1);
+    }
 }

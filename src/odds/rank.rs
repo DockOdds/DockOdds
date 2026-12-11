@@ -193,3 +193,140 @@ fn quote_status(
     }
     Status::Ready
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        calculator::Mode,
+        settings::{Exchange, Settings, Source},
+        tasks::Filters,
+    };
+    use chrono::TimeZone;
+
+    fn sample_feed() -> Feed {
+        Feed {
+            key: "soccer_epl/coral/smarkets".into(),
+            back: "coral".into(),
+            lay: "smarkets",
+            remote_back: "coral".into(),
+            remote_lay: "smarkets",
+        }
+    }
+
+    fn sample_search(filters: Filters) -> Search {
+        Search {
+            bookmaker: "Coral".into(),
+            league: "soccer_epl".into(),
+            settings: Settings {
+                exchange: Exchange::Smarkets,
+                commission: 2.0,
+                stake: 10.0,
+                share_linked_blocks: false,
+            },
+            source: Source::TheOddsApi,
+            feed: Some(sample_feed()),
+            mode: Mode::Qualifying,
+            stake: 10.0,
+            stake_returned: false,
+            deadline: None,
+            filters,
+            hours: 24,
+        }
+    }
+
+    fn event_with(
+        id: &str,
+        starts_at: DateTime<Utc>,
+        back: f64,
+        lay: f64,
+        updated: Option<DateTime<Utc>>,
+        limit: Option<f64>,
+    ) -> Event {
+        Event {
+            id: id.into(),
+            home_team: "Arsenal".into(),
+            away_team: "Chelsea".into(),
+            commence_time: starts_at,
+            bookmakers: vec![
+                Firm {
+                    key: "coral".into(),
+                    last_update: updated,
+                    markets: vec![Market {
+                        key: "h2h".into(),
+                        last_update: updated,
+                        outcomes: vec![Outcome {
+                            name: "Home".into(),
+                            price: back,
+                            last_update: updated,
+                            bet_limit: None,
+                        }],
+                    }],
+                },
+                Firm {
+                    key: "smarkets".into(),
+                    last_update: updated,
+                    markets: vec![Market {
+                        key: "h2h_lay".into(),
+                        last_update: updated,
+                        outcomes: vec![Outcome {
+                            name: "Home".into(),
+                            price: lay,
+                            last_update: updated,
+                            bet_limit: limit,
+                        }],
+                    }],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn ranks_ready_matches_best_first_and_flags_quote_issues() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).unwrap();
+        let kickoff = now + Duration::hours(4);
+        let fresh = Some(now - Duration::minutes(5));
+        let stale = Some(now - Duration::hours(7));
+        let future_clock = Some(now + Duration::minutes(5));
+
+        let saved = Saved {
+            snapshot: super::super::cache::Snapshot {
+                fetched_at: now - Duration::minutes(5),
+                events: vec![
+                    event_with("worse", kickoff, 2.0, 2.2, fresh, Some(30.0)),
+                    event_with("best", kickoff, 3.0, 3.05, fresh, Some(30.0)),
+                    event_with("no-liq", kickoff, 3.0, 3.05, fresh, None),
+                    event_with("low-liq", kickoff, 3.0, 3.05, fresh, Some(2.0)),
+                    event_with("stale", kickoff, 3.0, 3.05, stale, Some(30.0)),
+                    event_with("future", kickoff, 3.0, 3.05, future_clock, Some(30.0)),
+                    event_with("too-far", now + Duration::hours(48), 3.0, 3.05, fresh, Some(30.0)),
+                ],
+            },
+            hours: 6,
+            expires_at: now + Duration::hours(5),
+        };
+
+        let feed = sample_feed();
+        let results = rank(&saved, &sample_search(Filters::default()), &feed, now);
+        let ids: Vec<(&str, Status)> = results
+            .iter()
+            .map(|row| (row.fixture.id.as_str(), row.status))
+            .collect();
+
+        assert_eq!(ids[0], ("best", Status::Ready));
+        assert_eq!(ids[1], ("worse", Status::Ready));
+        assert!(results[0].prices.is_some());
+        assert!(ids.contains(&("no-liq", Status::CheckLiquidity)));
+        assert!(ids.contains(&("stale", Status::Expired)));
+        assert!(ids.contains(&("future", Status::Unverified)));
+        assert!(!ids.iter().any(|(id, _)| *id == "low-liq" || *id == "too-far"));
+        assert!(
+            results
+                .iter()
+                .filter(|row| row.status != Status::Ready)
+                .all(|row| row.prices.is_none() && row.result.is_none())
+        );
+
+        assert_eq!(current_back_fixtures(&saved, &feed, now), 5);
+    }
+}

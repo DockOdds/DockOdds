@@ -123,3 +123,59 @@ impl<'a> Budget<'a> {
         store::put(db, "quota", &self.id, usage)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserves_reconciles_and_enforces_limits() {
+        let dir = std::env::temp_dir().join(format!("dockodds-quota-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let budget = Budget::new(&store, Source::TheOddsApi, "test-key-123", 10);
+
+        assert!(budget.require(1).is_err());
+        budget.reconcile(Some(5), None).unwrap();
+        budget.require(1).unwrap();
+        budget.reserve(3).unwrap();
+
+        let after_reserve = budget.read().unwrap();
+        assert_eq!(after_reserve.spent, 3);
+        assert_eq!(after_reserve.remaining, Some(2));
+        assert!(budget.require(3).is_err());
+
+        budget.reconcile(Some(4), Some((3, 1))).unwrap();
+        let reconciled = budget.read().unwrap();
+        assert_eq!(reconciled.spent, 1);
+        assert_eq!(reconciled.remaining, Some(4));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn persists_oddspapi_checked_field_and_resets_old_month() {
+        let dir = std::env::temp_dir().join(format!("dockodds-quota-papi-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let budget = Budget::new(&store, Source::Oddspapi, "papi-key", 10);
+
+        budget.reconcile(Some(20), None).unwrap();
+        let raw: serde_json::Value = store::get(&store.open().unwrap(), "quota", &budget.id)
+            .unwrap()
+            .unwrap();
+        assert!(raw.get("checked").is_some());
+        assert!(raw.get("checked_at").is_none());
+
+        store::put(
+            &store.open().unwrap(),
+            "quota",
+            &budget.id,
+            &serde_json::json!({ "remaining": 9, "spent": 8, "month": "2020-01" }),
+        )
+        .unwrap();
+        let reset = budget.read().unwrap();
+        assert_eq!(reset.spent, 0);
+        assert_eq!(reset.remaining, None);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

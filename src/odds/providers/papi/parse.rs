@@ -103,3 +103,88 @@ fn time(value: &Value) -> Option<DateTime<Utc>> {
 fn price(value: &Value) -> Option<f64> {
     value.as_f64().filter(|price| *price > 1.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_active_epl_lay_ladder_and_skips_inactive_or_other_fixtures() {
+        let payload = json!([
+            {
+                "fixtureId": "fx-1",
+                "sportId": 10,
+                "tournamentId": 17,
+                "statusId": 0,
+                "trueStartTime": null,
+                "participant1Name": "Arsenal",
+                "participant2Name": "Chelsea",
+                "startTime": "2026-12-12T15:00:00Z",
+                "bookmakerOdds": {
+                    "smarkets": {
+                        "bookmakerIsActive": true,
+                        "suspended": false,
+                        "markets": {
+                            "101": {
+                                "marketActive": true,
+                                "outcomes": {
+                                    "101": {
+                                        "players": {
+                                            "0": {
+                                                "active": true,
+                                                "bookmakerChangedAt": "2026-12-11T12:00:00Z",
+                                                "exchangeMeta": {
+                                                    "availableToLay": [
+                                                        { "price": 2.4, "size": 50.0 },
+                                                        { "price": 2.1, "size": 0.0 },
+                                                        { "price": 2.25, "size": 18.5 }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "fixtureId": "fx-wrong-league",
+                "sportId": 10,
+                "tournamentId": 99,
+                "statusId": 0,
+                "trueStartTime": null,
+                "participant1Name": "A",
+                "participant2Name": "B",
+                "startTime": "2026-12-12T15:00:00Z",
+                "bookmakerOdds": {}
+            },
+            {
+                "fixtureId": "fx-started",
+                "sportId": 10,
+                "tournamentId": 17,
+                "statusId": 0,
+                "trueStartTime": "2026-12-11T15:00:00Z",
+                "participant1Name": "A",
+                "participant2Name": "B",
+                "startTime": "2026-12-12T15:00:00Z",
+                "bookmakerOdds": {}
+            }
+        ]);
+
+        let parsed = events(&payload, "smarkets", "smarkets", true).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "oddspapi:fx-1");
+        let outcome = &parsed[0].bookmakers[0].markets[0].outcomes[0];
+        assert_eq!(outcome.name, "Arsenal");
+        assert_eq!(outcome.price, 2.25);
+        assert_eq!(outcome.bet_limit, Some(18.5));
+    }
+
+    #[test]
+    fn rejects_unreadable_fixture_payloads() {
+        assert!(events(&json!({ "unexpected": true }), "coral", "coral", false).is_err());
+    }
+}

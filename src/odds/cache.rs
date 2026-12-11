@@ -157,3 +157,87 @@ fn daily_expiry(fetched_at: DateTime<Utc>) -> DateTime<Utc> {
         .map(|time| time.with_timezone(&Utc))
         .unwrap_or(fetched_at)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use chrono::TimeZone;
+    use serde_json::json;
+
+    fn sample_book(name: &str, feed: &str, status: &str) -> Book {
+        serde_json::from_value(json!({
+            "name": name,
+            "feed": feed,
+            "status": status,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn maps_bookmaker_feeds_and_rejects_placeholders_and_exchanges() {
+        let ladbrokes = sample_book("Ladbrokes", "ladbrokes", "known");
+        let feed = Feed::for_book(Source::TheOddsApi, "soccer_epl", &ladbrokes, Exchange::Smarkets).unwrap();
+        assert_eq!(feed.key, "soccer_epl/ladbrokes_uk/smarkets");
+        assert_eq!(feed.back, "ladbrokes_uk");
+
+        let placeholder = sample_book("Draft", "coral", "placeholder");
+        assert!(Feed::for_book(Source::TheOddsApi, "soccer_epl", &placeholder, Exchange::Smarkets).is_none());
+
+        let same_as_exchange = sample_book("Smarkets", "smarkets", "known");
+        assert!(Feed::for_book(Source::TheOddsApi, "soccer_epl", &same_as_exchange, Exchange::Smarkets).is_none());
+
+        let betmgm = sample_book("BetMGM UK", "betmgm", "known");
+        let papi = Feed::for_book(Source::Oddspapi, "soccer_epl", &betmgm, Exchange::BetfairExUk).unwrap();
+        assert_eq!(papi.key, "oddspapi/betmgm.co.uk/betfair-ex");
+        assert!(Feed::for_book(Source::Oddspapi, "soccer_efl_champ", &betmgm, Exchange::Smarkets).is_none());
+    }
+
+    #[test]
+    fn calculates_daily_expiry_at_four_am_london_time() {
+        let before_four = Utc.with_ymd_and_hms(2026, 12, 11, 2, 30, 0).unwrap();
+        assert_eq!(
+            daily_expiry(before_four),
+            Utc.with_ymd_and_hms(2026, 12, 11, 4, 0, 0).unwrap()
+        );
+
+        let after_four = Utc.with_ymd_and_hms(2026, 12, 11, 5, 0, 0).unwrap();
+        assert_eq!(
+            daily_expiry(after_four),
+            Utc.with_ymd_and_hms(2026, 12, 12, 4, 0, 0).unwrap()
+        );
+
+        let summer = Utc.with_ymd_and_hms(2026, 7, 10, 10, 0, 0).unwrap();
+        assert_eq!(
+            daily_expiry(summer),
+            Utc.with_ymd_and_hms(2026, 7, 11, 3, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn load_prefers_unexpired_daily_snapshot_over_expired_latest() {
+        let dir = std::env::temp_dir().join(format!("dockodds-cache-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let db = store.open().unwrap();
+        let book = sample_book("Coral", "coral", "known");
+        let feed = Feed::for_book(Source::TheOddsApi, "soccer_epl", &book, Exchange::Smarkets).unwrap();
+
+        let now = Utc.with_ymd_and_hms(2026, 12, 11, 16, 0, 0).unwrap();
+        let expired_latest = Snapshot {
+            fetched_at: now - Duration::hours(7),
+            events: Vec::new(),
+        };
+        let valid_daily = Snapshot {
+            fetched_at: now - Duration::hours(10),
+            events: Vec::new(),
+        };
+        store::put(&db, "odds", &feed.key, &expired_latest).unwrap();
+        store::put(&db, "daily-odds", &feed.key, &valid_daily).unwrap();
+
+        let loaded = load(&db, Source::TheOddsApi, &feed, now).unwrap().unwrap();
+        assert_eq!(loaded.hours, 24);
+        assert_eq!(loaded.snapshot.fetched_at, valid_daily.fetched_at);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

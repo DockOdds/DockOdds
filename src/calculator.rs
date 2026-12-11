@@ -37,10 +37,40 @@ pub struct Calculation {
 }
 
 pub fn pence(value: f64) -> i64 {
-    (value * 100.0 + 0.5).floor() as i64
+    let scaled = value.abs() * 100.0;
+    // Allow for binary floating-point drift at a half-penny boundary.
+    let adjusted = scaled + scaled.max(1.0) * f64::EPSILON;
+    adjusted.round().copysign(value) as i64
 }
 
 pub fn calculate(prices: Prices) -> Result<Calculation> {
+    let hedge = hedge(prices)?;
+    let win = pence(hedge.win);
+    let lose = pence(hedge.lose);
+    Ok(Calculation {
+        lay_stake: hedge.lay_stake,
+        liability: hedge.liability,
+        cash: hedge.cash,
+        win: win as f64 / 100.0,
+        lose: lose as f64 / 100.0,
+        expected_pence: win.min(lose),
+    })
+}
+
+pub(crate) fn previous_expected_pence(prices: Prices) -> Result<i64> {
+    let hedge = hedge(prices)?;
+    Ok((hedge.win.min(hedge.lose) * 100.0 + 0.5).floor() as i64)
+}
+
+struct Hedge {
+    lay_stake: f64,
+    liability: f64,
+    cash: f64,
+    win: f64,
+    lose: f64,
+}
+
+fn hedge(prices: Prices) -> Result<Hedge> {
     let Prices {
         back,
         lay,
@@ -66,17 +96,15 @@ pub fn calculate(prices: Prices) -> Result<Calculation> {
     } else {
         stake * (back - 1.0)
     };
-    let lay_stake = pence((back_win + cash_stake) / (lay - rate)) as f64 / 100.0;
+    let unrounded_stake = (back_win + cash_stake) / (lay - rate);
+    let lay_stake = (unrounded_stake * 100.0 + 0.5).floor() / 100.0;
     let liability = lay_stake * (lay - 1.0);
-    let win = back_win - liability;
-    let lose = lay_stake * (1.0 - rate) - cash_stake;
-    Ok(Calculation {
+    Ok(Hedge {
         lay_stake,
         liability,
         cash: cash_stake + liability,
-        win,
-        lose,
-        expected_pence: pence(win.min(lose)),
+        win: back_win - liability,
+        lose: lay_stake * (1.0 - rate) - cash_stake,
     })
 }
 
@@ -110,5 +138,23 @@ mod tests {
         assert_eq!(calculate(prices).unwrap().lay_stake, 6.49);
         prices.stake_returned = true;
         assert_eq!(calculate(prices).unwrap().lay_stake, 9.74);
+    }
+
+    #[test]
+    fn logs_the_lower_displayed_outcome_at_a_half_penny_loss() {
+        let result = calculate(Prices {
+            stake: 1.0,
+            back: 1.01,
+            lay: 3.5,
+            commission: 0.0,
+            mode: Mode::Qualifying,
+            stake_returned: false,
+        })
+        .unwrap();
+        assert_eq!(result.win, -0.72);
+        assert_eq!(result.lose, -0.71);
+        assert_eq!(result.expected_pence, -72);
+        assert_eq!(pence(-1.005), -101);
+        assert_eq!(pence(1.005), 101);
     }
 }

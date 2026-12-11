@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -204,6 +204,39 @@ pub async fn session(
 #[derive(Clone)]
 pub struct LocalAccess;
 
+fn extra_local_hosts() -> &'static [String] {
+    static HOSTS: OnceLock<Vec<String>> = OnceLock::new();
+    HOSTS.get_or_init(|| {
+        std::env::var("APP_LOCAL_HOSTS")
+            .map(|raw| parse_local_hosts(&raw))
+            .unwrap_or_default()
+    })
+}
+
+fn parse_local_hosts(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|item| item.trim().to_ascii_lowercase())
+        .filter(|host| is_safe_local_alias(host))
+        .collect()
+}
+
+fn is_safe_local_alias(host: &str) -> bool {
+    let label = host.strip_suffix(".local").unwrap_or(host);
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn is_local_host(host: &str, extras: &[String]) -> bool {
+    let lower = host.to_ascii_lowercase();
+    matches!(lower.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+        || extras.iter().any(|allowed| allowed == &lower)
+}
+
 pub async fn local_only(mut request: Request, next: Next) -> Response {
     let host = request
         .headers()
@@ -211,7 +244,7 @@ pub async fn local_only(mut request: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok());
     let local = host
         .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
-        .is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"));
+        .is_some_and(|host| is_local_host(host.host(), extra_local_hosts()));
     if !local {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -273,5 +306,16 @@ mod tests {
         assert!(!auth.gateway(&headers));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn allows_only_loopback_and_safe_single_label_or_dot_local_aliases() {
+        let extras = parse_local_hosts("my-app, my-app.local, evil.example.com, -bad, a.b.local");
+        assert_eq!(extras, vec!["my-app", "my-app.local"]);
+        assert!(is_local_host("localhost", &extras));
+        assert!(is_local_host("my-app", &extras));
+        assert!(is_local_host("MY-APP.local", &extras));
+        assert!(!is_local_host("evil.example.com", &extras));
+        assert!(!is_local_host("other", &extras));
     }
 }

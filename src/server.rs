@@ -63,6 +63,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/session", get(crate::auth::session))
         .route("/api/logout", post(crate::auth::logout))
         .route("/api/books", get(books::list).post(books::add))
+        .route("/api/books/directory", get(books::directory))
         .route("/api/books/availability", get(odds::availability::list))
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))

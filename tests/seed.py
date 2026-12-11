@@ -43,6 +43,8 @@ def seed():
         ("book", "coral", {"name": "Coral", "feed": "coral", "status": "known"}),
         ("book", "other", {"name": "Other Book", "feed": "other", "status": "known"}),
         ("book", "expired", {"name": "Expired Book", "feed": "expired", "status": "known"}),
+        ("book", "gubbed", {"name": "Gubbed Book", "feed": "gubbed", "status": "blocked"}),
+        ("book", "prospect", {"name": "Prospect Book", "status": "prospect"}),
         ("offer", "offer-1", {
             "title": "Test offer", "book": "coral", "terms": "Back odds of at least 3.0.",
             "confirmed": True, "expiry": (NOW + timedelta(days=1)).date().isoformat(),

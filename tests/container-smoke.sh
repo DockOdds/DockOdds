@@ -66,6 +66,15 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
 login
+request "$base/api/books/directory" | jq -e '
+    any(.[]; .id == "coral" and .value.category == "good")
+    and any(.[]; .id == "gubbed" and .value.category == "gubbed")
+    and any(.[]; .id == "prospect" and .value.category == "prospective")
+' >/dev/null
+request "$base/api/books" | jq -e 'all(.[]; .id != "gubbed")' >/dev/null
+test "$(status -d '{"book":"gubbed","league":"soccer_epl"}' "$base/api/matches")" = 400
+request -X PUT -d '{"name":"Gubbed Book","feed":"gubbed","category":"prospective"}' "$base/api/books/gubbed" >/dev/null
+request "$base/api/books/directory" | jq -e 'any(.[]; .id == "gubbed" and .value.category == "prospective")' >/dev/null
 request "$base/api/books/availability?league=soccer_epl" |
     jq -e '.provider == "the_odds_api" and
            ([.books[] | select(.fixtures > 0) | .book] | sort) == ["coral", "other"]' >/dev/null

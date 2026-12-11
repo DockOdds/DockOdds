@@ -43,6 +43,64 @@ pub struct Summary {
     pub related_to: Option<String>,
 }
 
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    Good,
+    Gubbed,
+    Prospective,
+}
+
+impl From<&Status> for Category {
+    fn from(status: &Status) -> Self {
+        match status {
+            Status::Known => Self::Good,
+            Status::Blocked => Self::Gubbed,
+            Status::Prospect | Status::Placeholder => Self::Prospective,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct DirectoryEntry {
+    #[serde(flatten)]
+    summary: Summary,
+    category: Category,
+    saved_category: Category,
+}
+
+pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<DirectoryEntry>>>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction()?;
+    let books = store::list::<Book>(&tx, "book")?;
+    let blocked = blocked(&books, settings::read(&tx)?.share_linked_blocks);
+    let mut rows: Vec<_> = books
+        .iter()
+        .map(|row| {
+            let saved_category = Category::from(&row.value.status);
+            let category = if blocked.contains(row.id.as_str()) {
+                Category::Gubbed
+            } else {
+                saved_category
+            };
+            Row {
+                id: row.id.clone(),
+                value: DirectoryEntry {
+                    summary: Summary {
+                        name: row.value.name.clone(),
+                        feed: row.value.feed.clone(),
+                        related_to: row.value.related_to.clone(),
+                    },
+                    category,
+                    saved_category,
+                },
+            }
+        })
+        .collect();
+    rows.sort_by_key(|row| row.value.summary.name.to_lowercase());
+    Ok(Json(rows))
+}
+
 pub fn active(db: &Connection, id: &str) -> Result<Book> {
     if settings::read(db)?.share_linked_blocks {
         let books = store::list::<Book>(db, "book")?;
@@ -138,6 +196,7 @@ pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result
 pub struct Input {
     name: String,
     feed: String,
+    category: Option<Category>,
 }
 
 pub async fn add(State(app): State<Shared>, Json(input): Json<Input>) -> Result<StatusCode> {
@@ -175,7 +234,8 @@ fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
         ));
     }
     let mut book = match id {
-        Some(id) => active(&tx, id)?,
+        Some(id) => store::get(&tx, "book", id)?
+            .ok_or(Error(StatusCode::NOT_FOUND, "Choose a saved bookmaker."))?,
         None => Book {
             name: String::new(),
             feed: String::new(),
@@ -185,8 +245,14 @@ fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
         },
     };
     book.name = name.into();
-    if !feed.is_empty() && book.status == Status::Placeholder {
-        book.status = Status::Known;
+    match input.category {
+        Some(Category::Good) => book.status = Status::Known,
+        Some(Category::Gubbed) => book.status = Status::Blocked,
+        Some(Category::Prospective) => book.status = Status::Prospect,
+        None if !feed.is_empty() && book.status == Status::Placeholder => {
+            book.status = Status::Known
+        }
+        None => {}
     }
     book.feed = feed;
     store::put(&tx, "book", id.unwrap_or(&identity), &book)?;

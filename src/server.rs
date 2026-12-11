@@ -506,4 +506,121 @@ mod tests {
             .unwrap();
         assert_eq!(replayed.status(), StatusCode::BAD_REQUEST);
     }
+
+    #[tokio::test]
+    async fn stores_calculations_exports_csv_and_runs_configurable_cleanup() {
+        let password = "integration-test-password-calc";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let prices = json!({
+            "back": 3.0, "lay": 3.1, "stake": 10.0, "commission": 2.0, "mode": "qualifying"
+        });
+        let calc = client
+            .post(format!("{}/api/calculate", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&prices)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(calc.status(), StatusCode::OK);
+
+        let preview = client
+            .post(format!("{}/api/calculate?preview=1", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&prices)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(preview.status(), StatusCode::OK);
+
+        let list: Value = client
+            .get(format!("{}/api/calculations", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list["raw_count"], 1);
+
+        let csv_resp = client
+            .get(format!("{}/api/calculations.csv", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csv_resp.status(), StatusCode::OK);
+        assert!(
+            csv_resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("text/csv")
+        );
+        let csv_body = csv_resp.text().await.unwrap();
+        assert!(csv_body.contains("record_type,date_or_timestamp"));
+        assert!(csv_body.contains("calculation,"));
+
+        let bad_timer = client
+            .put(format!("{}/api/maintenance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "interval_minutes": 2, "calc_retention_days": 0, "bet_retention_days": 30 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_timer.status(), StatusCode::BAD_REQUEST);
+
+        let save_timer = client
+            .put(format!("{}/api/maintenance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "interval_minutes": 30, "calc_retention_days": 0, "bet_retention_days": 30 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_timer.status(), StatusCode::NO_CONTENT);
+
+        let ran: Value = client
+            .post(format!("{}/api/maintenance/run", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ran["condensed_calculations"], 1);
+
+        let after: Value = client
+            .get(format!("{}/api/calculations", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["raw_count"], 0);
+        assert_eq!(after["totals"]["condensed_count"], 1);
+
+        let condensed_csv = client
+            .get(format!("{}/api/calculations.csv", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(condensed_csv.contains("daily_summary,"));
+    }
 }

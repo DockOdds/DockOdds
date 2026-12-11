@@ -118,7 +118,15 @@ fn valid_odds(value: f64) -> bool {
 #[derive(Deserialize, Default)]
 pub struct RunQuery {
     #[serde(default)]
-    pub preview: bool,
+    pub preview: Option<String>,
+}
+
+impl RunQuery {
+    fn is_preview(&self) -> bool {
+        self.preview
+            .as_deref()
+            .is_some_and(|value| matches!(value, "1" | "true"))
+    }
 }
 
 pub async fn run(
@@ -127,7 +135,7 @@ pub async fn run(
     Json(prices): Json<Prices>,
 ) -> Result<Json<Calculation>> {
     let result = calculate(prices)?;
-    if !query.preview {
+    if !query.is_preview() {
         crate::calculations::record(&app.store.open()?, prices, &result)?;
     }
     Ok(Json(result))

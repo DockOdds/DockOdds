@@ -127,6 +127,12 @@ calculation=$(request -d "$(jq -c '.prices' <<< "$match")" "$base/api/calculate"
 jq -e '.lay_stake > 0 and .expected_pence == (([.win, .lose] | min) * 100 | round)' <<< "$calculation" >/dev/null
 request -d '{"back":1.01,"lay":3.5,"stake":1,"commission":0,"mode":"qualifying"}' "$base/api/calculate" |
     jq -e '.win == -0.72 and .lose == -0.71 and .expected_pence == -72' >/dev/null
+request "$base/api/calculations" | jq -e '.raw_count == 2' >/dev/null
+[[ $(curl -fsS -b "$cookie" "$base/api/calculations.csv") == *'record_type,date_or_timestamp'* ]]
+request -X PUT -d '{"interval_minutes":30,"calc_retention_days":0,"bet_retention_days":180}' "$base/api/maintenance" >/dev/null
+request -X POST "$base/api/maintenance/run" | jq -e '.condensed_calculations == 2' >/dev/null
+request "$base/api/calculations" | jq -e '.raw_count == 0 and .totals.condensed_count == 2' >/dev/null
+[[ $(curl -fsS -b "$cookie" "$base/api/calculations.csv") == *'daily_summary,'* ]]
 bet=$(jq '{
     id:"00000000000000000000000000000001", book:"coral", task_id:"todo-1", exchange:"smarkets",
     league:"soccer_epl", fixture, event, selection, prices

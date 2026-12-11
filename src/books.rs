@@ -10,10 +10,62 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    StartupResult,
     server::{Error, Result, Shared},
     settings,
-    store::{self, Row},
+    store::{self, Row, Store},
 };
+
+const DEFAULT_BOOKS_MIGRATION: &str = "default-books-v1";
+
+pub const DEFAULT_BOOKS: &[(&str, &str, &str)] = &[
+    ("888sport", "888sport", "sport888"),
+    ("bet365", "Bet365", "bet365"),
+    ("betfair", "Betfair Sportsbook", "betfair_sb_uk"),
+    ("betfred", "Betfred", "betfred_uk"),
+    ("betmgm", "BetMGM", "betmgm"),
+    ("betvictor", "BetVictor", "betvictor"),
+    ("betway", "Betway", "betway"),
+    ("boylesports", "BoyleSports", "boylesports"),
+    ("coral", "Coral", "coral"),
+    ("ladbrokes", "Ladbrokes", "ladbrokes_uk"),
+    ("livescorebet", "LiveScore Bet", "livescorebet"),
+    ("paddypower", "Paddy Power", "paddypower"),
+    ("skybet", "Sky Bet", "skybet"),
+    ("unibet", "Unibet", "unibet_uk"),
+    ("virginbet", "Virgin Bet", "virginbet"),
+    ("williamhill", "William Hill", "williamhill"),
+];
+
+pub fn seed_defaults(store: &Store) -> StartupResult<()> {
+    let mut db = store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if store::get::<bool>(&tx, "maintenance", DEFAULT_BOOKS_MIGRATION)
+        .map_err(|_| "Could not read default bookmaker seed state.")?
+        == Some(true)
+    {
+        return Ok(());
+    }
+    let existing = store::list::<Book>(&tx, "book")
+        .map_err(|_| "Could not read saved bookmakers.")?;
+    if existing.is_empty() {
+        for &(id, name, feed) in DEFAULT_BOOKS {
+            let book = Book {
+                name: name.into(),
+                feed: feed.into(),
+                status: Status::Prospect,
+                related_to: None,
+                details: BTreeMap::new(),
+            };
+            store::put(&tx, "book", id, &book)
+                .map_err(|_| "Could not save default bookmaker.")?;
+        }
+    }
+    store::put(&tx, "maintenance", DEFAULT_BOOKS_MIGRATION, &true)
+        .map_err(|_| "Could not save default bookmaker seed state.")?;
+    tx.commit()?;
+    Ok(())
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -389,5 +441,40 @@ mod tests {
         assert_eq!(saved.status, Status::Known);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn seeds_main_bookies_as_prospective_with_none_on_good_list() {
+        for &(id, name, feed) in DEFAULT_BOOKS {
+            assert_eq!(id, identity(name), "id must match identity for {name}");
+            assert!(valid_feed(feed), "invalid feed for {name}");
+        }
+
+        let (dir, store) = temp_store("seed-empty");
+        seed_defaults(&store).unwrap();
+        let db = store.open().unwrap();
+        let seeded = store::list::<Book>(&db, "book").unwrap();
+        assert_eq!(seeded.len(), DEFAULT_BOOKS.len());
+        assert!(seeded.iter().all(|row| row.value.status == Status::Prospect));
+        assert!(
+            seeded
+                .iter()
+                .all(|row| Category::from(&row.value.status) == Category::Prospective)
+        );
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (dir2, store2) = temp_store("seed-existing");
+        store::put(
+            &store2.open().unwrap(),
+            "book",
+            "custom",
+            &sample_book("Custom Book", Status::Known, None),
+        )
+        .unwrap();
+        seed_defaults(&store2).unwrap();
+        let existing = store::list::<Book>(&store2.open().unwrap(), "book").unwrap();
+        assert_eq!(existing.len(), 1);
+        assert_eq!(existing[0].id, "custom");
+        let _ = std::fs::remove_dir_all(dir2);
     }
 }

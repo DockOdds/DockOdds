@@ -401,6 +401,7 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   border: 1px dashed var(--line-strong);
   border-radius: .65rem;
 }
+.empty-row p { margin-bottom: .7rem; }
 
 /* Numbers & semantic P&L */
 .amount { font-variant-numeric: tabular-nums; }

@@ -1,6 +1,6 @@
 import {
   $, api, badge, bookName, bookOptions, button, dateTime, element, notice, options,
-  providerName, setCountBadge, submit,
+  providerName, run, setCountBadge, submit,
 } from "./ui.js";
 
 const categoryMeta = {
@@ -125,8 +125,23 @@ export function setupBookies({ reload, openMatcher }) {
       item.append(pick);
       return item;
     }));
-    const empty = directory.length ? "No bookies in this category match the filters." : "Add a bookie to get started.";
-    notice("bookies-status", rows.length ? "" : empty);
+    if (!rows.length) {
+      const hasProspective = directory.some(row => row.value.category === "prospective");
+      if (category === "good" && !query && hasProspective) {
+        const emptyItem = element("li", null, "empty-row");
+        emptyItem.append(
+          element("p", "No bookies on your Good list yet. Pick the ones you use from Prospective."),
+          button("Browse Prospective", () => chooseCategory("prospective"), "primary small"),
+        );
+        $("bookies-list").replaceChildren(emptyItem);
+        notice("bookies-status");
+        return;
+      }
+      const empty = directory.length ? "No bookies in this category match the filters." : "Add a bookie to get started.";
+      notice("bookies-status", empty);
+      return;
+    }
+    notice("bookies-status");
   }
 
   function showBook() {
@@ -139,6 +154,7 @@ export function setupBookies({ reload, openMatcher }) {
     $("bookie-coverage").textContent = description(row.id);
     $("bookie-actions").hidden = row.value.category === "gubbed";
     $("bookie-open-matcher").hidden = row.value.category !== "good";
+    updateQuickCategory(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
       return;
@@ -193,6 +209,29 @@ export function setupBookies({ reload, openMatcher }) {
     $("book-name").focus();
   }
 
+  function updateQuickCategory(row) {
+    const control = $("bookie-promote");
+    if (row.value.category === "prospective") {
+      control.hidden = false;
+      control.textContent = "Move to Good";
+      control.className = "primary small";
+      control.dataset.target = "good";
+    } else if (row.value.category === "good") {
+      control.hidden = false;
+      control.textContent = "Remove from Good";
+      control.className = "small";
+      control.dataset.target = "prospective";
+    } else if (row.value.saved_category === "gubbed") {
+      control.hidden = false;
+      control.textContent = "Move to Prospective";
+      control.className = "small";
+      control.dataset.target = "prospective";
+    } else {
+      control.hidden = true;
+      delete control.dataset.target;
+    }
+  }
+
   function chooseCategory(next) {
     category = next;
     for (const tab of $("bookie-tabs").querySelectorAll("button")) {
@@ -209,6 +248,18 @@ export function setupBookies({ reload, openMatcher }) {
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
   $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));
+  $("bookie-promote").addEventListener("click", () => run($("bookie-promote"), "bookies-status", async () => {
+    const row = book();
+    const target = $("bookie-promote").dataset.target;
+    if (!row || !target) return;
+    await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+      name: row.value.name, feed: row.value.feed, category: target,
+    });
+    await reload({ resetMatcher: true });
+    await load();
+    const [label] = categoryMeta[target] ?? [target];
+    notice("bookies-status", "Moved " + row.value.name + " to " + label + ".", "success");
+  }));
   $("bookie-add").addEventListener("click", () => openEditor(""));
   $("bookie-edit").addEventListener("click", () => openEditor(selected));
   $("settings-book").addEventListener("change", showEditor);

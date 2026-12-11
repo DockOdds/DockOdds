@@ -31,6 +31,7 @@ async fn main() -> StartupResult<()> {
         return Err("Usage: dockodds [secret status]".into());
     }
     let store = store::Store::new(&data_dir)?;
+    books::seed_defaults(&store)?;
     ledger::repair_open_estimates(&store)?;
     let secrets = secrets::Secrets::open(&data_dir)?;
     let local_settings = std::env::var_os("APP_LOCAL_SETTINGS_DIR")

@@ -158,17 +158,56 @@ fn find(db: &Connection, id: &str) -> Result<Bet> {
     Ok(bet)
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Serialize)]
 #[serde(default)]
 struct Rollup {
     net_pence: i64,
     count: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default, Serialize)]
+#[serde(default)]
 struct CompactHistory {
     native: Rollup,
     legacy: Rollup,
+}
+
+pub fn compact_settled_before(db: &Connection, cutoff: NaiveDate) -> Result<usize> {
+    let mut history =
+        store::get::<CompactHistory>(db, "ledger", "compacted")?.unwrap_or_default();
+    let mut compacted = 0usize;
+
+    for row in store::list::<Bet>(db, "bet")? {
+        if row.value.archived {
+            continue;
+        }
+        let candidate = if let Some(settled) = &row.value.settlement {
+            let all_withdrawn = settled
+                .withdrawals
+                .iter()
+                .all(|entry| entry.withdrawn_at.is_some());
+            (all_withdrawn && settled.date < cutoff).then_some(settled.net_pence)
+        } else if row.value.mode == Mode::Manual {
+            let day = row.value.logged_at.with_timezone(&London).date_naive();
+            (day < cutoff).then_some(row.value.expected_pence.unwrap_or(0))
+        } else {
+            None
+        };
+
+        let Some(net_pence) = candidate else {
+            continue;
+        };
+        history.native.net_pence = history.native.net_pence.saturating_add(net_pence);
+        history.native.count = history.native.count.saturating_add(1);
+        db.execute("INSERT OR IGNORE INTO compacted_bets (id) VALUES (?1)", [&row.id])?;
+        store::remove(db, "bet", &row.id)?;
+        compacted += 1;
+    }
+
+    if compacted > 0 {
+        store::put(db, "ledger", "compacted", &history)?;
+    }
+    Ok(compacted)
 }
 
 #[derive(Serialize)]

@@ -1,8 +1,10 @@
 mod auth;
 mod books;
+mod calculations;
 mod calculator;
 mod football;
 mod ledger;
+mod maintenance;
 mod odds;
 mod secret_cli;
 mod secrets;
@@ -42,7 +44,9 @@ async fn main() -> StartupResult<()> {
         secrets,
         auth,
         refresh: odds::refresh::Refresh::new()?,
+        maintenance: maintenance::Maintenance::from_env()?,
     });
+    let _timer = maintenance::spawn_timer(app.clone());
     let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
 

@@ -11,7 +11,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, ledger, odds, secrets::Secrets, settings, store::Store, tasks,
+    auth::Auth, books, calculations, calculator, ledger, maintenance, odds, secrets::Secrets,
+    settings, store::Store, tasks,
 };
 
 pub struct App {
@@ -19,6 +20,7 @@ pub struct App {
     pub secrets: Secrets,
     pub auth: Auth,
     pub refresh: odds::refresh::Refresh,
+    pub maintenance: maintenance::Maintenance,
 }
 
 pub type Shared = Arc<App>;
@@ -68,6 +70,8 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/calculate", post(calculator::run))
+        .route("/api/calculations", get(calculations::list))
+        .route("/api/calculations.csv", get(calculations::export_csv))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/bets", get(ledger::list).post(ledger::log))
@@ -82,6 +86,11 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
         .route("/api/settings", get(settings::show).put(settings::save))
+        .route(
+            "/api/maintenance",
+            get(maintenance::show).put(maintenance::save),
+        )
+        .route("/api/maintenance/run", post(maintenance::run_now))
         .route(
             "/api/settings/keys/{source}",
             put(settings::save_key).delete(settings::remove_key),
@@ -151,6 +160,7 @@ mod tests {
             secrets,
             auth,
             refresh,
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -1,8 +1,11 @@
-use axum::Json;
+use axum::{
+    Json,
+    extract::{Query, State},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    server::{Error, Result},
+    server::{Error, Result, Shared},
     settings::valid_stake,
 };
 
@@ -112,8 +115,22 @@ fn valid_odds(value: f64) -> bool {
     value > 1.0 && value <= 10_000.0
 }
 
-pub async fn run(Json(prices): Json<Prices>) -> Result<Json<Calculation>> {
-    Ok(Json(calculate(prices)?))
+#[derive(Deserialize, Default)]
+pub struct RunQuery {
+    #[serde(default)]
+    pub preview: bool,
+}
+
+pub async fn run(
+    State(app): State<Shared>,
+    Query(query): Query<RunQuery>,
+    Json(prices): Json<Prices>,
+) -> Result<Json<Calculation>> {
+    let result = calculate(prices)?;
+    if !query.preview {
+        crate::calculations::record(&app.store.open()?, prices, &result)?;
+    }
+    Ok(Json(result))
 }
 
 #[cfg(test)]

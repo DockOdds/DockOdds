@@ -157,4 +157,57 @@ mod tests {
         assert_eq!(pence(-1.005), -101);
         assert_eq!(pence(1.005), 101);
     }
+
+    #[test]
+    fn rejects_invalid_calculator_inputs() {
+        let base = Prices {
+            back: 2.5,
+            lay: 2.6,
+            stake: 10.0,
+            commission: 2.0,
+            mode: Mode::Qualifying,
+            stake_returned: false,
+        };
+        let invalid = [
+            Prices { mode: Mode::Manual, ..base },
+            Prices { back: 1.0, ..base },
+            Prices { back: 10_000.5, ..base },
+            Prices { lay: 0.9, ..base },
+            Prices { lay: f64::NAN, ..base },
+            Prices { stake: 0.0, ..base },
+            Prices { stake: -5.0, ..base },
+            Prices { stake: 10_001.0, ..base },
+            Prices { commission: -0.1, ..base },
+            Prices { commission: 100.0, ..base },
+        ];
+        for prices in invalid {
+            assert!(calculate(prices).is_err(), "expected error for {prices:?}");
+        }
+    }
+
+    #[test]
+    fn separates_cash_needed_for_qualifying_and_free_bets() {
+        let qualifying = calculate(Prices {
+            back: 4.0,
+            lay: 4.1,
+            stake: 20.0,
+            commission: 0.0,
+            mode: Mode::Qualifying,
+            stake_returned: false,
+        })
+        .unwrap();
+        assert!((qualifying.cash - (20.0 + qualifying.liability)).abs() < 1e-9);
+
+        let freebet = calculate(Prices {
+            back: 4.0,
+            lay: 4.1,
+            stake: 20.0,
+            commission: 0.0,
+            mode: Mode::Freebet,
+            stake_returned: false,
+        })
+        .unwrap();
+        assert!((freebet.cash - freebet.liability).abs() < 1e-9);
+        assert!(freebet.expected_pence > 0);
+    }
 }

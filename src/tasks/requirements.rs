@@ -76,3 +76,96 @@ impl Plan {
         self.filters.validate()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calculator::{Mode, calculate};
+
+    #[test]
+    fn validates_filter_ranges_and_bounds() {
+        let ok = Filters {
+            min_back: Some(2.0),
+            max_back: Some(5.0),
+            max_liability: Some(50.0),
+            min_liquidity: Some(15.0),
+        };
+        assert!(ok.validate().is_ok());
+
+        assert!(
+            Filters {
+                min_back: Some(5.0),
+                max_back: Some(2.0),
+                ..Filters::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Filters {
+                min_back: Some(1.0),
+                ..Filters::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Filters {
+                max_liability: Some(0.0),
+                ..Filters::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Filters {
+                min_liquidity: Some(10_000_001.0),
+                ..Filters::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn filters_prices_and_calculates_required_lay_size() {
+        let prices = Prices {
+            back: 3.0,
+            lay: 3.1,
+            stake: 10.0,
+            commission: 2.0,
+            mode: Mode::Qualifying,
+            stake_returned: false,
+        };
+        let result = calculate(prices).unwrap();
+        let filters = Filters {
+            min_back: Some(2.5),
+            max_back: Some(3.5),
+            max_liability: Some(25.0),
+            min_liquidity: Some(12.0),
+        };
+        assert!(filters.allows_prices(prices, &result));
+        assert_eq!(filters.required_size(&result), 12.0);
+
+        let tight_liability = Filters {
+            max_liability: Some(10.0),
+            ..filters
+        };
+        assert!(!tight_liability.allows_prices(prices, &result));
+    }
+
+    #[test]
+    fn plan_validates_league_keys() {
+        let valid = Plan {
+            league: Some("soccer_epl".into()),
+            ..Plan::default()
+        };
+        assert!(valid.validate().is_ok());
+
+        let invalid = Plan {
+            league: Some("unknown_league".into()),
+            ..Plan::default()
+        };
+        assert!(invalid.validate().is_err());
+    }
+}

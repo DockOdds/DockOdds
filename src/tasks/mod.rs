@@ -195,3 +195,77 @@ pub async fn remove(State(app): State<Shared>, Path(id): Path<String>) -> Result
     store::remove(&app.store.open()?, "task", &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_details(title: &str, note: &str, offer: Option<Offer>) -> Details {
+        Details {
+            task: Task {
+                book: "coral".into(),
+                title: title.into(),
+                mode: Mode::Qualifying,
+                stake: Some(10.0),
+                format: Format::Single,
+                note: note.into(),
+                plan: Plan {
+                    due: NaiveDate::from_ymd_opt(2026, 12, 20),
+                    offer_id: offer.as_ref().map(|_| "offer-1".into()),
+                    ..Plan::default()
+                },
+                club_id: None,
+            },
+            offer,
+        }
+    }
+
+    #[test]
+    fn picks_earliest_of_task_due_and_offer_expiry() {
+        let offer = Offer {
+            book: "coral".into(),
+            title: "Free bet".into(),
+            terms: "Min odds 2.0".into(),
+            expiry: NaiveDate::from_ymd_opt(2026, 12, 15),
+            confirmed: true,
+        };
+        let details = sample_details("Qualifying bet", "", Some(offer));
+        assert_eq!(details.deadline(), NaiveDate::from_ymd_opt(2026, 12, 15));
+    }
+
+    #[test]
+    fn detects_non_football_single_offer_terms() {
+        assert!(sample_details("Bet 10 get 10", "Premier League single", None).can_match_football());
+        assert!(!sample_details("Weekend acca", "", None).can_match_football());
+        assert!(!sample_details("Offer", "Use a Bet-Builder on football", None).can_match_football());
+        assert!(!sample_details("Cheltenham", "Horse racing each-way", None).can_match_football());
+    }
+
+    #[test]
+    fn requires_single_format_and_confirmed_matching_offer() {
+        let mut details = sample_details(
+            "Offer",
+            "",
+            Some(Offer {
+                book: "coral".into(),
+                title: "Welcome".into(),
+                terms: "".into(),
+                expiry: None,
+                confirmed: true,
+            }),
+        );
+        assert!(details.require_single().is_ok());
+
+        details.offer.as_mut().unwrap().confirmed = false;
+        assert!(details.require_single().is_err());
+
+        details.offer.as_mut().unwrap().confirmed = true;
+        details.offer.as_mut().unwrap().book = "other".into();
+        assert!(details.require_single().is_err());
+
+        details.offer = None;
+        details.task.plan.offer_id = None;
+        details.task.format = Format::Accumulator;
+        assert!(details.require_single().is_err());
+    }
+}

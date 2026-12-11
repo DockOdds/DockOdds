@@ -283,3 +283,111 @@ pub fn identity(name: &str) -> String {
     .unwrap_or(&lower);
     brand.chars().filter(char::is_ascii_alphanumeric).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_store(label: &str) -> (PathBuf, store::Store) {
+        let dir = std::env::temp_dir().join(format!("dockodds-books-{label}-{}", store::id()));
+        let store = store::Store::new(&dir).unwrap();
+        (dir, store)
+    }
+
+    fn sample_book(name: &str, status: Status, related_to: Option<&str>) -> Book {
+        Book {
+            name: name.into(),
+            feed: identity(name),
+            status,
+            related_to: related_to.map(str::to_owned),
+            details: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn normalises_identities_and_validates_feeds() {
+        assert_eq!(identity("Bet365 UK"), "bet365");
+        assert_eq!(identity("William Hill (UK)"), "williamhill");
+        assert_eq!(identity("Paddy Power Sportsbook"), "paddypower");
+        assert_eq!(identity("888 Sport United Kingdom"), "888sport");
+        assert!(valid_feed("ladbrokes_uk"));
+        assert!(valid_feed("bet-365"));
+        assert!(!valid_feed("bad feed"));
+        assert!(!valid_feed(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn propagates_linked_blocks_only_when_enabled() {
+        let books = vec![
+            Row {
+                id: "a".into(),
+                value: sample_book("Alpha", Status::Blocked, None),
+            },
+            Row {
+                id: "b".into(),
+                value: sample_book("Beta", Status::Known, Some("a")),
+            },
+            Row {
+                id: "c".into(),
+                value: sample_book("Gamma", Status::Known, Some("b")),
+            },
+            Row {
+                id: "d".into(),
+                value: sample_book("Delta", Status::Known, None),
+            },
+        ];
+        assert_eq!(blocked(&books, false), HashSet::from(["a"]));
+        assert_eq!(blocked(&books, true), HashSet::from(["a", "b", "c"]));
+    }
+
+    #[test]
+    fn rejects_direct_and_indirect_link_cycles() {
+        let (dir, store) = temp_store("cycles");
+        let db = store.open().unwrap();
+        store::put(&db, "book", "a", &sample_book("Alpha", Status::Known, None)).unwrap();
+        store::put(&db, "book", "b", &sample_book("Beta", Status::Known, None)).unwrap();
+        store::put(&db, "book", "c", &sample_book("Gamma", Status::Known, None)).unwrap();
+
+        assert!(set_link(&db, "a", Some("a".into())).is_err());
+        set_link(&db, "b", Some("a".into())).unwrap();
+        set_link(&db, "c", Some("b".into())).unwrap();
+        assert!(set_link(&db, "a", Some("c".into())).is_err());
+        set_link(&db, "c", None).unwrap();
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saves_books_and_rejects_duplicate_names() {
+        let (dir, store) = temp_store("save");
+        save(
+            &store,
+            None,
+            Input {
+                name: "Coral UK".into(),
+                feed: "CORAL".into(),
+                category: Some(Category::Good),
+            },
+        )
+        .unwrap();
+
+        let dup = save(
+            &store,
+            None,
+            Input {
+                name: "Coral".into(),
+                feed: "coral".into(),
+                category: Some(Category::Prospective),
+            },
+        );
+        assert_eq!(dup.unwrap_err().0, StatusCode::CONFLICT);
+
+        let db = store.open().unwrap();
+        let saved: Book = store::get(&db, "book", "coral").unwrap().unwrap();
+        assert_eq!(saved.feed, "coral");
+        assert_eq!(saved.status, Status::Known);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

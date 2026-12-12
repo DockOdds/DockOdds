@@ -1106,4 +1106,100 @@ mod tests {
         assert_eq!(board["matches"][0]["fixture"]["id"], "fx-low");
         assert_eq!(board["matches"][0]["links"]["back"]["url"], "https://www.midnite.com/");
     }
+
+    #[tokio::test]
+    async fn settings_reports_api_usage_for_configured_providers() {
+        let password = "api-usage-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let empty: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(empty["api_usage"].as_array().unwrap().len(), 0);
+
+        for (provider, key) in [
+            ("the_odds_api", "test-odds-key"),
+            ("oddspapi", "test-papi-key"),
+        ] {
+            let res = client
+                .put(format!("{}/api/settings/keys/{provider}", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "key": key }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+
+        let odds_budget = odds::Budget::new(
+            &server.store,
+            settings::Source::TheOddsApi,
+            "test-odds-key",
+            500,
+        );
+        odds_budget.reconcile(Some(490), None).unwrap();
+        odds_budget.reserve(3).unwrap();
+
+        let papi_budget = odds::Budget::new(
+            &server.store,
+            settings::Source::Oddspapi,
+            "test-papi-key",
+            250,
+        );
+        papi_budget.reconcile(Some(100), None).unwrap();
+        papi_budget.reserve(4).unwrap();
+
+        let both: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let usage = both["api_usage"].as_array().unwrap();
+        assert_eq!(usage.len(), 2);
+        assert_eq!(usage[0]["provider"], "the_odds_api");
+        assert_eq!(usage[0]["active"], true);
+        assert_eq!(usage[0]["spent"], 3);
+        assert_eq!(usage[0]["limit"], 500);
+        assert_eq!(usage[0]["remaining"], 487);
+        assert_eq!(usage[1]["provider"], "oddspapi");
+        assert_eq!(usage[1]["active"], false);
+        assert_eq!(usage[1]["spent"], 4);
+        assert_eq!(usage[1]["limit"], 250);
+        assert_eq!(usage[1]["remaining"], 96);
+
+        let remove = client
+            .delete(format!("{}/api/settings/keys/oddspapi", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remove.status(), StatusCode::NO_CONTENT);
+
+        let single: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let usage = single["api_usage"].as_array().unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["provider"], "the_odds_api");
+    }
 }

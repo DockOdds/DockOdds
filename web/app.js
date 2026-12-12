@@ -4,7 +4,7 @@ import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, notice, run, submit } from "./ui.js";
+import { $, api, dateTime, element, notice, providerName, run, submit } from "./ui.js";
 
 const pages = ["summaries", "bookies", "matches", "tasks", "history", "settings"];
 let workspace;
@@ -27,9 +27,66 @@ async function switchExchange(exchange) {
   await reload({ resetMatcher: false });
 }
 
+const shortProvider = { the_odds_api: "Odds API", oddspapi: "OddsPapi" };
+
+function renderApiUsage(settings) {
+  const host = $("nav-api-usage");
+  if (!host) return;
+  const items = settings?.api_usage ?? [];
+  if (!items.length) {
+    host.hidden = true;
+    host.replaceChildren();
+    return;
+  }
+  host.replaceChildren(...items.map(item => {
+    const low = item.spent >= item.limit || item.remaining === 0;
+    const warn = !low && (
+      (item.limit > 0 && item.spent / item.limit >= 0.8) ||
+      (item.remaining != null && item.remaining <= 10)
+    );
+    const classes = ["api-pill"];
+    if (item.active) classes.push("api-pill-active");
+    if (low) classes.push("api-pill-low");
+    else if (warn) classes.push("api-pill-warn");
+
+    const pill = element("a", null, classes.join(" "));
+    pill.href = "#settings";
+
+    if (item.active) pill.append(element("span", null, "api-dot"));
+    const label = shortProvider[item.provider] ?? providerName(item.provider) ?? item.provider;
+    const usage = item.spent + "/" + item.limit + (item.remaining != null ? " · " + item.remaining + " left" : "");
+    pill.append(element("strong", label), document.createTextNode(" " + usage));
+
+    const parts = [
+      (providerName(item.provider) ?? label) + (item.active ? " (active)" : ""),
+      "App usage this month: " + item.spent + " of " + item.limit,
+    ];
+    if (item.remaining != null) {
+      parts.push(
+        "Provider balance: " + item.remaining + " remaining" +
+        (item.checked_at ? " (checked " + dateTime(item.checked_at) + ")" : "")
+      );
+    } else {
+      parts.push("Provider balance not checked yet this month");
+    }
+    pill.title = parts.join(" · ");
+    return pill;
+  }));
+  host.hidden = false;
+}
+
+async function refreshUsage() {
+  if (!workspace) return;
+  const settings = await api("/api/settings");
+  if (!workspace) return;
+  workspace = { ...workspace, settings };
+  renderApiUsage(settings);
+}
+
 const matcher = setupMatcher({
   onLogged: () => reload({ resetMatcher: true }),
   onBookUpdated: () => reload({ resetMatcher: false }),
+  onRefreshed: refreshUsage,
   switchExchange,
 });
 const bookies = setupBookies({ reload, switchExchange, openMatcher: (book, league, pick = null) => {
@@ -53,6 +110,7 @@ async function reload({ resetMatcher = false } = {}) {
   ]);
   const first = !workspace;
   workspace = { books, tasks, settings, maintenance };
+  renderApiUsage(settings);
   bookies.configure(workspace);
   renderTasks(workspace);
   renderSettings(workspace);
@@ -75,6 +133,8 @@ function showSignIn() {
   $("signin").hidden = false;
   $("workspace").hidden = true;
   $("nav").hidden = true;
+  $("nav-api-usage").hidden = true;
+  $("nav-api-usage").replaceChildren();
   $("logout").hidden = true;
   $("password").value = "";
 }

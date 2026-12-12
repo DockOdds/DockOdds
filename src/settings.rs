@@ -157,11 +157,13 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let value = read(&db)?;
     let sports = crate::football::list(&db)?;
     let leagues = crate::football::enabled_leagues(&db)?;
+    let provider = source(&app, &db)?;
+    let api_usage = app.refresh.usage(&app, provider)?;
     Ok(Json(json!({
         "value": value,
         "sports": sports,
         "leagues": leagues,
-        "provider": source(&app, &db)?,
+        "provider": provider,
         "commission_rates": {
             "smarkets": commission(&db, value, Exchange::Smarkets)?,
             "betfair_ex_uk": commission(&db, value, Exchange::BetfairExUk)?,
@@ -170,7 +172,8 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "keys": {
             "the_odds_api": provider_key(&app, Source::TheOddsApi)?.is_some(),
             "oddspapi": provider_key(&app, Source::Oddspapi)?.is_some(),
-        }
+        },
+        "api_usage": api_usage
     })))
 }
 

@@ -12,7 +12,7 @@ const statusMeta = {
   unverified: ["Check price times", "warn"],
 };
 
-export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
+export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExchange }) {
   let workspace;
   let task = null;
   let version = 0;
@@ -432,13 +432,17 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     quote = null;
     $("refresh-dialog").close();
     notice("match-status", "Refreshing odds…", "info");
-    const data = await api("/api/matches/refresh/confirm", "POST", { id });
-    if (version === started) {
-      render(data, { synced: true });
-      if (!selectedKey) {
-        const best = data.matches.find(match => match.status === "ready");
-        if (best) await selectMatch(best);
+    try {
+      const data = await api("/api/matches/refresh/confirm", "POST", { id });
+      if (version === started) {
+        render(data, { synced: true });
+        if (!selectedKey) {
+          const best = data.matches.find(match => match.status === "ready");
+          if (best) await selectMatch(best);
+        }
       }
+    } finally {
+      if (onRefreshed) onRefreshed().catch(() => {});
     }
   }));
 

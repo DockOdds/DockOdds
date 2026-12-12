@@ -32,6 +32,16 @@ pub struct Refresh {
     papi_limit: u32,
 }
 
+#[derive(Serialize)]
+pub struct ApiUsage {
+    pub provider: Source,
+    pub active: bool,
+    pub spent: u32,
+    pub limit: u32,
+    pub remaining: Option<u32>,
+    pub checked_at: Option<DateTime<Utc>>,
+}
+
 impl Refresh {
     pub fn new() -> StartupResult<Self> {
         Ok(Self {
@@ -50,6 +60,27 @@ impl Refresh {
             self.odds_limit
         };
         Budget::new(&app.store, source, key, limit)
+    }
+
+    pub fn usage(&self, app: &App, active: Source) -> Result<Vec<ApiUsage>> {
+        let mut items = Vec::new();
+        for source in [Source::TheOddsApi, Source::Oddspapi] {
+            let Some(key) = settings::provider_key(app, source)? else {
+                continue;
+            };
+            let budget = self.budget(app, source, &key);
+            let quota = budget.read()?;
+            items.push(ApiUsage {
+                provider: source,
+                active: source == active,
+                spent: quota.spent,
+                limit: budget.limit,
+                remaining: quota.remaining,
+                checked_at: quota.checked_at,
+            });
+        }
+        items.sort_by_key(|item| !item.active);
+        Ok(items)
     }
 }
 

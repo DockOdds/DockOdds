@@ -42,6 +42,105 @@ button, input, select, textarea { font: inherit; }
 button, select, summary { cursor: pointer; }
 :focus-visible { outline: 3px solid #2b8a6c; outline-offset: 2px; }
 
+/* Safer gambling bar (UK 18+ / GambleAware) */
+.sg-bar {
+  background: #0b1f19;
+  color: #d6e6dc;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: .78rem;
+  line-height: 1.35;
+}
+.sg-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem 1rem;
+  flex-wrap: wrap;
+  max-width: 1180px;
+  margin: auto;
+  padding: .38rem 1.25rem;
+}
+.sg-badge-18 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.35rem;
+  padding: 0 .36rem;
+  border-radius: 999px;
+  border: 1.5px solid #f87171;
+  background: rgba(180, 35, 44, 0.2);
+  color: #fecaca;
+  font-size: .72rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: .01em;
+  flex: 0 0 auto;
+}
+.sg-links {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+}
+.sg-bar a {
+  color: #a7f3d0;
+  font-weight: 620;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sg-bar a:hover { color: #fff; }
+.sg-signin-note {
+  display: flex;
+  align-items: flex-start;
+  gap: .6rem;
+  margin-top: .85rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: .82rem;
+  line-height: 1.45;
+}
+.sg-signin-note .sg-badge-18,
+.sg-footer .sg-badge-18 {
+  background: var(--negative-bg);
+  border-color: var(--negative);
+  color: var(--negative);
+}
+.sg-signin-note a,
+.sg-footer a {
+  color: var(--green);
+  font-weight: 620;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sg-signin-note a:hover,
+.sg-footer a:hover { color: var(--green-hover); }
+.sg-footer {
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .81rem;
+  line-height: 1.5;
+}
+.sg-footer-inner {
+  max-width: 1180px;
+  margin: auto;
+  padding: 1.15rem 1.25rem 1.45rem;
+  display: grid;
+  gap: .55rem;
+}
+.sg-footer-top {
+  display: flex;
+  align-items: center;
+  gap: .5rem .75rem;
+  flex-wrap: wrap;
+  color: var(--ink);
+}
+.sg-footer-note { color: var(--muted); font-size: .78rem; }
+
 /* Header & navigation */
 .top {
   position: sticky;
@@ -156,7 +255,7 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
 /* Hideable API usage side pane */
 .api-pane {
   position: fixed;
-  top: 4.15rem;
+  top: 5.75rem;
   right: 1rem;
   z-index: 18;
   width: min(17.5rem, calc(100vw - 2rem));

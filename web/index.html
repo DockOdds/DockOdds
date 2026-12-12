@@ -10,6 +10,21 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <div class="sg-bar" id="safer-gambling-bar" role="region" aria-label="UK safer gambling information">
+    <div class="sg-bar-inner">
+      <span class="sg-badge-18" aria-label="18 plus only">18+</span>
+      <span>UK safer gambling · Please gamble responsibly.</span>
+      <span class="sg-links">
+        <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
+        <span aria-hidden="true">·</span>
+        <a href="tel:08088020133">Helpline: 0808 8020 133</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP</a>
+      </span>
+    </div>
+  </div>
   <header class="top">
     <div class="bar">
       <a class="wordmark" href="#summaries">
@@ -56,6 +71,17 @@
         <button class="primary full-width">Sign in</button>
       </form>
       <p class="notice" id="login-status" role="status"></p>
+      <p class="sg-signin-note">
+        <span class="sg-badge-18" aria-hidden="true">18+</span>
+        <span>
+          UK adults 18+ only. DockOdds is self-hosted calculation and record-keeping software — it does not accept bets or guarantee profit.
+          Free, confidential support is available 24/7 at
+          <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>,
+          <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
+          (<a href="tel:08088020133">0808 8020 133</a>), or self-exclude via
+          <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP</a>.
+        </span>
+      </p>
       <details class="sign-in-guide">
         <summary>Set up or reset your password</summary>
         <p>On the PC running DockOdds, the desktop shortcut can open the workspace without a password. To set up password sign-in, choose a password of at least 16 characters.</p>
@@ -606,6 +632,29 @@
       </section>
     </div>
   </main>
+
+  <footer class="sg-footer" id="safer-gambling-footer" aria-label="Safer gambling and legal notice">
+    <div class="sg-footer-inner">
+      <div class="sg-footer-top">
+        <span class="sg-badge-18">18+</span>
+        <strong>Please gamble responsibly — only bet what you can afford to lose.</strong>
+        <span class="sg-links">
+          <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
+          <span aria-hidden="true">·</span>
+          <a href="tel:08088020133">National Gambling Helpline: 0808 8020 133 (Free, 24/7)</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP (UK Self-Exclusion)</a>
+        </span>
+      </div>
+      <p class="sg-footer-note">
+        Strictly 18+ (Great Britain / UK). DockOdds is personal odds-comparison, lay-calculation, and record-keeping software.
+        It is not a bookmaker or licensed gambling operator, does not accept or place bets, and does not provide gambling advice or guarantee profit.
+        Always verify live odds, exchange liquidity, and bookmaker terms yourself.
+      </p>
+    </div>
+  </footer>
 
   <dialog id="settlement-dialog" aria-labelledby="settlement-title">
     <h2 id="settlement-title">Settle bet</h2>

@@ -20,7 +20,6 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   let lastProvider = null;
   let selectedKey = "";
   let currentMatches = [];
-  let stakeTimer = null;
   const calculator = setupCalculator({
     scope,
     settings: () => workspace.settings.value,
@@ -162,9 +161,6 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
     clearMatches({ resetCalculator: true });
-    if (task && $("match-book").value && ($("match-league").value || $("match-sport").value)) {
-      run($("compare"), "match-status", () => compare());
-    }
   }
 
   function openBook(book, league, pick = null) {
@@ -180,11 +176,10 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     } else {
       $("match-league").value = league;
     }
-    if ($("match-book").value) run($("compare"), "match-status", () => compare(pick));
+    if (pick && $("match-book").value) run($("compare"), "match-status", () => compare(pick));
   }
 
   function clearMatches({ resetCalculator = false } = {}) {
-    window.clearTimeout(stakeTimer);
     version += 1;
     quote = null;
     selectedKey = "";
@@ -196,11 +191,6 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     else calculator.recalculate();
     hideSimilar();
     notice("match-status");
-  }
-
-  function canAutoCompare() {
-    const stake = number("match-stake");
-    return Boolean($("match-book").value && ($("match-league").value || $("match-sport").value) && stake != null && stake > 0 && stake <= 10000);
   }
 
   async function compare(pick = null) {
@@ -366,19 +356,12 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     }
     clearMatches();
     syncStakePresets();
-    if (!canAutoCompare()) return;
-    if (event.target.id === "match-stake") {
-      stakeTimer = window.setTimeout(() => run($("compare"), "match-status", () => compare()), 240);
-    } else {
-      run($("compare"), "match-status", () => compare());
-    }
   }
 
   $("scope-form").addEventListener("input", onScopeChange);
   $("match-exchange").addEventListener("change", () => run($("match-exchange"), "match-status", async () => {
     clearMatches();
     await switchExchange($("match-exchange").value);
-    if (canAutoCompare()) await compare();
   }));
   $("match-stake-presets").addEventListener("click", event => {
     const chip = event.target.closest("button[data-stake]");
@@ -386,7 +369,6 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("match-stake").value = chip.dataset.stake;
     syncStakePresets();
     clearMatches();
-    if (canAutoCompare()) run($("compare"), "match-status", () => compare());
   });
   submit("scope-form", "match-status", () => compare());
   submit("match-exchange-similar-form", "match-status", async () => {

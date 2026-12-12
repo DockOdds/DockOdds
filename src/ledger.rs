@@ -15,6 +15,7 @@ use crate::{
     books,
     calculator::{Calculation, Mode, Prices, calculate, pence},
     football::league_name,
+    maintenance,
     server::{Error, Result, Shared},
     settings::Exchange,
     store::{self, Row},
@@ -71,6 +72,7 @@ pub struct Log {
 pub struct Logged {
     expected_pence: Option<i64>,
     already_logged: bool,
+    auto_settled: bool,
 }
 
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Bet>>>> {
@@ -112,13 +114,23 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     } else {
         None
     };
-    let expected_pence = Some(result.expected_pence);
+    let logging = maintenance::read_config(&tx)?;
+    let profit_pence = if logging.auto_log_profit {
+        result.profit_for(logging.profit_strategy)
+    } else {
+        result.expected_pence
+    };
+    let expected_pence = Some(profit_pence);
+    let now = Utc::now();
+    let settlement = logging
+        .auto_log_profit
+        .then(|| review::Settlement::auto(profit_pence, now.with_timezone(&London).date_naive()));
     let bet = Bet {
         book: input.book,
         event: event.into(),
         selection: selection.into(),
         mode: input.prices.mode,
-        logged_at: Utc::now(),
+        logged_at: now,
         expected_pence,
         prices: Some(input.prices),
         exchange: Some(input.exchange.key().into()),
@@ -127,7 +139,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
         fixture: input.fixture.filter(valid_fixture),
         offer_id: task.as_ref().and_then(|task| task.plan.offer_id.clone()),
         task_title: task.map(|task| task.title),
-        settlement: None,
+        settlement,
         details: BTreeMap::new(),
     };
     store::put(&tx, "bet", &input.id, &bet)?;
@@ -135,6 +147,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     Ok(Logged {
         expected_pence,
         already_logged: false,
+        auto_settled: logging.auto_log_profit,
     })
 }
 
@@ -149,6 +162,7 @@ fn previously_logged(db: &Connection, input: &Log) -> Result<Option<Logged>> {
         return Ok(Some(Logged {
             expected_pence: bet.expected_pence,
             already_logged: true,
+            auto_settled: bet.settlement.is_some(),
         }));
     }
     let compacted: bool = db.query_row(
@@ -159,6 +173,7 @@ fn previously_logged(db: &Connection, input: &Log) -> Result<Option<Logged>> {
     Ok(compacted.then_some(Logged {
         expected_pence: None,
         already_logged: true,
+        auto_settled: false,
     }))
 }
 
@@ -368,6 +383,72 @@ mod tests {
         };
         assert_eq!(record(&store, late_fixture).unwrap_err().0, StatusCode::BAD_REQUEST);
         assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_some());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn auto_logs_settled_profit_using_configured_strategy() {
+        use crate::calculator::ProfitStrategy;
+        use crate::maintenance::Config;
+
+        let dir = std::env::temp_dir().join(format!("dockodds-ledger-autolog-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        seed_book_and_task(&store);
+
+        // back=3.0, lay=3.1, stake=10, comm=2% -> lay_stake=9.74, win=-0.45 (-45p), lose=-0.45 (-45p)
+        // Use stake=1, back=1.01, lay=3.5, comm=0 -> win=-0.72 (-72p), lose=-0.71 (-71p)
+        // Use stake=10, back=3.0, lay=3.05, comm=2% -> let's pick clean numbers with distinct win/lose:
+        // stake=10, back=4.0, lay=4.2, comm=0 -> lay_stake=9.52, win=30 - 30.464 = -0.46 (-46p), lose=9.52 - 10 = -0.48 (-48p)
+        let prices = Prices {
+            back: 4.0,
+            lay: 4.2,
+            stake: 10.0,
+            commission: 0.0,
+            mode: Mode::Qualifying,
+            stake_returned: false,
+        };
+        let calc = calculate(prices).unwrap();
+        assert_eq!(pence(calc.win), -46);
+        assert_eq!(pence(calc.lose), -48);
+
+        for (id, strategy, expected) in [
+            ("000000000000000000000000000000d1", ProfitStrategy::Lesser, -48),
+            ("000000000000000000000000000000d2", ProfitStrategy::Greater, -46),
+            ("000000000000000000000000000000d3", ProfitStrategy::FiftyFifty, -47),
+        ] {
+            store::put(
+                &store.open().unwrap(),
+                "settings",
+                "maintenance",
+                &Config {
+                    bet_retention_days: 180,
+                    auto_log_profit: true,
+                    profit_strategy: strategy,
+                },
+            )
+            .unwrap();
+            let logged = record(
+                &store,
+                Log {
+                    id: id.into(),
+                    book: "coral".into(),
+                    event: "Arsenal v Chelsea".into(),
+                    selection: "Arsenal".into(),
+                    prices,
+                    exchange: Exchange::Smarkets,
+                    task_id: None,
+                    league: Some("soccer_epl".into()),
+                    fixture: None,
+                },
+            )
+            .unwrap();
+            assert!(logged.auto_settled);
+            assert_eq!(logged.expected_pence, Some(expected));
+            let saved: Bet = store::get(&store.open().unwrap(), "bet", id).unwrap().unwrap();
+            assert!(saved.settlement.is_some());
+            assert_eq!(saved.expected_pence, Some(expected));
+        }
 
         let _ = std::fs::remove_dir_all(dir);
     }

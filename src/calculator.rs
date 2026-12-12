@@ -1,13 +1,19 @@
-use axum::{
-    Json,
-    extract::{Query, State},
-};
+use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    server::{Error, Result, Shared},
+    server::{Error, Result},
     settings::valid_stake,
 };
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfitStrategy {
+    #[default]
+    Lesser,
+    Greater,
+    FiftyFifty,
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +50,20 @@ pub fn pence(value: f64) -> i64 {
     // Allow for binary floating-point drift at a half-penny boundary.
     let adjusted = scaled + scaled.max(1.0) * f64::EPSILON;
     adjusted.round().copysign(value) as i64
+}
+
+pub fn profit_pence(win: i64, lose: i64, strategy: ProfitStrategy) -> i64 {
+    match strategy {
+        ProfitStrategy::Lesser => win.min(lose),
+        ProfitStrategy::Greater => win.max(lose),
+        ProfitStrategy::FiftyFifty => pence((win as f64 + lose as f64) / 200.0),
+    }
+}
+
+impl Calculation {
+    pub fn profit_for(&self, strategy: ProfitStrategy) -> i64 {
+        profit_pence(pence(self.win), pence(self.lose), strategy)
+    }
 }
 
 pub fn calculate(prices: Prices) -> Result<Calculation> {
@@ -115,30 +135,8 @@ fn valid_odds(value: f64) -> bool {
     value > 1.0 && value <= 10_000.0
 }
 
-#[derive(Deserialize, Default)]
-pub struct RunQuery {
-    #[serde(default)]
-    pub preview: Option<String>,
-}
-
-impl RunQuery {
-    fn is_preview(&self) -> bool {
-        self.preview
-            .as_deref()
-            .is_some_and(|value| matches!(value, "1" | "true"))
-    }
-}
-
-pub async fn run(
-    State(app): State<Shared>,
-    Query(query): Query<RunQuery>,
-    Json(prices): Json<Prices>,
-) -> Result<Json<Calculation>> {
-    let result = calculate(prices)?;
-    if !query.is_preview() {
-        crate::calculations::record(&app.store.open()?, prices, &result)?;
-    }
-    Ok(Json(result))
+pub async fn run(Json(prices): Json<Prices>) -> Result<Json<Calculation>> {
+    Ok(Json(calculate(prices)?))
 }
 
 #[cfg(test)]
@@ -181,6 +179,20 @@ mod tests {
         assert_eq!(result.expected_pence, -72);
         assert_eq!(pence(-1.005), -101);
         assert_eq!(pence(1.005), 101);
+    }
+
+    #[test]
+    fn computes_profit_for_lesser_greater_and_fifty_fifty_strategies() {
+        assert_eq!(profit_pence(720, 724, ProfitStrategy::Lesser), 720);
+        assert_eq!(profit_pence(720, 724, ProfitStrategy::Greater), 724);
+        assert_eq!(profit_pence(720, 724, ProfitStrategy::FiftyFifty), 722);
+
+        assert_eq!(profit_pence(-72, -71, ProfitStrategy::Lesser), -72);
+        assert_eq!(profit_pence(-72, -71, ProfitStrategy::Greater), -71);
+        assert_eq!(profit_pence(-72, -71, ProfitStrategy::FiftyFifty), -72);
+
+        assert_eq!(profit_pence(720, 721, ProfitStrategy::FiftyFifty), 721);
+        assert_eq!(profit_pence(-44, -40, ProfitStrategy::FiftyFifty), -42);
     }
 
     #[test]

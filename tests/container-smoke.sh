@@ -69,6 +69,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="bookies-exchange"'* ]]
 [[ $(curl -fsS "$base/") == *'id="book-similar"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-similar"'* ]]
+[[ $(curl -fsS "$base/") == *'id="auto-log-profit"'* ]]
+[[ $(curl -fsS "$base/") == *'id="profit-strategy"'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
@@ -131,12 +133,8 @@ calculation=$(request -d "$(jq -c '.prices' <<< "$match")" "$base/api/calculate"
 jq -e '.lay_stake > 0 and .expected_pence == (([.win, .lose] | min) * 100 | round)' <<< "$calculation" >/dev/null
 request -d '{"back":1.01,"lay":3.5,"stake":1,"commission":0,"mode":"qualifying"}' "$base/api/calculate" |
     jq -e '.win == -0.72 and .lose == -0.71 and .expected_pence == -72' >/dev/null
-request "$base/api/calculations" | jq -e '.raw_count == 2' >/dev/null
-[[ $(curl -fsS -b "$cookie" "$base/api/calculations.csv") == *'record_type,date_or_timestamp'* ]]
-request -X PUT -d '{"interval_minutes":30,"calc_retention_days":0,"bet_retention_days":180}' "$base/api/maintenance" >/dev/null
-request -X POST "$base/api/maintenance/run" | jq -e '.condensed_calculations == 2' >/dev/null
-request "$base/api/calculations" | jq -e '.raw_count == 0 and .totals.condensed_count == 2' >/dev/null
-[[ $(curl -fsS -b "$cookie" "$base/api/calculations.csv") == *'daily_summary,'* ]]
+request -X PUT -d '{"bet_retention_days":180,"auto_log_profit":false,"profit_strategy":"lesser"}' "$base/api/maintenance" >/dev/null
+request "$base/api/maintenance" | jq -e '.config.bet_retention_days == 180 and .config.auto_log_profit == false and .config.profit_strategy == "lesser"' >/dev/null
 bet=$(jq '{
     id:"00000000000000000000000000000001", book:"coral", task_id:"todo-1", exchange:"smarkets",
     league:"soccer_epl", fixture, event, selection, prices
@@ -202,6 +200,10 @@ request "$base/api/ledger" | jq -e '
     .manual.realised_pence == 725 and .manual.open_expected_pence == 0
     and .overall_pence == 690 and .manual.recent[0].realised
 ' >/dev/null
+request -X PUT -d '{"bet_retention_days":180,"auto_log_profit":true,"profit_strategy":"fifty_fifty"}' "$base/api/maintenance" >/dev/null
+request -d '{"id":"00000000000000000000000000000003","book":"coral","event":"Auto Test","selection":"Home","exchange":"smarkets","league":"soccer_epl","prices":{"back":4.0,"lay":4.2,"stake":10.0,"commission":0.0,"mode":"qualifying"}}' "$base/api/bets" |
+    jq -e '.auto_settled == true and .expected_pence == -47' >/dev/null
+request "$base/api/ledger" | jq -e '(.open | length) == 0 and .realised_pence == 643' >/dev/null
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

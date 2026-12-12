@@ -2,6 +2,8 @@ pub mod availability;
 pub mod cache;
 pub mod links;
 mod providers;
+#[cfg(test)]
+pub use providers::Budget;
 mod rank;
 pub mod refresh;
 

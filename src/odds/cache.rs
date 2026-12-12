@@ -64,6 +64,7 @@ impl Feed {
         if book.status == Status::Placeholder {
             return None;
         }
+        let remote_lay = exchange.provider_key(source)?;
         let lay = exchange.key();
         let back = match book.feed.as_str() {
             "ladbrokes" => "ladbrokes_uk",
@@ -79,16 +80,11 @@ impl Feed {
                     back: back.into(),
                     lay,
                     remote_back: back.into(),
-                    remote_lay: lay,
+                    remote_lay,
                 })
             }
             Source::Oddspapi if league == "soccer_epl" => {
                 let remote_back = papi_book(&book.name)?;
-                let remote_lay = if exchange == Exchange::Smarkets {
-                    "smarkets"
-                } else {
-                    "betfair-ex"
-                };
                 let back_key = if back.is_empty() {
                     remote_back.clone()
                 } else {
@@ -140,8 +136,9 @@ impl Feed {
 fn papi_book(name: &str) -> Option<String> {
     let name = identity(name);
     match name.as_str() {
-        "coral" | "betfred" | "paddypower" | "williamhill" | "ladbrokes" | "skybet"
-        | "virginbet" | "livescorebet" | "bet365" => Some(name),
+        "888sport" | "bet365" | "betano" | "betfred" | "betway" | "boylesports" | "coral"
+        | "ladbrokes" | "livescorebet" | "midnite" | "paddypower" | "skybet" | "unibet"
+        | "virginbet" | "williamhill" => Some(name),
         "betmgm" => Some("betmgm.co.uk".into()),
         _ => None,
     }
@@ -227,7 +224,14 @@ mod tests {
         let betmgm = sample_book("BetMGM UK", "betmgm", "known");
         let papi = Feed::for_book(Source::Oddspapi, "soccer_epl", &betmgm, Exchange::BetfairExUk).unwrap();
         assert_eq!(papi.key, "oddspapi/betmgm.co.uk/betfair-ex");
-        assert!(Feed::for_book(Source::Oddspapi, "soccer_efl_champ", &betmgm, Exchange::Smarkets).is_none());
+        assert!(Feed::for_book(Source::Oddspapi, "soccer_epl", &betmgm, Exchange::Smarkets).is_none());
+        assert_eq!(
+            Feed::for_book(Source::Oddspapi, "soccer_epl", &betmgm, Exchange::Matchbook)
+                .unwrap()
+                .key,
+            "oddspapi/betmgm.co.uk/matchbook"
+        );
+        assert!(Feed::for_book(Source::Oddspapi, "soccer_efl_champ", &betmgm, Exchange::BetfairExUk).is_none());
     }
 
     #[test]

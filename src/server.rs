@@ -84,6 +84,10 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
         .route("/api/settings", get(settings::show).put(settings::save))
+        .route(
+            "/api/settings/matched-exchange",
+            put(settings::save_matched_exchange),
+        )
         .route("/api/settings/sports", put(settings::save_sports))
         .route("/api/settings/sports/reset", post(settings::reset_sports))
         .route(
@@ -895,5 +899,122 @@ mod tests {
                 .iter()
                 .any(|s| s["id"] == "darts")
         );
+    }
+
+    #[tokio::test]
+    async fn oddspapi_smarkets_prompts_matched_exchange_and_maps_to_betfair_lay_feed() {
+        let password = "integration-test-password-exmap";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let switch_papi = client
+            .put(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "provider": "oddspapi",
+                "value": {
+                    "exchange": "smarkets",
+                    "commission": 2.0,
+                    "stake": 10.0,
+                    "share_linked_blocks": false,
+                    "matched_exchange": null
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(switch_papi.status(), StatusCode::NO_CONTENT);
+
+        let now = Utc::now();
+        store::put(
+            &server.store.open().unwrap(),
+            "odds",
+            "oddspapi/coral/betfair-ex",
+            &json!({
+                "fetched_at": now,
+                "events": [{
+                    "id": "oddspapi:fx-1",
+                    "home_team": "Arsenal",
+                    "away_team": "Chelsea",
+                    "commence_time": now + Duration::hours(6),
+                    "bookmakers": [
+                        {
+                            "key": "coral",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h",
+                                "last_update": now,
+                                "outcomes": [{ "name": "Arsenal", "price": 3.0, "last_update": now, "bet_limit": null }]
+                            }]
+                        },
+                        {
+                            "key": "betfair_ex_uk",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h_lay",
+                                "last_update": now,
+                                "outcomes": [{ "name": "Arsenal", "price": 3.1, "last_update": now, "bet_limit": 50.0 }]
+                            }]
+                        }
+                    ]
+                }]
+            }),
+        )
+        .unwrap();
+
+        let unmapped: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unmapped["exchange_linked"], false);
+        assert_eq!(unmapped["similar_exchanges"][0]["id"], "betfair_ex_uk");
+        assert_eq!(unmapped["similar_exchanges"][0]["fixtures"], 1);
+
+        let map_ex = client
+            .put(format!("{}/api/settings/matched-exchange", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "matched_exchange": "betfair_ex_uk" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(map_ex.status(), StatusCode::NO_CONTENT);
+
+        let mapped: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(mapped["exchange_linked"], true);
+        assert_eq!(mapped["feed_linked"], true);
+        assert_eq!(mapped["mapped_exchange"], "Betfair Exchange");
+        assert_eq!(mapped["matches"].as_array().unwrap().len(), 1);
+        // Uses Smarkets 2% commission, not Betfair's 5%
+        assert_eq!(mapped["matches"][0]["prices"]["commission"], 2.0);
     }
 }

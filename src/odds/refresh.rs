@@ -89,6 +89,11 @@ fn target(app: &App, scope: &Scope) -> Result<Target> {
     {
         return Err(Error::bad("The to-do's deadline has passed."));
     }
+    if search.resolved_exchange.is_none() {
+        return Err(Error::bad(
+            "The provider has no feed for this lay exchange. Choose a matched exchange first.",
+        ));
+    }
     if search.targets.is_empty() {
         return Err(Error::bad(
             "The provider has no feed for this bookmaker and sport/league.",
@@ -118,6 +123,7 @@ pub struct Estimate {
     bookmaker: String,
     league: String,
     exchange: Exchange,
+    mapped_exchange: Option<&'static str>,
     provider: Source,
     cost: u32,
     units: &'static str,
@@ -150,6 +156,7 @@ pub async fn prepare(
         bookmaker: target.search.bookmaker.clone(),
         league: target.search.scope_label.clone(),
         exchange: target.search.settings.exchange,
+        mapped_exchange: target.search.mapped_exchange,
         provider: target.search.source,
         cost,
         units,

@@ -71,6 +71,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="match-similar"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-sport"'* ]]
 [[ $(curl -fsS "$base/") == *'id="sports-list"'* ]]
+[[ $(curl -fsS "$base/") == *'id="matched-exchange"'* ]]
+[[ $(curl -fsS "$base/") == *'id="match-exchange-similar"'* ]]
 [[ $(curl -fsS "$base/") == *'id="auto-log-profit"'* ]]
 [[ $(curl -fsS "$base/") == *'id="profit-strategy"'* ]]
 [[ $(curl -fsS "$base/") != *'id="calculate"'* ]]
@@ -216,6 +218,9 @@ request "$base/api/ledger" | jq -e '(.open | length) == 0 and .realised_pence ==
 request -d '{"id":"00000000000000000000000000000004","exchange":"smarkets","prices":{"back":4.0,"lay":4.2,"stake":10.0,"commission":0.0,"mode":"qualifying"}}' "$base/api/bets" |
     jq -e '.auto_settled == true and .expected_pence == -47' >/dev/null
 request "$base/api/ledger" | jq -e '.realised_pence == 596' >/dev/null
+request -X PUT -d '{"matched_exchange":"betfair_ex_uk"}' "$base/api/settings/matched-exchange" >/dev/null
+request "$base/api/settings" | jq -e '.value.matched_exchange == "betfair_ex_uk"' >/dev/null
+request -X PUT -d '{"matched_exchange":null}' "$base/api/settings/matched-exchange" >/dev/null
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

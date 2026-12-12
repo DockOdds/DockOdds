@@ -47,7 +47,10 @@ pub async fn list(
     let tx = db.transaction()?;
     check_league(&tx, &input.league)?;
     let provider = settings::source(&app, &tx)?;
-    let exchange = settings::read(&tx)?.exchange;
+    let settings = settings::read(&tx)?;
+    let exchange = settings
+        .resolve_exchange(provider)
+        .map_or(settings.exchange, |(ex, _)| ex);
     let now = Utc::now();
     let books = books::visible(&tx)?
         .into_iter()
@@ -91,7 +94,10 @@ pub async fn link(
             ));
         }
         let book = books::active(&tx, target)?;
-        let exchange = settings::read(&tx)?.exchange;
+        let settings = settings::read(&tx)?;
+        let exchange = settings
+            .resolve_exchange(provider)
+            .map_or(settings.exchange, |(ex, _)| ex);
         let now = Utc::now();
         let mut total_fixtures = 0usize;
         for league in &leagues {
@@ -138,6 +144,50 @@ pub struct SimilarBook {
     pub id: String,
     pub name: String,
     pub fixtures: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SimilarExchange {
+    pub id: Exchange,
+    pub name: &'static str,
+    pub fixtures: usize,
+}
+
+pub fn similar_exchange_candidates(
+    db: &Connection,
+    source: Source,
+    leagues: &[String],
+    book_id: &str,
+    book: &Book,
+    current_exchange: Exchange,
+    now: DateTime<Utc>,
+) -> Result<Vec<SimilarExchange>> {
+    let mut candidates = Vec::new();
+    for &exchange in Exchange::ALL {
+        if exchange == current_exchange || exchange.provider_key(source).is_none() {
+            continue;
+        }
+        let mut seen_feeds = HashSet::new();
+        let mut total_fixtures = 0usize;
+        for league in leagues {
+            let Some((feed, _)) = Feed::resolve(db, source, league, book_id, book, exchange)? else {
+                continue;
+            };
+            if !seen_feeds.insert(feed.key.clone()) {
+                continue;
+            }
+            let fixtures = cache::load(db, source, &feed, now)?
+                .map_or(0, |saved| rank::current_back_fixtures(&saved, &feed, now));
+            total_fixtures = total_fixtures.saturating_add(fixtures);
+        }
+        candidates.push(SimilarExchange {
+            id: exchange,
+            name: exchange.name(),
+            fixtures: total_fixtures,
+        });
+    }
+    candidates.sort_by(|a, b| b.fixtures.cmp(&a.fixtures).then_with(|| a.name.cmp(b.name)));
+    Ok(candidates)
 }
 
 pub fn similar_candidates_for_leagues(

@@ -38,13 +38,35 @@ pub enum Exchange {
     #[default]
     Smarkets,
     BetfairExUk,
+    Matchbook,
 }
 
 impl Exchange {
+    pub const ALL: &'static [Self] = &[Self::Smarkets, Self::BetfairExUk, Self::Matchbook];
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Smarkets => "smarkets",
             Self::BetfairExUk => "betfair_ex_uk",
+            Self::Matchbook => "matchbook",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Smarkets => "Smarkets",
+            Self::BetfairExUk => "Betfair Exchange",
+            Self::Matchbook => "Matchbook",
+        }
+    }
+
+    pub fn provider_key(self, source: Source) -> Option<&'static str> {
+        match (source, self) {
+            (Source::TheOddsApi, _) => Some(self.key()),
+            (Source::Oddspapi, Self::BetfairExUk) => Some("betfair-ex"),
+            (Source::Oddspapi, Self::Matchbook) => Some("matchbook"),
+            (Source::Oddspapi, Self::Smarkets) => None,
+            (Source::Manual, _) => None,
         }
     }
 
@@ -52,6 +74,7 @@ impl Exchange {
         match self {
             Self::Smarkets => 2.0,
             Self::BetfairExUk => 5.0,
+            Self::Matchbook => 2.0,
         }
     }
 }
@@ -63,6 +86,20 @@ pub struct Settings {
     pub stake: f64,
     #[serde(default)]
     pub share_linked_blocks: bool,
+    #[serde(default)]
+    pub matched_exchange: Option<Exchange>,
+}
+
+impl Settings {
+    pub fn resolve_exchange(self, source: Source) -> Option<(Exchange, Option<&'static str>)> {
+        if self.exchange.provider_key(source).is_some() {
+            return Some((self.exchange, None));
+        }
+        let matched = self.matched_exchange.filter(|&other| other != self.exchange)?;
+        matched
+            .provider_key(source)
+            .map(|_| (matched, Some(matched.name())))
+    }
 }
 
 impl Default for Settings {
@@ -72,6 +109,7 @@ impl Default for Settings {
             commission: 2.0,
             stake: 10.0,
             share_linked_blocks: false,
+            matched_exchange: None,
         }
     }
 }
@@ -127,6 +165,7 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "commission_rates": {
             "smarkets": commission(&db, value, Exchange::Smarkets)?,
             "betfair_ex_uk": commission(&db, value, Exchange::BetfairExUk)?,
+            "matchbook": commission(&db, value, Exchange::Matchbook)?,
         },
         "keys": {
             "the_odds_api": provider_key(&app, Source::TheOddsApi)?.is_some(),
@@ -167,7 +206,10 @@ pub struct Update {
 }
 
 pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Result<StatusCode> {
-    let value = update.value;
+    let mut value = update.value;
+    if value.matched_exchange == Some(value.exchange) {
+        value.matched_exchange = None;
+    }
     if !valid_stake(value.stake) || !(0.0..100.0).contains(&value.commission) {
         return Err(Error::bad(
             "Enter a positive stake and an exchange commission below 100%.",
@@ -190,6 +232,27 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     );
     football["provider"] = json!(update.provider);
     store::put(&tx, "settings", "football", &football)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct MatchedExchangeInput {
+    matched_exchange: Option<Exchange>,
+}
+
+pub async fn save_matched_exchange(
+    State(app): State<Shared>,
+    Json(input): Json<MatchedExchangeInput>,
+) -> Result<StatusCode> {
+    let _guard = app.refresh.guard.lock().await;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut value = read(&tx)?;
+    value.matched_exchange = input
+        .matched_exchange
+        .filter(|&matched| matched != value.exchange);
+    store::put(&tx, "settings", "default", &value)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
 }

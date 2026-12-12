@@ -238,8 +238,11 @@ mod tests {
                 commission: 2.0,
                 stake: 10.0,
                 share_linked_blocks: false,
+                matched_exchange: None,
             },
             source: Source::TheOddsApi,
+            resolved_exchange: Some(Exchange::Smarkets),
+            mapped_exchange: None,
             targets: vec![super::super::FeedTarget {
                 league: "soccer_epl".into(),
                 feed: sample_feed(),

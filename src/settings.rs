@@ -158,7 +158,7 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let sports = crate::football::list(&db)?;
     let leagues = crate::football::enabled_leagues(&db)?;
     let provider = source(&app, &db)?;
-    let api_usage = app.refresh.usage(&app, provider)?;
+    let api_usage = app.refresh.usage(&app, &db, provider)?;
     Ok(Json(json!({
         "value": value,
         "sports": sports,
@@ -172,6 +172,11 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "keys": {
             "the_odds_api": provider_key(&app, Source::TheOddsApi)?.is_some(),
             "oddspapi": provider_key(&app, Source::Oddspapi)?.is_some(),
+        },
+        "quota_resets_on": crate::odds::refresh::next_quota_reset(),
+        "api_limits": {
+            "the_odds_api": app.refresh.limit_for(Source::TheOddsApi),
+            "oddspapi": app.refresh.limit_for(Source::Oddspapi),
         },
         "api_usage": api_usage
     })))

@@ -63,6 +63,7 @@ test "$(status "$local_base/api/settings")" = 403
 test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
 [[ $(curl -fsS "$base/") == *'id="nav-api-usage"'* ]]
+[[ $(curl -fsS "$base/") == *'id="settings-api-usage"'* ]]
 [[ $(curl -fsS "$base/") == *'<button class="primary" id="compare">Search matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'id="settlement-quick"'* ]]
@@ -112,7 +113,7 @@ test "$(status -X PUT -d "$(jq '.related_to = "coral"' <<< "$link")" "$base/api/
 test "$(status -X PUT -d "$(jq '.related_to = null' <<< "$link")" "$base/api/books/coral/link")" = 204
 request "$base/api/tasks" | jq -e '.[0].value.offer.terms == "Back odds of at least 3.0."' >/dev/null
 request -X PUT -d '{"key":"synthetic-only"}' "$base/api/settings/keys/the_odds_api" >/dev/null
-request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.sports | any(.id == "football" and .enabled == true)) and (.sports | any(.id == "horse_racing" and .enabled == true)) and (.api_usage | any(.provider == "the_odds_api" and .active == true))' >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.quota_resets_on | endswith("-01")) and (.sports | any(.id == "football" and .enabled == true)) and (.sports | any(.id == "horse_racing" and .enabled == true)) and (.api_usage | any(.provider == "the_odds_api" and .active == true and (.resets_on | endswith("-01"))))' >/dev/null
 request -d '{"book":"coral","sport":"football"}' "$base/api/matches" |
     jq -e '.sport == "football" and .next_3_days == true and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
 
@@ -188,7 +189,7 @@ request "$base/api/bets" | jq -e 'length == 1 and .[0].value.offer_id == "offer-
 request "$base/api/ledger" | jq -e '
     .realised_pence == -35 and .pending_withdrawal_pence == 400 and (.withdrawn | length) == 1
 ' >/dev/null
-request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.sports | any(.id == "football" and .enabled == true)) and (.sports | any(.id == "horse_racing" and .enabled == true)) and (.api_usage | any(.provider == "the_odds_api" and .active == true))' >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.quota_resets_on | endswith("-01")) and (.sports | any(.id == "football" and .enabled == true)) and (.sports | any(.id == "horse_racing" and .enabled == true)) and (.api_usage | any(.provider == "the_odds_api" and .active == true and (.resets_on | endswith("-01"))))' >/dev/null
 request -d '{"book":"coral","sport":"football"}' "$base/api/matches" |
     jq -e '.sport == "football" and .next_3_days == true and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |

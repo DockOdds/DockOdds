@@ -27,6 +27,7 @@ async function switchExchange(exchange) {
   await reload({ resetMatcher: false });
 }
 
+const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const shortProvider = { the_odds_api: "Odds API", oddspapi: "OddsPapi" };
 const svgNs = "http://www.w3.org/2000/svg";
 const ringRadius = 15;
@@ -105,6 +106,9 @@ function renderApiUsage(settings) {
     } else {
       parts.push("Provider balance not checked yet this month");
     }
+    if (item.resets_on) {
+      parts.push("Quota refreshes " + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z")));
+    }
     pill.title = parts.join(" · ");
     pill.setAttribute("aria-label", fullName + ": " + item.spent + " of " + item.limit + " used (" + pct + "%)");
     return pill;
@@ -118,6 +122,7 @@ async function refreshUsage() {
   if (!workspace) return;
   workspace = { ...workspace, settings };
   renderApiUsage(settings);
+  settingsView.renderUsage(settings);
 }
 
 const matcher = setupMatcher({
@@ -139,7 +144,7 @@ const renderTasks = setupTasks({
     window.scrollTo(0, 0);
   },
 });
-const renderSettings = setupSettings(reload);
+const settingsView = setupSettings(reload);
 
 async function reload({ resetMatcher = false } = {}) {
   const [books, tasks, settings, maintenance] = await Promise.all([
@@ -150,7 +155,7 @@ async function reload({ resetMatcher = false } = {}) {
   renderApiUsage(settings);
   bookies.configure(workspace);
   renderTasks(workspace);
-  renderSettings(workspace);
+  settingsView.render(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }
 

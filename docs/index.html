@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DockOdds — Low-Cost, Self-Hosted Matched Betting in Docker</title>
-  <meta name="description" content="DockOdds is a self-hosted Rust and Docker matched-betting workspace. Basic football matching and bet logging are free for personal use using your own API key or manual odds, with GitHub Sponsorship for extra features.">
+  <meta name="description" content="DockOdds is a self-hosted Rust and Docker matched-betting workspace. Free for personal non-commercial use with no feature paywalls, using your own API key or manual odds, supported voluntarily via GitHub Sponsors.">
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -30,23 +30,23 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="pill">Self-hosted Rust + Docker · Basic matching &amp; logging free</span>
+          <span class="pill">Self-hosted Rust + Docker · Free for personal use · No paywalls</span>
           <h1>Close-enough matching and clean bet logging, without a <span>monthly fee</span>.</h1>
           <p class="hero-lead">
-            DockOdds is built for low-cost personal matched betting on football. Basic odds matching,
-            the lay calculator, to-dos, and your bet log are free to self-host using your own limited API key
-            (typically one saved fetch a day) or manual entry—and GitHub Sponsorship funds extra features.
+            DockOdds is built for low-cost personal matched betting. The full app—odds matching,
+            the live lay calculator, to-dos, and your bet log—is free to self-host with no locked features
+            using your own limited API key (typically one saved fetch a day) or manual entry. Voluntary GitHub Sponsors support ongoing development.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#guides">Read the setup guides</a>
-            <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor for more features</a>
+            <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor on GitHub</a>
             <a class="btn btn-ghost" href="https://github.com/DockOdds/DockOdds">View on GitHub</a>
           </div>
           <ul class="hero-points">
-            <li>Basic matching &amp; logging free for personal use</li>
+            <li>Full app free for personal use — no repo paywalls</li>
             <li>Bring your own API key (protected by monthly caps)</li>
             <li>One daily football fetch is usually close enough</li>
-            <li>Sponsor on GitHub for more features</li>
+            <li>Optional GitHub Sponsors to support development</li>
           </ul>
         </div>
 
@@ -119,14 +119,14 @@
           <div class="card card-highlight">
             <h3>DockOdds (Personal self-hosted)</h3>
             <div class="price-line">
-              <span class="price-big price-good">Free basics</span>
-              <span class="price-sub">+ optional GitHub Sponsor for more features</span>
+              <span class="price-big price-good">Free</span>
+              <span class="price-sub">+ optional GitHub Sponsors support</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Basic football matching, calculator, to-dos &amp; bet logging included</li>
+              <li><span class="mark ok">✓</span> Full odds matcher, live calculator, to-dos &amp; bet logging — no paywalled features</li>
               <li><span class="mark ok">✓</span> User-provided API keys: free provider tiers often cover 1 fetch/day on football</li>
               <li><span class="mark ok">✓</span> Manual entry mode works anytime with zero API keys</li>
-              <li><span class="mark ok">✓</span> Backed by a private SQLite database &amp; CSV export on your own machine</li>
+              <li><span class="mark ok">✓</span> Backed by a private SQLite database on your own machine</li>
             </ul>
           </div>
         </div>
@@ -164,13 +164,13 @@
           </article>
           <article class="card feature-card">
             <span class="feature-tag">Self-contained storage</span>
-            <h3>SQLite calculations, CSV &amp; timer</h3>
-            <p>Every calculation is stored locally and exportable to CSV. A configurable cleanup timer condenses old calculations into daily summaries and rolls up old settled bets so your database stays compact.</p>
+            <h3>SQLite retention &amp; auto-log</h3>
+            <p>Your bet history stays in local SQLite with a configurable retention window that rolls up older settled bets automatically, plus optional auto-log profit strategies (lesser, greater, or 50-50).</p>
           </article>
           <article class="card feature-card">
             <span class="feature-tag">GitHub Sponsors</span>
-            <h3>Sponsor for more features</h3>
-            <p>Basic matching and logging remain free for personal use. Sponsoring DockOdds on GitHub helps fund and unlock additional features, extra sports/markets, and new provider integrations.</p>
+            <h3>Voluntary sponsorship, no paywalls</h3>
+            <p>All features stay open in the repository for personal non-commercial use without paywalling. Voluntary GitHub Sponsorship helps fund ongoing development, maintenance, and new integrations.</p>
           </article>
         </div>
       </div>
@@ -199,7 +199,7 @@ docker compose up -d</pre>
             <ol class="steps">
               <li>Open <code class="inline">http://localhost:8080</code> and sign in with your 16+ character workspace password.</li>
               <li>For password-free local desktop access on loopback only, run <code class="inline">docker compose -f compose.yaml -f docker/compose.local.yaml up -d</code> and open <code class="inline">http://127.0.0.1:18081</code>.</li>
-              <li>Copy <code class="inline">.env.example</code> to <code class="inline">.env</code> to tune <code class="inline">ODDS_MONTHLY_LIMIT</code>, <code class="inline">ODDSPAPI_MONTHLY_LIMIT</code>, and the cleanup timer defaults.</li>
+              <li>Copy <code class="inline">.env.example</code> to <code class="inline">.env</code> to tune <code class="inline">ODDS_MONTHLY_LIMIT</code> and <code class="inline">ODDSPAPI_MONTHLY_LIMIT</code>.</li>
             </ol>
           </article>
 
@@ -280,10 +280,10 @@ docker compose up -d</pre>
             </p>
             <ol class="steps">
               <li><strong>Start with a To-do (optional but fast):</strong> Add the offer in <strong>To-dos</strong> with stake, bet type (Qualifying or Free bet + <em>Stake returned</em>), deadline, and any min odds / max liability rules. Click <strong>Open</strong> to pre-fill the Matcher.</li>
-              <li><strong>Log the bet atomically:</strong> Once both bets are placed, tick the confirmation box and click <strong>Log bet</strong> (or <strong>Settings → Log expected value</strong>). DockOdds records the conservative lower outcome in pence and removes the linked to-do in the same SQLite transaction.</li>
+              <li><strong>Log the bet atomically:</strong> Once both bets are placed, click <strong>Log bet</strong>. DockOdds records the bet (or auto-logs profit using your chosen strategy in <strong>Settings</strong>) and completes any linked to-do in the same SQLite transaction.</li>
               <li><strong>Settle in two clicks after full time:</strong> Open <strong>Bet log → Open bets</strong>, click <strong>Settle</strong>, and use <strong>Back won</strong> or <strong>Lay won</strong> quick-fill buttons to populate exact net profit/loss and which venue holds the winnings (fully editable if odds changed slightly).</li>
               <li><strong>Track withdrawals &amp; monthly P&amp;L:</strong> Mark each venue withdrawal once it hits your bank, and check <strong>Summaries</strong> for 6-month profit bars, manual entries, and venue totals.</li>
-              <li><strong>Condense &amp; export calculations:</strong> Every calculation is saved to SQLite and downloadable anytime via <strong>Summaries → Export CSV</strong>. Set your preferred schedule in <strong>Settings → Cleanup &amp; summarise timer</strong> so old raw calculations condense into daily summaries and old settled bets roll up automatically.</li>
+              <li><strong>Keep history tidy:</strong> Set your preferred retention window in <strong>Settings → Bet history &amp; auto-log</strong> so older settled bets roll up into totals automatically while keeping your database compact.</li>
             </ol>
           </article>
         </div>
@@ -294,25 +294,25 @@ docker compose up -d</pre>
       <div class="wrap">
         <div class="section-head">
           <span class="eyebrow">Sponsorship &amp; licensing</span>
-          <h2>Basic matching &amp; logging are free. Sponsor for more features.</h2>
+          <h2>Full app free for personal use. Supported voluntarily by GitHub Sponsors.</h2>
           <p>
-            DockOdds is source-available under the <strong>PolyForm Noncommercial License 1.0.0</strong> for personal use,
-            backed by GitHub Sponsors for extra features, and commercially licensable for businesses.
+            DockOdds is source-available under the <strong>PolyForm Noncommercial License 1.0.0</strong> with no feature locking or repo paywalling,
+            supported voluntarily by GitHub Sponsors, and commercially licensable for businesses.
           </p>
         </div>
 
         <div class="license-grid">
           <div class="card card-highlight">
-            <h3>Personal basics</h3>
+            <h3>Personal use</h3>
             <div class="price-line">
               <span class="price-big price-good">Free</span>
               <span class="price-sub">PolyForm Noncommercial 1.0.0</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Basic football close-enough matching (BYOK or manual)</li>
-              <li><span class="mark ok">✓</span> Qualifying &amp; free-bet lay calculator</li>
-              <li><span class="mark ok">✓</span> Offer to-dos, bet log, settlements, CSV &amp; cleanup timer</li>
-              <li><span class="mark ok">✓</span> Self-hosted in Docker for your own personal use</li>
+              <li><span class="mark ok">✓</span> Full odds matcher, configurable sports &amp; similar-odds mapping (BYOK or manual)</li>
+              <li><span class="mark ok">✓</span> Live qualifying &amp; free-bet lay calculator with direct bookie/exchange links</li>
+              <li><span class="mark ok">✓</span> Offer to-dos, bet log, settlements, auto-log profit &amp; history retention</li>
+              <li><span class="mark ok">✓</span> Self-hosted in Docker for your own personal use — no paywalled features</li>
             </ul>
             <div class="license-actions">
               <a class="btn btn-dark" href="https://github.com/DockOdds/DockOdds">Get DockOdds on GitHub</a>
@@ -323,13 +323,13 @@ docker compose up -d</pre>
           <div class="card card-sponsor">
             <h3>GitHub Sponsors</h3>
             <div class="price-line">
-              <span class="price-big price-sponsor">Sponsor</span>
-              <span class="price-sub">unlock &amp; fund more features</span>
+              <span class="price-big price-sponsor">Optional</span>
+              <span class="price-sub">voluntary support, no paywalls</span>
             </div>
             <ul class="check-list">
               <li><span class="mark ok">✓</span> Directly funds ongoing DockOdds development &amp; maintenance</li>
-              <li><span class="mark ok">✓</span> Unlocks and prioritises extra features beyond basic matching &amp; logging</li>
-              <li><span class="mark ok">✓</span> Helps bring additional sports, markets, and odds provider integrations</li>
+              <li><span class="mark ok">✓</span> No locked features or sponsor-only repository paywalls</li>
+              <li><span class="mark ok">✓</span> Helps sustain bug fixes, extra sports, and provider integrations for everyone</li>
               <li><span class="mark ok">✓</span> Managed directly through GitHub Sponsors</li>
             </ul>
             <div class="license-actions">
@@ -376,7 +376,7 @@ docker compose up -d</pre>
         </div>
       </div>
       <p class="disclaimer">
-        DockOdds is self-hosted odds-comparison, calculation, and personal record-keeping software. Basic matching and logging are free for personal non-commercial use; third-party odds APIs are governed by your own provider keys and limits. DockOdds does not accept bets, place bets automatically, provide gambling or financial advice, or guarantee profit. Always verify live odds, exchange liquidity, and bookmaker terms yourself. 18+ only; please gamble responsibly. Copyright DockOdds.
+        DockOdds is self-hosted odds-comparison, calculation, and personal record-keeping software. The full app is free for personal non-commercial use without paywalling; third-party odds APIs are governed by your own provider keys and limits. DockOdds does not accept bets, place bets automatically, provide gambling or financial advice, or guarantee profit. Always verify live odds, exchange liquidity, and bookmaker terms yourself. 18+ only; please gamble responsibly. Copyright DockOdds.
       </p>
     </div>
   </footer>

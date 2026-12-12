@@ -17,11 +17,11 @@
 
 DockOdds focuses on the two essentials of everyday matched betting on football—**close-enough odds matching** and **clean bet logging**—running locally inside one hardened Docker container backed by SQLite:
 
-- **Basic matching &amp; logging are free for personal use:** compare saved football odds, calculate qualifying and free-bet lay stakes, manage offer to-dos, log bets atomically, track settlements &amp; withdrawals, and export calculations to CSV.
+- **Full app free for personal use (no repo paywalling):** every feature in the repository—odds matching, the live lay calculator with clickable bookie/exchange links, offer to-dos, atomic bet logging, settlements, withdrawals, and monthly P&amp;L summaries—is free for personal non-commercial use.
 - **Bring your own API key (BYOK):** provider API keys are limited, so DockOdds never polls blindly. When focusing on **football alone**, pre-match odds usually stay close enough to get by with **one saved fetch per day**—well within free-tier provider limits (or run with **no API key at all** in Manual entry mode).
 - **Cost &amp; quota guardrails:** every paid refresh estimates credit cost, checks your remaining balance, enforces monthly limits (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`), and waits for confirmation.
-- **Compact local storage:** calculations and bets live in `/data/matchedbetter.sqlite`, with a configurable cleanup timer that condenses old calculations into daily summaries and rolls up old settled bets.
-- **More features via GitHub Sponsors:** basic matching and logging stay free for personal use; [GitHub Sponsorship](https://github.com/sponsors/DockOdds) funds development and extra features.
+- **Compact local storage:** bets, settings, and cached odds live in `/data/matchedbetter.sqlite`, with a configurable bet-history retention period (`Keep bet history for N days`) and optional auto-log profit strategy (`lesser`, `greater`, or `50-50`).
+- **Voluntary GitHub Sponsors:** no locked features or paywalled repos—if DockOdds saves you money, optional [GitHub Sponsorship](https://github.com/sponsors/DockOdds) helps fund ongoing development and maintenance.
 
 ## Start with Docker
 
@@ -46,20 +46,20 @@ docker compose run --rm matchedbetter secret set oddspapi-api-key
 
 To enable password-free access from the Docker host, add `-f compose.yaml -f docker/compose.local.yaml` to your existing Compose command and open `http://127.0.0.1:18081` on that host. The regular port still accepts a workspace password or the configured gateway token.
 
-1. **Settings &amp; Bookies:** Pick your odds provider and lay exchange in **Settings** (or switch exchanges directly in **Bookies** and **Matches**). Add the bookmakers you use in **Bookies**, organise them into **Good**, **Prospective**, or **Gubbed**, and link sister firms to track gubbed restrictions.
-2. **Close-enough matching:** Open a **To-do** or choose a bookmaker and league in **Matches**. Comparing and selecting saved matches reads local SQLite for 0 credits. **Use match** fills the calculator when both quotes are current and lay liquidity is available.
+1. **Settings &amp; Bookies:** Pick your odds provider and lay exchange in **Settings** (or switch exchanges directly in **Bookies** and **Matches**), and configure your active **Sports** list (defaults to Football and Horse Racing). Add the bookmakers you use in **Bookies**, organise them into **Good**, **Prospective**, or **Gubbed**, and link sister firms to track gubbed restrictions.
+2. **Close-enough matching:** Open a **To-do** or choose a sport, bookmaker, and league (or **Next 3 days**) in **Matches**. Comparing and selecting saved matches reads local SQLite for 0 credits. If a bookmaker or exchange has no direct feed on the selected provider, map it to a similar bookmaker or matched exchange inline. Selecting a match fills the live calculator with direct bookie and exchange links.
 3. **One daily fetch &amp; spend caps:** **Get fresh matches** shows the scope, estimated cost and last known balance before asking for confirmation. The app caps spending with `ODDS_MONTHLY_LIMIT` and `ODDSPAPI_MONTHLY_LIMIT`.
-4. **Atomic bet logging:** Verify live odds on the bookmaker and exchange, copy the lay stake, place both bets, then click **Log bet** to record the bet and complete the linked to-do in one transaction.
-5. **Settle, withdraw &amp; summarise:** In **Bet log**, settle finished bets (or use **Back won / Lay won** quick-fill), mark withdrawals once collected, export calculations from **Summaries → Export CSV**, and adjust the cleanup timer in **Settings**.
+4. **Live calculator &amp; atomic bet logging:** Verify live odds on the bookmaker and exchange, copy the lay stake, place both bets, then click **Log bet** to record the bet (with optional auto-log profit strategy) and complete any linked to-do in one transaction.
+5. **Settle, withdraw &amp; retain history:** In **Bet log**, settle finished bets (or use **Back won / Lay won** quick-fill), mark withdrawals once collected, review monthly P&amp;L in **Summaries**, and choose how many days of bet history to retain in **Settings**.
 
 The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The Bet log shows all open bets and pending withdrawals, plus up to 100 recent settlements and completed withdrawals, and total settled P&amp;L includes older entries already rolled up in SQLite.
 
 ## Code map
 
 - [src/odds](src/odds) reads snapshots, ranks eligible selections and handles confirmed refreshes.
-- [src/settings.rs](src/settings.rs) stores the exchange, stake and odds provider.
-- [src/tasks](src/tasks) holds to-do details and offer requirements. [src/ledger.rs](src/ledger.rs) records completed bets.
-- [src/calculations.rs](src/calculations.rs) &amp; [src/maintenance.rs](src/maintenance.rs) store calculations, export CSV, and run the configurable cleanup &amp; summarise timer.
+- [src/settings.rs](src/settings.rs) stores the exchange, sports catalog, and odds provider settings.
+- [src/tasks](src/tasks) holds to-do details and offer requirements. [src/ledger.rs](src/ledger.rs) records completed bets and auto-logged profit.
+- [src/maintenance.rs](src/maintenance.rs) manages bet-history retention and rolls up older settled bets.
 - [web](web) connects the forms to the Rust API.
 - [docs](docs) hosts the [dockodds.co.uk](https://dockodds.co.uk) landing page and user guides on GitHub Pages.
 - [docker](docker) contains the image and runtime health check.
@@ -77,8 +77,8 @@ bash tests/container-smoke.sh dockodds-test
 
 ## Sponsorship &amp; Licence
 
-DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)).
+DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)) with **no feature locking or repository paywalling**.
 
-- **Personal basics:** basic close-enough football matching (using your own provider API key or manual entry) and bet logging are free for personal non-commercial use under [LICENSE](LICENSE).
-- **More features (GitHub Sponsors):** support DockOdds and unlock/fund additional features via [GitHub Sponsors](https://github.com/sponsors/DockOdds).
+- **Personal non-commercial use:** the full DockOdds repository and all features are free for personal non-commercial use under [LICENSE](LICENSE) (using your own provider API key or manual entry).
+- **Optional GitHub Sponsors:** sponsorship via [GitHub Sponsors](https://github.com/sponsors/DockOdds) is completely voluntary—nothing is locked behind a sponsor paywall, and every contribution helps fund ongoing development and maintenance.
 - **Business or commercial use:** not covered by this license and requires a separate commercial license from DockOdds.

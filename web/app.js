@@ -41,7 +41,7 @@ const defaultTheme = {
   usage_high: "#0f6b4a",
   usage_mid: "#d97706",
   usage_low: "#b4232c",
-  usage_warn_pct: 20,
+  usage_warn_pct: 80,
   usage_smooth: true,
 };
 let apiPaneOpen = false;
@@ -102,27 +102,27 @@ function applyTheme(raw, { reloadSheet = false } = {}) {
 }
 
 function gradientColorAt(ratio, theme) {
-  const warnRatio = Math.min(0.99, Math.max(0.01, (theme.usage_warn_pct ?? 20) / 100));
+  const warnRatio = Math.min(0.99, Math.max(0.01, (theme.usage_warn_pct ?? 80) / 100));
   if (ratio <= warnRatio) {
-    return mixHex(theme.usage_low, theme.usage_mid, ratio / warnRatio);
+    return mixHex(theme.usage_high, theme.usage_mid, ratio / warnRatio);
   }
-  return mixHex(theme.usage_mid, theme.usage_high, (ratio - warnRatio) / (1 - warnRatio));
+  return mixHex(theme.usage_mid, theme.usage_low, (ratio - warnRatio) / (1 - warnRatio));
 }
 
-function remainingStats(item, theme) {
-  const appLeft = Math.max(0, (item.limit ?? 0) - (item.spent ?? 0));
-  const left = item.remaining != null ? Math.min(item.remaining, appLeft) : appLeft;
-  const ratio = item.limit > 0 ? Math.min(1, Math.max(0, left / item.limit)) : 0;
+function usageStats(item, theme) {
+  const used = item.spent ?? 0;
+  const limit = item.limit ?? 0;
+  const ratio = limit > 0 ? Math.min(1, Math.max(0, used / limit)) : (used > 0 ? 1 : 0);
   const pct = Math.round(ratio * 100);
-  const warnRatio = (theme?.usage_warn_pct ?? 20) / 100;
-  const low = left === 0;
-  const warn = !low && (ratio <= warnRatio || left <= 10);
+  const warnRatio = (theme?.usage_warn_pct ?? 80) / 100;
+  const low = (limit > 0 && used >= limit) || item.remaining === 0;
+  const warn = !low && (ratio >= warnRatio || (item.remaining != null && item.remaining <= 10));
   const tone = low ? "api-tone-low" : warn ? "api-tone-warn" : "";
-  return { left, ratio, pct, tone };
+  return { used, limit, ratio, pct, tone };
 }
 
-function usageLeftRing(provider, left, ratio, theme) {
-  const visibleRatio = left > 0 ? Math.max(ratio, 0.03) : 0;
+function usageRing(provider, used, ratio, theme) {
+  const visibleRatio = used > 0 ? Math.max(ratio, 0.03) : 0;
   const offset = ringCircumference * (1 - visibleRatio);
 
   const wrap = element("span", null, "api-ring");
@@ -142,7 +142,7 @@ function usageLeftRing(provider, left, ratio, theme) {
     grad.setAttribute("x2", "100%");
     grad.setAttribute("y2", "100%");
 
-    const startColor = gradientColorAt(Math.max(0, ratio * 0.45), theme);
+    const startColor = gradientColorAt(0, theme);
     const endColor = gradientColorAt(ratio, theme);
     const stop1 = document.createElementNS(svgNs, "stop");
     stop1.setAttribute("offset", "0%");
@@ -173,7 +173,7 @@ function usageLeftRing(provider, left, ratio, theme) {
 
   svg.append(track, fill);
 
-  const text = String(left);
+  const text = String(used);
   const numClass = text.length >= 4 ? "api-ring-num api-ring-num-sm" : "api-ring-num";
   wrap.append(svg, element("span", text, numClass));
   return wrap;
@@ -210,35 +210,37 @@ function renderApiUsage(settings) {
 
   const theme = activeTheme(settings);
   const primary = items.find(item => item.active) ?? items[0];
-  const primaryStats = remainingStats(primary, theme);
+  const primaryStats = usageStats(primary, theme);
   const primaryName = providerName(primary.provider) ?? primary.provider;
   toggle.className = ["api-pct-btn", primaryStats.tone].filter(Boolean).join(" ");
   toggle.replaceChildren(element("span", null, "api-dot"), document.createTextNode(primaryStats.pct + "%"));
-  toggle.title = primaryName + ": " + primaryStats.left + " left (" + primaryStats.pct + "%) · Click to show or hide API usage";
-  toggle.setAttribute("aria-label", primaryName + " usage left: " + primaryStats.pct + "%. Toggle API usage pane.");
+  toggle.title = primaryName + ": " + primaryStats.used + " of " + primaryStats.limit + " used (" + primaryStats.pct + "%) · Click to show or hide API usage";
+  toggle.setAttribute("aria-label", primaryName + " usage: " + primaryStats.pct + "%. Toggle API usage pane.");
   host.hidden = false;
 
   list.replaceChildren(...items.map(item => {
-    const { left, ratio, pct, tone } = remainingStats(item, theme);
+    const { used, limit, ratio, pct, tone } = usageStats(item, theme);
     const fullName = providerName(item.provider) ?? item.provider;
     const classes = ["api-pane-item", item.active ? "api-pane-active" : "", tone].filter(Boolean);
     const card = element("div", null, classes.join(" "));
 
-    const ring = usageLeftRing(item.provider, left, ratio, theme);
+    const ring = usageRing(item.provider, used, ratio, theme);
     const meta = element("div", null, "api-pane-meta");
     const title = element("div", null, "api-pane-title");
     title.append(element("span", fullName));
     if (item.active) title.append(badge("Default", "good"));
 
-    const sub = element("div", pct + "% left · " + item.spent + "/" + item.limit + " used", "api-pane-sub");
+    const subParts = [pct + "% used", used + "/" + limit];
+    if (item.remaining != null) subParts.push(item.remaining + " left");
+    const sub = element("div", subParts.join(" · "), "api-pane-sub");
     meta.append(title, sub);
     card.append(ring, meta);
 
     const parts = [
       fullName + (item.active ? " (default)" : ""),
-      left + " left (" + pct + "%)",
-      item.spent + " of " + item.limit + " used this month",
+      used + " of " + limit + " used (" + pct + "%)",
     ];
+    if (item.remaining != null) parts.push("Provider balance: " + item.remaining + " remaining");
     if (item.checked_at) parts.push("Checked " + dateTime(item.checked_at));
     if (item.resets_on) {
       parts.push("Quota refreshes " + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z")));

@@ -7,31 +7,31 @@ const themePresets = {
     banner_start: "#16392e", banner_end: "#112d24", banner_angle: 180,
     accent: "#126149", background: "#f2f5f3",
     usage_high: "#0f6b4a", usage_mid: "#d97706", usage_low: "#b4232c",
-    usage_warn_pct: 20, usage_smooth: true,
+    usage_warn_pct: 80, usage_smooth: true,
   },
   ocean: {
     banner_start: "#0f2e4d", banner_end: "#0a1f36", banner_angle: 165,
     accent: "#1565c0", background: "#f1f5f9",
     usage_high: "#0ea5e9", usage_mid: "#f59e0b", usage_low: "#ef4444",
-    usage_warn_pct: 20, usage_smooth: true,
+    usage_warn_pct: 80, usage_smooth: true,
   },
   slate: {
     banner_start: "#1f2937", banner_end: "#111827", banner_angle: 180,
     accent: "#374151", background: "#f3f4f6",
     usage_high: "#10b981", usage_mid: "#f59e0b", usage_low: "#ef4444",
-    usage_warn_pct: 20, usage_smooth: true,
+    usage_warn_pct: 80, usage_smooth: true,
   },
   plum: {
     banner_start: "#3b1647", banner_end: "#240d2e", banner_angle: 150,
     accent: "#7c3aed", background: "#f6f3fa",
     usage_high: "#10b981", usage_mid: "#f59e0b", usage_low: "#e11d48",
-    usage_warn_pct: 20, usage_smooth: true,
+    usage_warn_pct: 80, usage_smooth: true,
   },
   sunset: {
     banner_start: "#4a1d1f", banner_end: "#2b1114", banner_angle: 140,
     accent: "#b45309", background: "#faf5f2",
     usage_high: "#16a34a", usage_mid: "#ea580c", usage_low: "#dc2626",
-    usage_warn_pct: 20, usage_smooth: true,
+    usage_warn_pct: 80, usage_smooth: true,
   },
 };
 
@@ -215,7 +215,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       usage_high: $("theme-usage-high").value,
       usage_mid: $("theme-usage-mid").value,
       usage_low: $("theme-usage-low").value,
-      usage_warn_pct: Math.trunc(number("theme-usage-warn-pct") ?? 20),
+      usage_warn_pct: Math.trunc(number("theme-usage-warn-pct") ?? 80),
       usage_smooth: $("theme-usage-smooth").checked,
     };
   }
@@ -284,11 +284,12 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       else head.append(badge("Not set", "neutral"));
       card.append(head);
 
+      const warnRatio = (settings.theme?.usage_warn_pct ?? 80) / 100;
       const meter = document.createElement("meter");
       meter.className = "api-usage-meter";
       meter.min = 0;
       meter.max = Math.max(limit, 1);
-      meter.low = Math.max(1, Math.floor(limit * 0.8));
+      meter.low = Math.max(1, Math.floor(limit * warnRatio));
       meter.high = Math.max(1, limit);
       meter.optimum = 0;
       meter.value = Math.min(spent, Math.max(limit, 1));

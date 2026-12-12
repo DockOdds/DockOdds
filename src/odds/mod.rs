@@ -421,8 +421,8 @@ pub async fn select(
     State(app): State<Shared>,
     Json(input): Json<Selection>,
 ) -> Result<Json<Match>> {
-    let list = list(State(app), Json(input.scope)).await?.0;
-    let selected = list
+    let list = list(State(app.clone()), Json(input.scope)).await?.0;
+    let mut selected = list
         .matches
         .into_iter()
         .find(|row| row.fixture.id == input.event_id && row.selection == input.selection)
@@ -430,5 +430,26 @@ pub async fn select(
             StatusCode::CONFLICT,
             "That selection changed. Compare the saved matches again.",
         ))?;
+    let active_exchange = settings::read(&app.store.open()?)?.exchange;
+    let needs_smarkets_match = active_exchange == Exchange::Smarkets
+        && selected
+            .links
+            .lay
+            .as_ref()
+            .is_none_or(|link| link.kind == links::LinkKind::Homepage);
+    if needs_smarkets_match {
+        if let Some(link) = links::enrich_smarkets_link(
+            app.refresh.client(),
+            &app.store,
+            &selected.fixture.id,
+            &selected.event,
+            &selected.fixture.league,
+            selected.fixture.starts_at,
+        )
+        .await
+        {
+            selected.links.lay = Some(link);
+        }
+    }
     Ok(Json(selected))
 }

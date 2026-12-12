@@ -5,7 +5,7 @@ use std::{
 };
 
 use axum::{Json, extract::State, http::StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Europe::London;
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,35 @@ pub struct ApiUsage {
     pub limit: u32,
     pub remaining: Option<u32>,
     pub checked_at: Option<DateTime<Utc>>,
+    pub last_refreshed_at: Option<DateTime<Utc>>,
+    pub resets_on: String,
+}
+
+pub fn next_quota_reset() -> String {
+    let today = Utc::now().date_naive();
+    let (year, month) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    format!("{year:04}-{month:02}-01")
+}
+
+fn latest_fetch(db: &rusqlite::Connection, source: Source) -> Result<Option<DateTime<Utc>>> {
+    let sql = match source {
+        Source::Oddspapi => {
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id LIKE 'oddspapi/%'"
+        }
+        Source::TheOddsApi => {
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id NOT LIKE 'oddspapi/%'"
+        }
+        Source::Manual => return Ok(None),
+    };
+    let raw: Option<String> = db.query_row(sql, [], |row| row.get(0))?;
+    Ok(raw
+        .as_deref()
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|at| at.with_timezone(&Utc)))
 }
 
 impl Refresh {
@@ -53,16 +82,25 @@ impl Refresh {
         })
     }
 
-    fn budget<'a>(&self, app: &'a App, source: Source, key: &str) -> Budget<'a> {
-        let limit = if source == Source::Oddspapi {
+    pub fn limit_for(&self, source: Source) -> u32 {
+        if source == Source::Oddspapi {
             self.papi_limit
         } else {
             self.odds_limit
-        };
-        Budget::new(&app.store, source, key, limit)
+        }
     }
 
-    pub fn usage(&self, app: &App, active: Source) -> Result<Vec<ApiUsage>> {
+    fn budget<'a>(&self, app: &'a App, source: Source, key: &str) -> Budget<'a> {
+        Budget::new(&app.store, source, key, self.limit_for(source))
+    }
+
+    pub fn usage(
+        &self,
+        app: &App,
+        db: &rusqlite::Connection,
+        active: Source,
+    ) -> Result<Vec<ApiUsage>> {
+        let resets_on = next_quota_reset();
         let mut items = Vec::new();
         for source in [Source::TheOddsApi, Source::Oddspapi] {
             let Some(key) = settings::provider_key(app, source)? else {
@@ -70,6 +108,11 @@ impl Refresh {
             };
             let budget = self.budget(app, source, &key);
             let quota = budget.read()?;
+            let fetched = latest_fetch(db, source)?;
+            let last_refreshed_at = match (fetched, quota.checked_at) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
             items.push(ApiUsage {
                 provider: source,
                 active: source == active,
@@ -77,6 +120,8 @@ impl Refresh {
                 limit: budget.limit,
                 remaining: quota.remaining,
                 checked_at: quota.checked_at,
+                last_refreshed_at,
+                resets_on: resets_on.clone(),
             });
         }
         items.sort_by_key(|item| !item.active);

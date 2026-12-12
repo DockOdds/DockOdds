@@ -1174,6 +1174,11 @@ mod tests {
         assert_eq!(usage[0]["spent"], 3);
         assert_eq!(usage[0]["limit"], 500);
         assert_eq!(usage[0]["remaining"], 487);
+        assert!(usage[0]["resets_on"].as_str().unwrap().ends_with("-01"));
+        assert!(usage[0]["last_refreshed_at"].is_string());
+        assert_eq!(both["api_limits"]["the_odds_api"], 500);
+        assert_eq!(both["api_limits"]["oddspapi"], 250);
+        assert_eq!(both["quota_resets_on"], usage[0]["resets_on"]);
         assert_eq!(usage[1]["provider"], "oddspapi");
         assert_eq!(usage[1]["active"], false);
         assert_eq!(usage[1]["spent"], 4);

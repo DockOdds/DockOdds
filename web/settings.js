@@ -1,4 +1,12 @@
-import { $, api, badge, button, element, notice, number, run, submit } from "./ui.js";
+import { $, api, badge, button, dateTime, element, notice, number, providerName, run, submit } from "./ui.js";
+
+const apiProviders = ["the_odds_api", "oddspapi"];
+const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function formatResetDate(isoDate) {
+  if (!isoDate) return "1st of next month";
+  return resetDateFmt.format(new Date(isoDate + "T00:00:00Z"));
+}
 
 export function setupSettings(reload) {
   let workspace;
@@ -165,15 +173,80 @@ export function setupSettings(reload) {
     notice("sports-status", "Sports list reset to defaults.", "success");
   }));
 
-  return data => {
-    workspace = data;
-    const { provider, value } = data.settings;
-    $("provider").value = provider;
-    $("exchange").value = value.exchange;
-    $("commission").value = value.commission;
-    $("linked-blocks").checked = value.share_linked_blocks;
-    showKey();
-    showMaintenance(data.maintenance);
-    showSports(data.settings.sports);
+  function showApiUsage(settings) {
+    const list = $("settings-api-usage");
+    if (!list || !settings) return;
+    const byProvider = new Map((settings.api_usage ?? []).map(item => [item.provider, item]));
+    const defaultReset = settings.quota_resets_on ?? "";
+    const limits = settings.api_limits ?? {};
+
+    list.replaceChildren(...apiProviders.map(id => {
+      const usage = byProvider.get(id);
+      const configured = Boolean(settings.keys?.[id]);
+      const active = settings.provider === id;
+      const spent = usage?.spent ?? 0;
+      const limit = usage?.limit ?? limits[id] ?? (id === "oddspapi" ? 250 : 500);
+      const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : (spent > 0 ? 100 : 0);
+      const resetsOn = usage?.resets_on ?? defaultReset;
+
+      const card = element("li", null, "api-usage-card");
+
+      const head = element("div", null, "api-usage-head");
+      head.append(element("strong", providerName(id) ?? id));
+      if (active && configured) head.append(badge("Active", "good"));
+      else if (configured) head.append(badge("Configured", "accent"));
+      else if (active) head.append(badge("Active · No key", "warn"));
+      else head.append(badge("Not set", "neutral"));
+      card.append(head);
+
+      const meter = document.createElement("meter");
+      meter.className = "api-usage-meter";
+      meter.min = 0;
+      meter.max = Math.max(limit, 1);
+      meter.low = Math.max(1, Math.floor(limit * 0.8));
+      meter.high = Math.max(1, limit);
+      meter.optimum = 0;
+      meter.value = Math.min(spent, Math.max(limit, 1));
+      card.append(meter);
+
+      const stats = element("dl", null, "api-stats");
+      const addStat = (label, value) => {
+        const box = element("div");
+        box.append(element("dt", label), element("dd", value));
+        stats.append(box);
+      };
+      addStat("Monthly usage", spent + " / " + limit + " (" + pct + "%)");
+      addStat(
+        "Provider balance",
+        !configured
+          ? "Add key to track"
+          : usage?.remaining != null
+            ? usage.remaining + " remaining"
+            : "Not checked yet"
+      );
+      addStat("Quota refresh date", formatResetDate(resetsOn));
+      addStat(
+        "Last refreshed",
+        usage?.last_refreshed_at ? dateTime(usage.last_refreshed_at) : "Never"
+      );
+      card.append(stats);
+      return card;
+    }));
+  }
+
+  return {
+    render(data) {
+      workspace = data;
+      const { provider, value } = data.settings;
+      $("provider").value = provider;
+      $("exchange").value = value.exchange;
+      $("commission").value = value.commission;
+      $("linked-blocks").checked = value.share_linked_blocks;
+      showKey();
+      showApiUsage(data.settings);
+      showMaintenance(data.maintenance);
+      showSports(data.settings.sports);
+    },
+    renderUsage: showApiUsage,
   };
 }

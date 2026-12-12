@@ -148,7 +148,21 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Details>>>> 
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    tasks.sort_by_key(|row| row.value.deadline().unwrap_or(NaiveDate::MAX));
+    tasks.sort_by(|a, b| {
+        let key = |row: &Row<Details>| {
+            let mode_rank = match row.value.task.mode {
+                Mode::Qualifying => 0u8,
+                Mode::Freebet => 1u8,
+                Mode::Manual => 2u8,
+            };
+            (
+                row.value.deadline().unwrap_or(NaiveDate::MAX),
+                mode_rank,
+                row.value.task.title.to_lowercase(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
     Ok(Json(tasks))
 }
 
@@ -202,6 +216,116 @@ pub async fn add(
             value: details.task,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct BatchInput {
+    book: String,
+    title: String,
+    #[serde(default)]
+    qualifying_count: u8,
+    qualifying_stake: Option<f64>,
+    #[serde(default)]
+    free_count: u8,
+    free_stake: Option<f64>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    plan: Plan,
+}
+
+fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) -> String {
+    if total == 1 {
+        return base.to_owned();
+    }
+    let kind = match mode {
+        Mode::Qualifying => "Qualifying",
+        Mode::Freebet => "Free bet",
+        Mode::Manual => "Bet",
+    };
+    let suffix = if mode_count == 1 {
+        format!(" — {kind}")
+    } else {
+        format!(" — {kind} {index}/{mode_count}")
+    };
+    let max_base = 200usize.saturating_sub(suffix.len());
+    let mut clipped = base;
+    while clipped.len() > max_base {
+        clipped = &clipped[..clipped.floor_char_boundary(clipped.len() - 1)];
+    }
+    format!("{}{suffix}", clipped.trim_end())
+}
+
+pub async fn add_batch(
+    State(app): State<Shared>,
+    Json(input): Json<BatchInput>,
+) -> Result<(StatusCode, Json<Vec<Row<Task>>>)> {
+    let title = input.title.trim();
+    if title.is_empty() || title.len() > 200 || input.note.len() > 4_000 {
+        return Err(Error::bad(
+            "Enter a title and keep the notes within 4,000 bytes.",
+        ));
+    }
+    let total = u16::from(input.qualifying_count) + u16::from(input.free_count);
+    if total == 0 {
+        return Err(Error::bad(
+            "Choose at least 1 qualifying bet or free bet.",
+        ));
+    }
+    if total > 20 {
+        return Err(Error::bad("Add up to 20 to-dos at once."));
+    }
+    if input.qualifying_count > 0 && input.qualifying_stake.is_some_and(|stake| !valid_stake(stake)) {
+        return Err(Error::bad("Enter a positive qualifying stake up to £10,000."));
+    }
+    if input.free_count > 0 && input.free_stake.is_some_and(|stake| !valid_stake(stake)) {
+        return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
+    }
+
+    let mut planned = Vec::with_capacity(usize::from(total));
+    for i in 1..=input.qualifying_count {
+        let mut plan = input.plan.clone();
+        plan.free_stake_returned = false;
+        planned.push(Task {
+            book: input.book.clone(),
+            title: batch_title(title, Mode::Qualifying, i, input.qualifying_count, total),
+            mode: Mode::Qualifying,
+            stake: input.qualifying_stake,
+            plan,
+            note: input.note.clone(),
+            format: Format::Single,
+            club_id: None,
+        });
+    }
+    for i in 1..=input.free_count {
+        planned.push(Task {
+            book: input.book.clone(),
+            title: batch_title(title, Mode::Freebet, i, input.free_count, total),
+            mode: Mode::Freebet,
+            stake: input.free_stake,
+            plan: input.plan.clone(),
+            note: input.note.clone(),
+            format: Format::Single,
+            club_id: None,
+        });
+    }
+
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    books::active(&tx, &input.book)?;
+    let mut created = Vec::with_capacity(planned.len());
+    for task in planned {
+        let details = Details::load(&tx, task)?;
+        details.require_single_in(&tx)?;
+        let id = store::id();
+        store::put(&tx, "task", &id, &details.task)?;
+        created.push(Row {
+            id,
+            value: details.task,
+        });
+    }
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn remove(State(app): State<Shared>, Path(id): Path<String>) -> Result<StatusCode> {
@@ -280,5 +404,18 @@ mod tests {
         details.task.plan.offer_id = None;
         details.task.format = Format::Accumulator;
         assert!(details.require_single().is_err());
+    }
+
+    #[test]
+    fn formats_single_and_multi_bet_batch_titles() {
+        assert_eq!(batch_title("Sky Club", Mode::Qualifying, 1, 1, 1), "Sky Club");
+        assert_eq!(
+            batch_title("Sky Club", Mode::Qualifying, 1, 1, 4),
+            "Sky Club — Qualifying"
+        );
+        assert_eq!(
+            batch_title("Sky Club", Mode::Freebet, 2, 3, 4),
+            "Sky Club — Free bet 2/3"
+        );
     }
 }

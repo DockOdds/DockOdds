@@ -671,6 +671,14 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
 .calc-link:hover { background: var(--wash); border-color: var(--green); }
 .log { display: grid; gap: .7rem; justify-items: stretch; }
 .after-actions { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .7rem; }
+.task-bet-group {
+  display: grid;
+  gap: .55rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface-subtle);
+}
 .inline-link { color: var(--green); font-weight: 620; text-decoration: none; font-size: .9rem; }
 .inline-link:hover { text-decoration: underline; }
 

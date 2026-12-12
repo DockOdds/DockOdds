@@ -64,7 +64,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     syncExchangeDisplay(data.settings);
     const current = task && data.tasks.find(row => row.id === task.id);
     if (reset || (task && !current)) open(current || null);
-    else calculator.refreshDisplay();
+    else calculator.recalculate();
   }
 
   function open(row) {
@@ -89,7 +89,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     $("open-task-title").textContent = value?.title ?? "";
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
-    clearMatches();
+    clearMatches({ resetCalculator: true });
     if (task && $("match-book").value && $("match-league").value) {
       run($("compare"), "match-status", () => compare());
     }
@@ -102,7 +102,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     if ($("match-book").value) run($("compare"), "match-status", () => compare(pick));
   }
 
-  function clearMatches() {
+  function clearMatches({ resetCalculator = false } = {}) {
     window.clearTimeout(stakeTimer);
     version += 1;
     quote = null;
@@ -111,7 +111,8 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     setCountBadge("match-count", 0);
     $("match-returned-label").hidden = $("match-mode").value !== "freebet";
     $("match-list").replaceChildren();
-    calculator.reset();
+    if (resetCalculator) calculator.reset();
+    else calculator.recalculate();
     hideSimilar();
     notice("match-status");
   }
@@ -235,6 +236,9 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
 
   function onScopeChange(event) {
     if (event.target.id === "match-exchange") return;
+    if (event.target.id === "match-book" || event.target.id === "match-league") {
+      calculator.clearFixture();
+    }
     clearMatches();
     syncStakePresets();
     if (!canAutoCompare()) return;

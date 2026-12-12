@@ -71,6 +71,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="match-similar"'* ]]
 [[ $(curl -fsS "$base/") == *'id="auto-log-profit"'* ]]
 [[ $(curl -fsS "$base/") == *'id="profit-strategy"'* ]]
+[[ $(curl -fsS "$base/") != *'id="calculate"'* ]]
+[[ $(curl -fsS "$base/") != *'id="placed"'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
@@ -204,6 +206,9 @@ request -X PUT -d '{"bet_retention_days":180,"auto_log_profit":true,"profit_stra
 request -d '{"id":"00000000000000000000000000000003","book":"coral","event":"Auto Test","selection":"Home","exchange":"smarkets","league":"soccer_epl","prices":{"back":4.0,"lay":4.2,"stake":10.0,"commission":0.0,"mode":"qualifying"}}' "$base/api/bets" |
     jq -e '.auto_settled == true and .expected_pence == -47' >/dev/null
 request "$base/api/ledger" | jq -e '(.open | length) == 0 and .realised_pence == 643' >/dev/null
+request -d '{"id":"00000000000000000000000000000004","exchange":"smarkets","prices":{"back":4.0,"lay":4.2,"stake":10.0,"commission":0.0,"mode":"qualifying"}}' "$base/api/bets" |
+    jq -e '.auto_settled == true and .expected_pence == -47' >/dev/null
+request "$base/api/ledger" | jq -e '.realised_pence == 596' >/dev/null
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

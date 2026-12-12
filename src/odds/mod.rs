@@ -40,6 +40,7 @@ struct Search {
     settings: Settings,
     source: Source,
     feed: Option<Feed>,
+    mapped_from: Option<String>,
     mode: Mode,
     stake: f64,
     stake_returned: bool,
@@ -59,7 +60,7 @@ struct Placement {
 impl Default for Placement {
     fn default() -> Self {
         Self {
-            hours: 24,
+            hours: 168,
             qualifying: Filters::default(),
             freebet: Filters::default(),
         }
@@ -111,7 +112,10 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
     } else {
         placement.qualifying
     };
-    let feed = Feed::for_book(source, league, &book, settings.exchange);
+    let (feed, mapped_from) = match Feed::resolve(db, source, league, book_id, &book, settings.exchange)? {
+        Some((feed, mapped_from)) => (Some(feed), mapped_from),
+        None => (None, None),
+    };
     Ok(Search {
         bookmaker: book.name,
         league: league.clone(),
@@ -119,6 +123,7 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         mode,
         settings,
         feed,
+        mapped_from,
         stake,
         stake_returned: mode == Mode::Freebet && stake_returned,
         deadline: task.as_ref().and_then(tasks::Details::deadline),
@@ -173,6 +178,7 @@ fn apply_placement(mut required: Filters, preferred: Filters) -> Filters {
 pub struct Board {
     provider: Source,
     feed_linked: bool,
+    mapped_from: Option<String>,
     provider_configured: bool,
     deadline_passed: bool,
     matches: Vec<Match>,
@@ -187,6 +193,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
     Ok(Board {
         provider: search.source,
         feed_linked: search.feed.is_some(),
+        mapped_from: search.mapped_from.clone(),
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
         deadline_passed: search
             .deadline

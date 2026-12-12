@@ -77,7 +77,7 @@ pub struct Book {
     pub feed: String,
     pub status: Status,
     #[serde(default)]
-    related_to: Option<String>,
+    pub related_to: Option<String>,
     #[serde(flatten)]
     details: BTreeMap<String, Value>,
 }
@@ -227,7 +227,13 @@ pub fn visible(db: &Connection) -> Result<Vec<Row<Book>>> {
 
 pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result<()> {
     let mut book = active(db, id)?;
-    let mut next = related_to.clone();
+    check_link_cycle(db, id, related_to.as_deref())?;
+    book.related_to = related_to;
+    store::put(db, "book", id, &book)
+}
+
+fn check_link_cycle(db: &Connection, id: &str, related_to: Option<&str>) -> Result<()> {
+    let mut next = related_to.map(str::to_owned);
     let mut visited = HashSet::from([id.to_owned()]);
     while let Some(parent) = next {
         if !visited.insert(parent.clone()) {
@@ -235,8 +241,7 @@ pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result
         }
         next = store::get::<Book>(db, "book", &parent)?.and_then(|book| book.related_to);
     }
-    book.related_to = related_to;
-    store::put(db, "book", id, &book)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -244,6 +249,19 @@ pub struct Input {
     name: String,
     feed: String,
     category: Option<Category>,
+    #[serde(default, deserialize_with = "deserialize_optional_link")]
+    related_to: Option<Option<String>>,
+}
+
+fn deserialize_optional_link<'de, D>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    let cleaned = value
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    Ok(Some(cleaned))
 }
 
 pub async fn add(State(app): State<Shared>, Json(input): Json<Input>) -> Result<StatusCode> {
@@ -302,7 +320,15 @@ fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
         None => {}
     }
     book.feed = feed;
-    store::put(&tx, "book", id.unwrap_or(&identity), &book)?;
+    let target_id = id.unwrap_or(&identity);
+    if let Some(related_to) = input.related_to {
+        if let Some(parent) = related_to.as_deref() {
+            active(&tx, parent)?;
+            check_link_cycle(&tx, target_id, Some(parent))?;
+        }
+        book.related_to = related_to;
+    }
+    store::put(&tx, "book", target_id, &book)?;
     tx.commit()?;
     Ok(())
 }
@@ -414,6 +440,7 @@ mod tests {
                 name: "Coral UK".into(),
                 feed: "CORAL".into(),
                 category: Some(Category::Good),
+                related_to: None,
             },
         )
         .unwrap();
@@ -425,14 +452,29 @@ mod tests {
                 name: "Coral".into(),
                 feed: "coral".into(),
                 category: Some(Category::Prospective),
+                related_to: None,
             },
         );
         assert_eq!(dup.unwrap_err().0, StatusCode::CONFLICT);
+
+        save(
+            &store,
+            None,
+            Input {
+                name: "Midnite".into(),
+                feed: String::new(),
+                category: Some(Category::Good),
+                related_to: Some(Some("coral".into())),
+            },
+        )
+        .unwrap();
 
         let db = store.open().unwrap();
         let saved: Book = store::get(&db, "book", "coral").unwrap().unwrap();
         assert_eq!(saved.feed, "coral");
         assert_eq!(saved.status, Status::Known);
+        let mapped: Book = store::get(&db, "book", "midnite").unwrap().unwrap();
+        assert_eq!(mapped.related_to.as_deref(), Some("coral"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

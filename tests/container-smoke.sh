@@ -67,6 +67,7 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="match-stake-presets"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-exchange"'* ]]
 [[ $(curl -fsS "$base/") == *'id="bookies-exchange"'* ]]
+[[ $(curl -fsS "$base/") == *'id="book-similar"'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
@@ -179,6 +180,12 @@ request "$base/api/ledger" | jq -e '
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null
+request -d '{"name":"Similar Book","feed":"","category":"good","related_to":"coral"}' "$base/api/books" >/dev/null
+request -d '{"book":"similarbook","league":"soccer_epl"}' "$base/api/matches" |
+    jq -e '.feed_linked == true and .mapped_from == "Coral" and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
+mapped_est=$(request -d '{"book":"similarbook","league":"soccer_epl"}' "$base/api/matches/refresh")
+request -d "$(jq '{id}' <<< "$mapped_est")" "$base/api/matches/refresh/confirm" |
+    jq -e '.mapped_from == "Coral" and (.matches | any(.fixture.id == "ready"))' >/dev/null
 manual=$(jq '.id = "00000000000000000000000000000002" | .task_id = null | .fixture = null' <<< "$bet")
 request -d "$manual" "$base/api/bets" >/dev/null
 request "$base/api/ledger" | jq -e '

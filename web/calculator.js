@@ -1,9 +1,54 @@
 import {
-  $, amountClass, api, button, copyText, element, money, notice, number, run, signedMoney,
+  $, amountClass, api, button, copyText, element, exchangeName, money, notice, number, run,
+  signedMoney,
 } from "./ui.js";
 
-export function setupCalculator({ scope, settings, logging, onLogged }) {
+const BOOK_HOME = {
+  "888sport": "https://www.888sport.com/",
+  sport888: "https://www.888sport.com/",
+  bet365: "https://www.bet365.com/",
+  betano: "https://www.betano.co.uk/",
+  betano_uk: "https://www.betano.co.uk/",
+  betfair: "https://www.betfair.com/sport/",
+  betfair_sb_uk: "https://www.betfair.com/sport/",
+  betfred: "https://www.betfred.com/",
+  betfred_uk: "https://www.betfred.com/",
+  betmgm: "https://www.betmgm.co.uk/",
+  betmgm_uk: "https://www.betmgm.co.uk/",
+  betuk: "https://www.betuk.com/",
+  betvictor: "https://www.betvictor.com/",
+  betway: "https://betway.com/",
+  boylesports: "https://www.boylesports.com/",
+  casumo: "https://www.casumo.com/",
+  coral: "https://sports.coral.co.uk/",
+  daznbet: "https://www.daznbet.co.uk/",
+  grosvenor: "https://www.grosvenorcasinos.com/sport",
+  kwiff: "https://kwiff.com/",
+  ladbrokes: "https://sports.ladbrokes.com/",
+  ladbrokes_uk: "https://sports.ladbrokes.com/",
+  leovegas: "https://www.leovegas.co.uk/",
+  livescorebet: "https://www.livescorebet.com/",
+  lottoland: "https://www.lottoland.co.uk/sportsbook",
+  midnite: "https://www.midnite.com/",
+  paddypower: "https://www.paddypower.com/",
+  quinnbet: "https://www.quinnbet.com/",
+  skybet: "https://m.skybet.com/",
+  talksportbet: "https://www.talksportbet.com/",
+  unibet: "https://www.unibet.co.uk/",
+  unibet_uk: "https://www.unibet.co.uk/",
+  virginbet: "https://www.virginbet.com/",
+  williamhill: "https://sports.williamhill.com/",
+};
+
+const EXCHANGE_HOME = {
+  smarkets: "https://smarkets.com/",
+  betfair_ex_uk: "https://www.betfair.com/exchange/plus/",
+  matchbook: "https://www.matchbook.com/",
+};
+
+export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }) {
   let fixture = null;
+  let matchLinks = null;
   let calculation = null;
   let saving = false;
   let requestId = newRequestId();
@@ -11,6 +56,7 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
   function reset() {
     $("calculator-form").reset();
     fixture = null;
+    matchLinks = null;
     requestId = newRequestId();
     $("calculator-after").hidden = true;
     notice("calculator-status");
@@ -20,6 +66,35 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
 
   function clearFixture() {
     fixture = null;
+    matchLinks = null;
+    showLinks();
+  }
+
+  function showLinks() {
+    const container = $("calculator-links");
+    if (!container) return;
+    const current = scope();
+    const activeSettings = settings?.();
+    const items = [];
+
+    const book = current.book ? bookInfo?.(current.book) : null;
+    const bookLabel = book?.value.name ?? current.book ?? "";
+    const back = matchLinks?.back ?? fallbackBookLink(book, current.book);
+    if (back && bookLabel) {
+      items.push(makeExternalLink(back.url, linkCaption(bookLabel, back.kind)));
+    }
+
+    const exchangeId = activeSettings?.exchange;
+    const exLabel = exchangeId ? exchangeName(exchangeId) : "";
+    const lay = matchLinks?.lay ?? (exchangeId && EXCHANGE_HOME[exchangeId]
+      ? { url: EXCHANGE_HOME[exchangeId], kind: "homepage" }
+      : null);
+    if (lay && exLabel) {
+      items.push(makeExternalLink(lay.url, linkCaption(exLabel, lay.kind)));
+    }
+
+    container.replaceChildren(...items);
+    container.hidden = items.length === 0;
   }
 
   function showExpected() {
@@ -65,12 +140,14 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
   function recalculate() {
     calculation = computeCalculation(prices());
     showCalculation(calculation, logging?.());
+    showLinks();
     showExpected();
   }
 
   function fill(match) {
     reset();
     fixture = match.fixture;
+    matchLinks = match.links ?? null;
     $("event").value = match.event;
     $("selection").value = match.selection;
     if (match.prices) {
@@ -78,8 +155,10 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
       $("lay").value = match.prices.lay;
       calculation = match.result ?? computeCalculation(prices());
       showCalculation(calculation, logging?.());
+      showLinks();
       showExpected();
     } else {
+      showLinks();
       notice("calculator-status", "Enter prices and check the available lay stake.", "info");
     }
   }
@@ -95,6 +174,8 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
     notice("settings-log-status");
     if (["event", "selection"].includes(event.target.id)) {
       fixture = null;
+      matchLinks = null;
+      showLinks();
       showExpected();
     } else {
       recalculate();
@@ -152,6 +233,33 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
   showCalculation(null, null);
 
   return { reset, clearFixture, fill, recalculate };
+}
+
+function fallbackBookLink(book, bookId) {
+  const keys = [
+    book?.value.feed?.toLowerCase(),
+    bookId?.toLowerCase(),
+    book?.value.name?.toLowerCase().replace(/[^a-z0-9]/g, ""),
+  ].filter(Boolean);
+  for (const key of keys) {
+    if (BOOK_HOME[key]) return { url: BOOK_HOME[key], kind: "homepage" };
+  }
+  return null;
+}
+
+function linkCaption(name, kind) {
+  if (kind === "selection" || kind === "market" || kind === "event") {
+    return "Open " + name + " match ↗";
+  }
+  return "Open " + name + " ↗";
+}
+
+function makeExternalLink(url, text) {
+  const anchor = element("a", text, "calc-link");
+  anchor.href = url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  return anchor;
 }
 
 function calcPence(value) {

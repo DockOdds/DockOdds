@@ -1,5 +1,6 @@
 pub mod availability;
 pub mod cache;
+pub mod links;
 mod providers;
 mod rank;
 pub mod refresh;

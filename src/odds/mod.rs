@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     books,
     calculator::Mode,
-    football::league_name,
+    football,
     server::{App, Error, Result, Shared},
     settings::{self, Settings, Source, valid_stake},
     store,
@@ -22,10 +22,16 @@ use crate::{
 use cache::Feed;
 use rank::Match;
 
+const NEXT_THREE_DAYS_HOURS: u16 = 72;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Scope {
     book: Option<String>,
+    #[serde(default)]
+    sport: Option<String>,
     league: Option<String>,
+    #[serde(default)]
+    next_3_days: bool,
     task_id: Option<String>,
     stake: Option<f64>,
     mode: Option<Mode>,
@@ -34,13 +40,22 @@ pub struct Scope {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FeedTarget {
+    pub league: String,
+    pub feed: Feed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Search {
     book_id: String,
     bookmaker: String,
-    league: String,
+    sport: String,
+    scope_label: String,
+    leagues: Vec<String>,
+    next_3_days: bool,
     settings: Settings,
     source: Source,
-    feed: Option<Feed>,
+    targets: Vec<FeedTarget>,
     mapped_from: Option<String>,
     mode: Mode,
     stake: f64,
@@ -77,20 +92,46 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         .map(|id| tasks::find(db, id))
         .transpose()?;
     if let Some(task) = &task {
-        validate_task_scope(task, input)?;
+        validate_task_scope(db, task, input)?;
     }
     let task_info = task.as_ref().map(|details| &details.task);
     let book_id = task_info
         .map(|task| &task.book)
         .or(input.book.as_ref())
         .ok_or_else(|| Error::bad("Choose a bookmaker."))?;
-    let league = task_info
-        .and_then(|task| task.plan.league.as_ref())
-        .or(input.league.as_ref())
-        .ok_or_else(|| Error::bad("Choose a football league."))?;
-    if league_name(league).is_none() {
-        return Err(Error::bad("Choose a supported football league."));
-    }
+    let requested_league = task_info
+        .and_then(|task| task.plan.league.as_deref())
+        .or(input.league.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let (sport_id, scope_label, leagues, next_3_days) = if let Some(league_key) = requested_league {
+        let (sport, league) = football::find_league(db, league_key)?
+            .ok_or_else(|| Error::bad("Choose a supported sport league."))?;
+        (sport.id, league.name, vec![league.key], input.next_3_days)
+    } else {
+        let sport = match input
+            .sport
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(id) => football::find_sport(db, id)?
+                .ok_or_else(|| Error::bad("Choose a configured sport."))?,
+            None => football::default_sport(db)?,
+        };
+        let keys: Vec<String> = sport.leagues.iter().map(|item| item.key.clone()).collect();
+        if keys.is_empty() {
+            return Err(Error::bad("This sport has no configured league keys."));
+        }
+        (
+            sport.id,
+            format!("{} (next 3 days)", sport.name),
+            keys,
+            true,
+        )
+    };
+
     let book = books::active(db, book_id)?;
     let mode = task_info
         .map(|task| task.mode)
@@ -113,18 +154,40 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
     } else {
         placement.qualifying
     };
-    let (feed, mapped_from) = match Feed::resolve(db, source, league, book_id, &book, settings.exchange)? {
-        Some((feed, mapped_from)) => (Some(feed), mapped_from),
-        None => (None, None),
+
+    let mut targets = Vec::new();
+    let mut mapped_from = None;
+    for league in &leagues {
+        if let Some((feed, mapped)) =
+            Feed::resolve(db, source, league, book_id, &book, settings.exchange)?
+        {
+            if mapped_from.is_none() {
+                mapped_from = mapped;
+            }
+            targets.push(FeedTarget {
+                league: league.clone(),
+                feed,
+            });
+        }
+    }
+
+    let hours = if next_3_days {
+        NEXT_THREE_DAYS_HOURS
+    } else {
+        placement.hours.clamp(1, 168)
     };
+
     Ok(Search {
         book_id: book_id.clone(),
         bookmaker: book.name,
-        league: league.clone(),
+        sport: sport_id,
+        scope_label,
+        leagues,
+        next_3_days,
         source,
         mode,
         settings,
-        feed,
+        targets,
         mapped_from,
         stake,
         stake_returned: mode == Mode::Freebet && stake_returned,
@@ -132,12 +195,12 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         filters: task_info.map_or(preferred, |task| {
             apply_placement(task.plan.filters, preferred)
         }),
-        hours: placement.hours.clamp(1, 168),
+        hours,
     })
 }
 
-fn validate_task_scope(task: &tasks::Details, input: &Scope) -> Result<()> {
-    task.require_single()?;
+fn validate_task_scope(db: &Connection, task: &tasks::Details, input: &Scope) -> Result<()> {
+    task.require_single_in(db)?;
     if !task.can_match_football() {
         return Err(Error::bad(
             "Use manual entry after checking the offer's market requirements.",
@@ -152,7 +215,7 @@ fn validate_task_scope(task: &tasks::Details, input: &Scope) -> Result<()> {
             .plan
             .league
             .as_ref()
-            .zip(input.league.as_ref())
+            .zip(input.league.as_deref().filter(|value| !value.is_empty()))
             .is_some_and(|(required, picked)| required != picked)
     {
         return Err(Error::bad(
@@ -183,26 +246,37 @@ pub struct Board {
     mapped_from: Option<String>,
     provider_configured: bool,
     deadline_passed: bool,
+    sport: String,
+    next_3_days: bool,
     similar_books: Vec<availability::SimilarBook>,
     matches: Vec<Match>,
 }
 
 fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Result<Board> {
-    let matches = match &search.feed {
-        Some(feed) => cache::load(db, search.source, feed, now)?
-            .map_or_else(Vec::new, |saved| rank::rank(&saved, search, feed, now)),
-        None => Vec::new(),
-    };
+    let mut matches = Vec::new();
+    for target in &search.targets {
+        if let Some(saved) = cache::load(db, search.source, &target.feed, now)? {
+            matches.extend(rank::rank_for_league(
+                &saved,
+                search,
+                &target.league,
+                &target.feed,
+                now,
+            ));
+        }
+    }
+    rank::sort_and_limit(&mut matches);
+
     let deadline_passed = search
         .deadline
         .is_some_and(|due| due < now.with_timezone(&London).date_naive());
     let similar_books =
-        if search.feed.is_none() && search.source != Source::Manual && !deadline_passed {
-            availability::similar_candidates(
+        if search.targets.is_empty() && search.source != Source::Manual && !deadline_passed {
+            availability::similar_candidates_for_leagues(
                 db,
                 search.source,
                 search.settings.exchange,
-                &search.league,
+                &search.leagues,
                 &search.book_id,
                 now,
             )?
@@ -211,10 +285,12 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         };
     Ok(Board {
         provider: search.source,
-        feed_linked: search.feed.is_some(),
+        feed_linked: !search.targets.is_empty(),
         mapped_from: search.mapped_from.clone(),
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
         deadline_passed,
+        sport: search.sport.clone(),
+        next_3_days: search.next_3_days,
         similar_books,
         matches,
     })

@@ -182,7 +182,8 @@
             <form id="scope-form" method="post">
               <div class="fields">
                 <label>Bookmaker <select id="match-book" required></select></label>
-                <label>League <select id="match-league" required></select></label>
+                <label>Sport <select id="match-sport" required></select></label>
+                <label>League <select id="match-league"></select></label>
                 <label>Lay exchange
                   <select id="match-exchange">
                     <option value="smarkets">Smarkets</option>
@@ -461,6 +462,29 @@
                 </div>
               </form>
               <p class="notice" id="key-status" role="status"></p>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Sports</h2>
+                <button type="button" id="reset-sports" class="small">Reset defaults</button>
+              </div>
+              <p class="muted small">Choose which sports appear in Odds matcher and manage their provider league keys.</p>
+              <ul class="rows sports-list" id="sports-list"></ul>
+              <form id="sport-add-form" method="post" class="subpanel">
+                <h3>Add sport or league</h3>
+                <label>Sport name
+                  <input id="sport-name" list="sport-names" maxlength="80" placeholder="e.g. Football or Darts" required>
+                  <datalist id="sport-names"></datalist>
+                </label>
+                <div class="fields">
+                  <label>League label <input id="sport-league-name" maxlength="100" placeholder="e.g. Serie A" required></label>
+                  <label>Provider key <input id="sport-league-key" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. soccer_italy_serie_a" required></label>
+                </div>
+                <div class="actions">
+                  <button type="submit" class="primary small">Add to sports list</button>
+                </div>
+              </form>
+              <p class="notice" id="sports-status" role="status"></p>
             </section>
           </div>
         </div>

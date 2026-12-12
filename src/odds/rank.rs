@@ -32,14 +32,25 @@ pub struct Match {
     pub result: Option<Calculation>,
 }
 
-pub fn rank(saved: &Saved, search: &Search, feed: &Feed, now: DateTime<Utc>) -> Vec<Match> {
+pub fn rank_for_league(
+    saved: &Saved,
+    search: &Search,
+    league: &str,
+    feed: &Feed,
+    now: DateTime<Utc>,
+) -> Vec<Match> {
     let mut matches: Vec<_> = saved
         .snapshot
         .events
         .iter()
         .filter(|event| eligible(event, search, now))
-        .flat_map(|event| matches_for_event(event, feed, search, saved, now))
+        .flat_map(|event| matches_for_event(event, league, feed, search, saved, now))
         .collect();
+    sort_and_limit(&mut matches);
+    matches
+}
+
+pub fn sort_and_limit(matches: &mut Vec<Match>) {
     matches.sort_by(|a, b| {
         let value = |item: &Match| item.result.as_ref().map(|result| result.expected_pence);
         value(b)
@@ -49,7 +60,6 @@ pub fn rank(saved: &Saved, search: &Search, feed: &Feed, now: DateTime<Utc>) -> 
             .then(a.selection.cmp(&b.selection))
     });
     matches.truncate(40);
-    matches
 }
 
 pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Utc>) -> usize {
@@ -92,6 +102,7 @@ fn eligible(event: &Event, search: &Search, now: DateTime<Utc>) -> bool {
 
 fn matches_for_event(
     event: &Event,
+    league: &str,
     feed: &Feed,
     search: &Search,
     saved: &Saved,
@@ -139,7 +150,7 @@ fn matches_for_event(
             Some(Match {
                 fixture: Fixture {
                     id: event.id.clone(),
-                    league: search.league.clone(),
+                    league: league.to_owned(),
                     starts_at: event.commence_time,
                 },
                 event: format!("{} v {}", event.home_team, event.away_team),
@@ -218,7 +229,10 @@ mod tests {
         Search {
             book_id: "coral".into(),
             bookmaker: "Coral".into(),
-            league: "soccer_epl".into(),
+            sport: "football".into(),
+            scope_label: "Premier League".into(),
+            leagues: vec!["soccer_epl".into()],
+            next_3_days: false,
             settings: Settings {
                 exchange: Exchange::Smarkets,
                 commission: 2.0,
@@ -226,7 +240,10 @@ mod tests {
                 share_linked_blocks: false,
             },
             source: Source::TheOddsApi,
-            feed: Some(sample_feed()),
+            targets: vec![super::super::FeedTarget {
+                league: "soccer_epl".into(),
+                feed: sample_feed(),
+            }],
             mapped_from: None,
             mode: Mode::Qualifying,
             stake: 10.0,
@@ -309,7 +326,7 @@ mod tests {
         };
 
         let feed = sample_feed();
-        let results = rank(&saved, &sample_search(Filters::default()), &feed, now);
+        let results = rank_for_league(&saved, &sample_search(Filters::default()), "soccer_epl", &feed, now);
         let ids: Vec<(&str, Status)> = results
             .iter()
             .map(|row| (row.fixture.id.as_str(), row.status))

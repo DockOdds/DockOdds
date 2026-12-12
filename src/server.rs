@@ -84,6 +84,8 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
         .route("/api/settings", get(settings::show).put(settings::save))
+        .route("/api/settings/sports", put(settings::save_sports))
+        .route("/api/settings/sports/reset", post(settings::reset_sports))
         .route(
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
@@ -731,5 +733,167 @@ mod tests {
         assert_eq!(linked_board["mapped_from"], "Coral");
         assert_eq!(linked_board["similar_books"], json!([]));
         assert_eq!(linked_board["matches"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sport_selector_filters_next_three_days_and_supports_configurable_sports() {
+        let password = "integration-test-password-sports";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let now = Utc::now();
+        let make_event = |id: &str, hours: i64| {
+            json!({
+                "id": id,
+                "home_team": "Team A",
+                "away_team": "Team B",
+                "commence_time": now + Duration::hours(hours),
+                "bookmakers": [
+                    {
+                        "key": "coral",
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Team A", "price": 3.0, "last_update": now, "bet_limit": null }]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h_lay",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Team A", "price": 3.1, "last_update": now, "bet_limit": 50.0 }]
+                        }]
+                    }
+                ]
+            })
+        };
+
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_epl/coral/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [make_event("epl-soon", 24), make_event("epl-far", 96)]
+            }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_efl_champ/coral/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [make_event("champ-soon", 48)]
+            }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "odds",
+            "basketball_nba/coral/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [make_event("nba-soon", 12)]
+            }),
+        )
+        .unwrap();
+
+        let football_3d: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "sport": "football" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(football_3d["sport"], "football");
+        assert_eq!(football_3d["next_3_days"], true);
+        let mut fb_ids: Vec<&str> = football_3d["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["fixture"]["id"].as_str().unwrap())
+            .collect();
+        fb_ids.sort();
+        assert_eq!(fb_ids, vec!["champ-soon", "epl-soon"]);
+
+        let nba_3d: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "sport": "basketball" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(nba_3d["sport"], "basketball");
+        assert_eq!(nba_3d["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(nba_3d["matches"][0]["fixture"]["id"], "nba-soon");
+
+        let mut settings_data: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        settings_data["sports"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "",
+                "name": "Darts",
+                "enabled": true,
+                "leagues": [{ "key": "darts_pdc", "name": "PDC" }]
+            }));
+        let saved_sports = client
+            .put(format!("{}/api/settings/sports", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "sports": settings_data["sports"] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(saved_sports.status(), StatusCode::OK);
+
+        let updated: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            updated["sports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == "darts")
+        );
     }
 }

@@ -1,4 +1,4 @@
-import { $, api, badge, notice, number, run, submit } from "./ui.js";
+import { $, api, badge, button, element, notice, number, run, submit } from "./ui.js";
 
 export function setupSettings(reload) {
   let workspace;
@@ -66,6 +66,100 @@ export function setupSettings(reload) {
     notice("maintenance-status", "Bet history and auto-log settings saved.", "success");
   });
 
+  async function saveSports(nextSports, message) {
+    await api("/api/settings/sports", "PUT", { sports: nextSports });
+    await reload({ resetMatcher: false });
+    notice("sports-status", message, "success");
+  }
+
+  function cloneSports() {
+    return (workspace?.settings.sports ?? []).map(sport => ({
+      ...sport,
+      leagues: (sport.leagues ?? []).map(league => ({ ...league })),
+    }));
+  }
+
+  function showSports(sports) {
+    const list = sports ?? [];
+    $("sport-names").replaceChildren(...list.map(sport => new Option(sport.name, sport.name)));
+    $("sports-list").replaceChildren(...list.map(sport => {
+      const row = element("li", null, "row sport-row");
+      const main = element("div", null, "sport-row-main");
+
+      const checkLabel = element("label", null, "check");
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.checked = Boolean(sport.enabled);
+      toggle.addEventListener("change", () => run(toggle, "sports-status", async () => {
+        const next = cloneSports();
+        const item = next.find(entry => entry.id === sport.id);
+        if (item) item.enabled = toggle.checked;
+        try {
+          await saveSports(next, sport.name + (toggle.checked ? " enabled." : " disabled."));
+        } catch (error) {
+          toggle.checked = !toggle.checked;
+          throw error;
+        }
+      }));
+      checkLabel.append(toggle, element("strong", sport.name));
+      main.append(checkLabel);
+
+      const chips = element("div", null, "sport-leagues");
+      for (const league of sport.leagues ?? []) {
+        const chip = element("span", null, "league-chip");
+        chip.append(document.createTextNode(league.name + " "), element("code", league.key));
+        if (sport.leagues.length > 1) {
+          const rm = button("×", () => run(rm, "sports-status", async () => {
+            const next = cloneSports();
+            const item = next.find(entry => entry.id === sport.id);
+            if (!item) return;
+            item.leagues = item.leagues.filter(entry => entry.key !== league.key);
+            await saveSports(next, "Removed " + league.name + ".");
+          }));
+          rm.setAttribute("aria-label", "Remove " + league.name);
+          chip.append(rm);
+        }
+        chips.append(chip);
+      }
+      main.append(chips);
+      row.append(main);
+
+      if (list.length > 1) {
+        const del = button("Remove", () => run(del, "sports-status", async () => {
+          const next = cloneSports().filter(entry => entry.id !== sport.id);
+          await saveSports(next, "Removed " + sport.name + ".");
+        }), "small danger-ghost");
+        row.append(del);
+      }
+      return row;
+    }));
+  }
+
+  submit("sport-add-form", "sports-status", async () => {
+    const sportName = $("sport-name").value.trim();
+    const leagueName = $("sport-league-name").value.trim();
+    const leagueKey = $("sport-league-key").value.trim().toLowerCase();
+    if (!sportName || !leagueName || !leagueKey) return;
+    const next = cloneSports();
+    const existing = next.find(item => item.name.toLowerCase() === sportName.toLowerCase());
+    if (existing) {
+      existing.enabled = true;
+      existing.leagues.push({ key: leagueKey, name: leagueName });
+    } else {
+      next.push({ id: "", name: sportName, enabled: true, leagues: [{ key: leagueKey, name: leagueName }] });
+    }
+    await saveSports(next, "Added " + leagueName + " under " + (existing?.name ?? sportName) + ".");
+    $("sport-league-name").value = "";
+    $("sport-league-key").value = "";
+  });
+
+  $("reset-sports").addEventListener("click", () => run($("reset-sports"), "sports-status", async () => {
+    if (!window.confirm("Reset the sports list back to defaults?")) return;
+    await api("/api/settings/sports/reset", "POST");
+    await reload({ resetMatcher: false });
+    notice("sports-status", "Sports list reset to defaults.", "success");
+  }));
+
   return data => {
     workspace = data;
     const { provider, value } = data.settings;
@@ -76,5 +170,6 @@ export function setupSettings(reload) {
     $("linked-blocks").checked = value.share_linked_blocks;
     showKey();
     showMaintenance(data.maintenance);
+    showSports(data.settings.sports);
   };
 }

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     books,
     calculator::{Mode, Prices, calculate, pence},
-    football::league_name,
+    football::valid_key,
     maintenance,
     server::{Error, Result, Shared},
     settings::Exchange,
@@ -112,7 +112,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     let result = calculate(input.prices)?;
     let task = if let Some(id) = &input.task_id {
         let details = tasks::find(&tx, id)?;
-        check_task(&input, book, &details)?;
+        check_task(&tx, &input, book, &details)?;
         store::remove(&tx, "task", id)?;
         Some(details.task)
     } else {
@@ -186,8 +186,13 @@ fn previously_logged(db: &Connection, input: &Log, book: &str) -> Result<Option<
     }))
 }
 
-fn check_task(input: &Log, book: &str, details: &tasks::Details) -> Result<()> {
-    details.require_single()?;
+fn check_task(
+    db: &Connection,
+    input: &Log,
+    book: &str,
+    details: &tasks::Details,
+) -> Result<()> {
+    details.require_single_in(db)?;
     let task = &details.task;
     let prices = input.prices;
     if task.book != book
@@ -216,7 +221,7 @@ fn check_task(input: &Log, book: &str, details: &tasks::Details) -> Result<()> {
 }
 
 fn valid_fixture(fixture: &Fixture) -> bool {
-    !fixture.id.is_empty() && fixture.id.len() <= 128 && league_name(&fixture.league).is_some()
+    !fixture.id.is_empty() && fixture.id.len() <= 128 && valid_key(&fixture.league)
 }
 
 #[cfg(test)]

@@ -69,6 +69,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="bookies-exchange"'* ]]
 [[ $(curl -fsS "$base/") == *'id="book-similar"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-similar"'* ]]
+[[ $(curl -fsS "$base/") == *'id="match-sport"'* ]]
+[[ $(curl -fsS "$base/") == *'id="sports-list"'* ]]
 [[ $(curl -fsS "$base/") == *'id="auto-log-profit"'* ]]
 [[ $(curl -fsS "$base/") == *'id="profit-strategy"'* ]]
 [[ $(curl -fsS "$base/") != *'id="calculate"'* ]]
@@ -104,7 +106,9 @@ test "$(status -X PUT -d "$(jq '.related_to = "coral"' <<< "$link")" "$base/api/
 test "$(status -X PUT -d "$(jq '.related_to = null' <<< "$link")" "$base/api/books/coral/link")" = 204
 request "$base/api/tasks" | jq -e '.[0].value.offer.terms == "Back odds of at least 3.0."' >/dev/null
 request -X PUT -d '{"key":"synthetic-only"}' "$base/api/settings/keys/the_odds_api" >/dev/null
-request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.sports | any(.id == "football" and .enabled == true))' >/dev/null
+request -d '{"book":"coral","sport":"football"}' "$base/api/matches" |
+    jq -e '.sport == "football" and .next_3_days == true and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
 
 scope='{"task_id":"todo-1","league":"soccer_epl"}'
 board=$(request -d "$scope" "$base/api/matches")
@@ -178,7 +182,9 @@ request "$base/api/bets" | jq -e 'length == 1 and .[0].value.offer_id == "offer-
 request "$base/api/ledger" | jq -e '
     .realised_pence == -35 and .pending_withdrawal_pence == 400 and (.withdrawn | length) == 1
 ' >/dev/null
-request "$base/api/settings" | jq -e '.keys.the_odds_api == true' >/dev/null
+request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.sports | any(.id == "football" and .enabled == true))' >/dev/null
+request -d '{"book":"coral","sport":"football"}' "$base/api/matches" |
+    jq -e '.sport == "football" and .next_3_days == true and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches | any(.fixture.id == "ready" and .status == "ready")' >/dev/null
 request -d '{"name":"Unlinked Book","feed":"","category":"good"}' "$base/api/books" >/dev/null

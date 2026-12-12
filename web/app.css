@@ -525,6 +525,31 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
 /* Settings */
 .expected-callout { font-size: 1.4rem; font-weight: 740; margin: .45rem 0 .2rem; }
 #settings-expected-meta:empty { display: none; }
+.sports-list { max-height: 22rem; overflow-y: auto; }
+.sport-row { align-items: flex-start; }
+.sport-row-main { min-width: 0; flex: 1 1 auto; }
+.sport-leagues { display: flex; flex-wrap: wrap; gap: .32rem; margin-top: .38rem; }
+.league-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .14rem .48rem;
+  border-radius: 999px;
+  background: #edf2ef;
+  color: var(--ink);
+  font-size: .76rem;
+}
+.league-chip code { font-size: .72rem; color: var(--muted); }
+.league-chip button {
+  min-height: 0;
+  padding: 0 .15rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1;
+}
+.league-chip button:hover { color: var(--negative); background: transparent; }
 
 /* Dialogs */
 dialog {

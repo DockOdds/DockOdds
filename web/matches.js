@@ -28,12 +28,52 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     onLogged,
   });
 
+  function enabledSports() {
+    const sports = workspace?.settings.sports ?? [];
+    const active = sports.filter(sport => sport.enabled && sport.leagues?.length);
+    return active.length ? active : sports.filter(sport => sport.leagues?.length);
+  }
+
+  function defaultSportId() {
+    const active = enabledSports();
+    return active.find(sport => sport.id === "football")?.id ?? active[0]?.id ?? "football";
+  }
+
+  function sportForLeague(leagueKey) {
+    if (!leagueKey) return null;
+    return (workspace?.settings.sports ?? []).find(sport =>
+      sport.leagues?.some(item => item.key === leagueKey)
+    ) ?? null;
+  }
+
+  function leagueLabel(leagueKey) {
+    for (const sport of workspace?.settings.sports ?? []) {
+      const found = sport.leagues?.find(item => item.key === leagueKey);
+      if (found) return found.name;
+    }
+    return leagueKey;
+  }
+
+  function fillLeaguesForSport(sportId, selectedLeague = "") {
+    const sport = (workspace?.settings.sports ?? []).find(item => item.id === sportId);
+    const choices = (sport?.leagues ?? []).map(item => [item.key, item.name]);
+    if (selectedLeague && !choices.some(([key]) => key === selectedLeague)) {
+      choices.push([selectedLeague, leagueLabel(selectedLeague)]);
+    }
+    const label = sport ? "Next 3 days (all " + sport.name + ")" : "Next 3 days (all events)";
+    options("match-league", choices, label, selectedLeague);
+  }
+
   function currentBookId() {
     return task?.value.book ?? $("match-book").value;
   }
 
+  function currentSportId() {
+    return $("match-sport").value || defaultSportId();
+  }
+
   function currentLeague() {
-    return task?.value.plan.league ?? $("match-league").value;
+    return task?.value.plan.league ?? ($("match-league").value || null);
   }
 
   function hideSimilar() {
@@ -43,9 +83,13 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
   }
 
   function scope() {
+    const sport = currentSportId() || null;
+    const league = $("match-league").value || null;
     return {
       book: $("match-book").value || null,
-      league: $("match-league").value || null,
+      sport,
+      league,
+      next_3_days: !league,
       task_id: task?.id ?? null,
       mode: $("match-mode").value,
       stake: number("match-stake"),
@@ -63,8 +107,17 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     workspace = data;
     syncExchangeDisplay(data.settings);
     const current = task && data.tasks.find(row => row.id === task.id);
-    if (reset || (task && !current)) open(current || null);
-    else calculator.recalculate();
+    if (reset || (task && !current)) {
+      open(current || null);
+    } else {
+      const prevSport = $("match-sport").value;
+      const prevLeague = $("match-league").value;
+      const sportChoices = enabledSports().map(sport => [sport.id, sport.name]);
+      const nextSport = sportChoices.some(([id]) => id === prevSport) ? prevSport : defaultSportId();
+      options("match-sport", sportChoices, "Choose sport", nextSport);
+      fillLeaguesForSport(nextSport, prevLeague);
+      calculator.recalculate();
+    }
   }
 
   function open(row) {
@@ -74,9 +127,20 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     const books = goodBookOptions(workspace.books);
     if (value && !books.some(([id]) => id === value.book)) books.push([value.book, bookName(workspace, value.book)]);
     options("match-book", books, "Choose bookmaker", value?.book);
-    options("match-league", settings.leagues, "Choose league", value?.plan.league ?? "soccer_epl");
+
+    const taskLeague = value?.plan.league ?? "";
+    const taskSport = sportForLeague(taskLeague);
+    const sportChoices = enabledSports().map(sport => [sport.id, sport.name]);
+    if (taskSport && !sportChoices.some(([id]) => id === taskSport.id)) {
+      sportChoices.push([taskSport.id, taskSport.name]);
+    }
+    const chosenSport = taskSport?.id ?? defaultSportId();
+    options("match-sport", sportChoices, "Choose sport", chosenSport);
+    fillLeaguesForSport(chosenSport, taskLeague);
+
     $("match-book").disabled = Boolean(value);
-    $("match-league").disabled = Boolean(value?.plan.league);
+    $("match-sport").disabled = Boolean(taskLeague);
+    $("match-league").disabled = Boolean(taskLeague);
     $("match-mode").value = value?.mode ?? "qualifying";
     $("match-mode").disabled = Boolean(value);
     $("match-stake").value = value?.stake ?? settings.value.stake;
@@ -90,7 +154,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
     clearMatches({ resetCalculator: true });
-    if (task && $("match-book").value && $("match-league").value) {
+    if (task && $("match-book").value && ($("match-league").value || $("match-sport").value)) {
       run($("compare"), "match-status", () => compare());
     }
   }
@@ -98,7 +162,16 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
   function openBook(book, league, pick = null) {
     open(null);
     $("match-book").value = book;
-    $("match-league").value = league;
+    const sport = sportForLeague(league);
+    if (sport) {
+      if (![...$("match-sport").options].some(opt => opt.value === sport.id)) {
+        $("match-sport").append(new Option(sport.name, sport.id));
+      }
+      $("match-sport").value = sport.id;
+      fillLeaguesForSport(sport.id, league);
+    } else {
+      $("match-league").value = league;
+    }
     if ($("match-book").value) run($("compare"), "match-status", () => compare(pick));
   }
 
@@ -119,7 +192,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
 
   function canAutoCompare() {
     const stake = number("match-stake");
-    return Boolean($("match-book").value && $("match-league").value && stake != null && stake > 0 && stake <= 10000);
+    return Boolean($("match-book").value && ($("match-league").value || $("match-sport").value) && stake != null && stake > 0 && stake <= 10000);
   }
 
   async function compare(pick = null) {
@@ -196,9 +269,11 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     const active = key === selectedKey;
     const row = element("li", null, active ? "row active" : "row");
     const detail = element("div");
+    const showLeague = !$("match-league").value;
+    const subParts = [match.selection, showLeague && leagueLabel(match.fixture.league), dateTime(match.fixture.starts_at)].filter(Boolean);
     detail.append(
       element("strong", match.event),
-      element("span", match.selection + " · " + dateTime(match.fixture.starts_at), "muted"),
+      element("span", subParts.join(" · "), "muted"),
     );
 
     const badges = element("div", null, "badge-row");
@@ -236,7 +311,10 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
 
   function onScopeChange(event) {
     if (event.target.id === "match-exchange") return;
-    if (event.target.id === "match-book" || event.target.id === "match-league") {
+    if (event.target.id === "match-sport") {
+      fillLeaguesForSport($("match-sport").value, "");
+      calculator.clearFixture();
+    } else if (event.target.id === "match-book" || event.target.id === "match-league") {
       calculator.clearFixture();
     }
     clearMatches();
@@ -267,12 +345,13 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
   submit("match-similar-form", "match-status", async () => {
     const bookId = currentBookId();
     const league = currentLeague();
+    const sport = currentSportId();
     const related_to = $("match-similar").value;
     const provider = lastProvider ?? workspace?.settings.provider;
-    if (!bookId || !league || !related_to || !provider) return;
+    if (!bookId || (!league && !sport) || !related_to || !provider) return;
     const started = version;
     await api("/api/books/" + encodeURIComponent(bookId) + "/link", "PUT", {
-      related_to, league, provider,
+      related_to, league: league || null, sport: sport || null, provider,
     });
     if (version !== started) return;
     if (onBookUpdated) await onBookUpdated();

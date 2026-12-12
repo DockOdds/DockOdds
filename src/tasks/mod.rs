@@ -79,6 +79,19 @@ impl Details {
     }
 
     pub fn require_single(&self) -> Result<()> {
+        self.require_single_with(|id| crate::football::league_name(id).is_some())
+    }
+
+    pub fn require_single_in(&self, db: &Connection) -> Result<()> {
+        self.require_single_with(|id| {
+            crate::football::find_league(db, id)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+    }
+
+    fn require_single_with(&self, allowed: impl Fn(&str) -> bool) -> Result<()> {
         if self.task.format != Format::Single || self.task.mode == Mode::Manual {
             return Err(Error::bad("This to-do requires a different bet format."));
         }
@@ -92,7 +105,7 @@ impl Details {
                 "Check the saved offer and its bookmaker before using this to-do.",
             ));
         }
-        self.task.plan.validate()
+        self.task.plan.validate_with(allowed)
     }
 
     pub fn can_match_football(&self) -> bool {
@@ -178,7 +191,7 @@ pub async fn add(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     books::active(&tx, &task.book)?;
     let details = Details::load(&tx, task)?;
-    details.require_single()?;
+    details.require_single_in(&tx)?;
     let id = store::id();
     store::put(&tx, "task", &id, &details.task)?;
     tx.commit()?;

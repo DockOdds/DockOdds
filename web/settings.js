@@ -3,29 +3,20 @@ import { $, api, badge, button, element, notice, number, run, submit } from "./u
 export function setupSettings(reload) {
   let workspace;
 
-  function syncMatchedExchangeOptions() {
-    const selected = $("exchange").value;
-    for (const opt of $("matched-exchange").options) {
-      opt.disabled = Boolean(opt.value && opt.value === selected);
-    }
-    if ($("matched-exchange").value === selected) {
-      $("matched-exchange").value = "";
-    }
-  }
-
   $("exchange").addEventListener("change", () => {
     $("commission").value = workspace.settings.commission_rates[$("exchange").value];
-    syncMatchedExchangeOptions();
   });
   submit("settings-form", "settings-status", async () => {
+    const exchange = $("exchange").value;
+    const prev = workspace.settings.value;
     await api("/api/settings", "PUT", {
       provider: $("provider").value,
       value: {
-        exchange: $("exchange").value,
+        exchange,
         commission: number("commission"),
-        stake: number("default-stake"),
+        stake: prev.stake,
         share_linked_blocks: $("linked-blocks").checked,
-        matched_exchange: $("matched-exchange").value || null,
+        matched_exchange: prev.matched_exchange === exchange ? null : (prev.matched_exchange ?? null),
       },
     });
     await reload({ resetMatcher: true });
@@ -179,10 +170,7 @@ export function setupSettings(reload) {
     const { provider, value } = data.settings;
     $("provider").value = provider;
     $("exchange").value = value.exchange;
-    $("matched-exchange").value = value.matched_exchange ?? "";
-    syncMatchedExchangeOptions();
     $("commission").value = value.commission;
-    $("default-stake").value = value.stake;
     $("linked-blocks").checked = value.share_linked_blocks;
     showKey();
     showMaintenance(data.maintenance);

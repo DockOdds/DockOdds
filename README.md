@@ -13,6 +13,10 @@
 
 ---
 
+> **18+ only (UK) · Please gamble responsibly.**
+> DockOdds is self-hosted odds-comparison, calculation, and personal record-keeping software. It is not a bookmaker or licensed gambling operator, does not accept or place bets, and does not guarantee profit. Only bet what you can afford to lose.
+> Free, confidential UK support is available 24/7 from [GambleAware](https://www.gambleaware.org) and [GamCare](https://www.gamcare.org.uk) (National Gambling Helpline: **0808 8020 133**). To self-exclude from all GB-licensed online gambling operators, visit [GAMSTOP](https://www.gamstop.co.uk).
+
 ## What DockOdds does
 
 DockOdds focuses on the two essentials of everyday matched betting on football—**close-enough odds matching** and **clean bet logging**—running locally inside one hardened Docker container backed by SQLite:

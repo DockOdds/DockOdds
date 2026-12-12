@@ -187,7 +187,7 @@ pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result
     store::put(db, "book", id, &book)
 }
 
-fn check_link_cycle(db: &Connection, id: &str, related_to: Option<&str>) -> Result<()> {
+pub fn check_link_cycle(db: &Connection, id: &str, related_to: Option<&str>) -> Result<()> {
     let mut next = related_to.map(str::to_owned);
     let mut visited = HashSet::from([id.to_owned()]);
     while let Some(parent) = next {

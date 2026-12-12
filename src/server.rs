@@ -623,4 +623,136 @@ mod tests {
             .unwrap();
         assert!(condensed_csv.contains("daily_summary,"));
     }
+
+    #[tokio::test]
+    async fn unlinked_match_board_lists_bookies_with_current_odds_and_links_cleanly() {
+        let password = "integration-test-password-similar";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        for payload in [
+            json!({ "name": "Coral", "feed": "coral", "category": "good" }),
+            json!({ "name": "Sky Bet", "feed": "skybet", "category": "prospective" }),
+            json!({ "name": "No Odds Book", "feed": "betfred_uk", "category": "good" }),
+            json!({ "name": "Gubbed Book", "feed": "ladbrokes_uk", "category": "gubbed" }),
+            json!({ "name": "Midnite", "feed": "", "category": "good" }),
+        ] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        let now = Utc::now();
+        let make_event = |id: &str, book_key: &str| {
+            json!({
+                "id": id,
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "commence_time": now + Duration::hours(4),
+                "bookmakers": [
+                    {
+                        "key": book_key,
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Arsenal", "price": 3.1, "last_update": now, "bet_limit": null }]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": now,
+                        "markets": [{
+                            "key": "h2h_lay",
+                            "last_update": now,
+                            "outcomes": [{ "name": "Arsenal", "price": 3.2, "last_update": now, "bet_limit": 40.0 }]
+                        }]
+                    }
+                ]
+            })
+        };
+
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_epl/coral/smarkets",
+            &json!({ "fetched_at": now, "events": [make_event("fx-1", "coral")] }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_epl/skybet/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [make_event("fx-1", "skybet"), make_event("fx-2", "skybet")]
+            }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_epl/ladbrokes_uk/smarkets",
+            &json!({ "fetched_at": now, "events": [make_event("fx-1", "ladbrokes_uk")] }),
+        )
+        .unwrap();
+
+        let board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "midnite", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["feed_linked"], false);
+        assert_eq!(
+            board["similar_books"],
+            json!([
+                { "id": "skybet", "name": "Sky Bet", "fixtures": 2 },
+                { "id": "coral", "name": "Coral", "fixtures": 1 }
+            ])
+        );
+
+        let link = client
+            .put(format!("{}/api/books/midnite/link", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "related_to": "coral",
+                "league": "soccer_epl",
+                "provider": "the_odds_api"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(link.status(), StatusCode::NO_CONTENT);
+
+        let linked_board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "midnite", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(linked_board["feed_linked"], true);
+        assert_eq!(linked_board["mapped_from"], "Coral");
+        assert_eq!(linked_board["similar_books"], json!([]));
+        assert_eq!(linked_board["matches"].as_array().unwrap().len(), 1);
+    }
 }

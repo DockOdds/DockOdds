@@ -212,6 +212,15 @@
               </div>
             </form>
             <p class="notice" id="match-status" role="status"></p>
+            <div class="match-similar" id="match-similar-panel" hidden>
+              <form id="match-similar-form" method="post">
+                <p class="muted small" id="match-similar-note"></p>
+                <div class="inline-form">
+                  <label>Similar odds to <select id="match-similar" required></select></label>
+                  <button class="primary small" type="submit" id="apply-match-similar">Use similar odds</button>
+                </div>
+              </form>
+            </div>
             <ul id="match-list" class="rows match-rows"></ul>
           </section>
           <section class="panel calculator-panel" aria-labelledby="calculator-title">

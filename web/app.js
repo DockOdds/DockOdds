@@ -26,7 +26,11 @@ async function switchExchange(exchange) {
   await reload({ resetMatcher: false });
 }
 
-const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }), switchExchange });
+const matcher = setupMatcher({
+  onLogged: () => reload({ resetMatcher: true }),
+  onBookUpdated: () => reload({ resetMatcher: false }),
+  switchExchange,
+});
 const bookies = setupBookies({ reload, switchExchange, openMatcher: (book, league, pick = null) => {
   location.hash = "matches";
   matcher.openBook(book, league, pick);

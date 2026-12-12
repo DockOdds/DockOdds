@@ -65,6 +65,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'id="settlement-quick"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-stake-presets"'* ]]
+[[ $(curl -fsS "$base/") == *'id="match-exchange"'* ]]
+[[ $(curl -fsS "$base/") == *'id="bookies-exchange"'* ]]
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]

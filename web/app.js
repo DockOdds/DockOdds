@@ -6,14 +6,28 @@ import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, notice, run, setCountBadge, submit } from "./ui.js";
 
-const pages = ["bookies", "matches", "tasks", "history", "summaries", "settings"];
+const pages = ["summaries", "bookies", "matches", "tasks", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
 const renderSummaries = setupSummaries(() => workspace);
 
-const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }) });
-const bookies = setupBookies({ reload, openMatcher: (book, league, pick = null) => {
+async function switchExchange(exchange) {
+  if (!workspace || workspace.settings.value.exchange === exchange) return;
+  const { provider, value, commission_rates } = workspace.settings;
+  await api("/api/settings", "PUT", {
+    provider,
+    value: {
+      ...value,
+      exchange,
+      commission: commission_rates[exchange] ?? value.commission,
+    },
+  });
+  await reload({ resetMatcher: false });
+}
+
+const matcher = setupMatcher({ onLogged: () => reload({ resetMatcher: true }), switchExchange });
+const bookies = setupBookies({ reload, switchExchange, openMatcher: (book, league, pick = null) => {
   location.hash = "matches";
   matcher.openBook(book, league, pick);
   window.scrollTo(0, 0);
@@ -64,7 +78,7 @@ function showSignIn() {
 async function showPage() {
   if (!$("workspace").hidden) {
     const requested = location.hash.slice(1);
-    const page = pages.includes(requested) ? requested : "bookies";
+    const page = pages.includes(requested) ? requested : "summaries";
     for (const id of pages) {
       $(id).hidden = id !== page;
       const link = $("nav").querySelector("a[href='#" + id + "']");

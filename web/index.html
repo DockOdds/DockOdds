@@ -11,16 +11,16 @@
 <body>
   <header class="top">
     <div class="bar">
-      <a class="wordmark" href="#bookies">
+      <a class="wordmark" href="#summaries">
         <img src="/dockodds.png" width="32" height="32" alt="">
         <span>DockOdds</span>
       </a>
       <nav id="nav" aria-label="Workspace" hidden>
+        <a href="#summaries">Summaries</a>
         <a href="#bookies">Bookies</a>
         <a href="#matches">Matches</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#history">Bet log <span class="nav-badge" id="nav-history-count" hidden></span></a>
-        <a href="#summaries">Summaries</a>
         <a href="#settings">Settings</a>
       </nav>
       <button id="logout" class="small ghost-top" type="button" hidden>Sign out</button>
@@ -56,7 +56,7 @@
     <div id="workspace" hidden>
       <p class="notice" id="app-status" role="status"></p>
 
-      <section id="bookies" data-page>
+      <section id="bookies" data-page hidden>
         <header class="page-title">
           <div>
             <h1>Bookies</h1>
@@ -78,7 +78,15 @@
               <span class="count-pill" id="bookies-count" hidden></span>
             </div>
             <div class="filters-stack">
-              <label>League <select id="bookies-league"></select></label>
+              <div class="fields">
+                <label>League <select id="bookies-league"></select></label>
+                <label>Lay exchange
+                  <select id="bookies-exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                  </select>
+                </label>
+              </div>
               <label>Search bookies <input id="bookies-search" type="search" placeholder="Filter by bookmaker name"></label>
               <label class="check" id="bookies-available-label"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
             </div>
@@ -173,6 +181,12 @@
               <div class="fields">
                 <label>Bookmaker <select id="match-book" required></select></label>
                 <label>League <select id="match-league" required></select></label>
+                <label>Lay exchange
+                  <select id="match-exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                  </select>
+                </label>
                 <label>Bet type
                   <select id="match-mode">
                     <option value="qualifying">Qualifying</option>
@@ -316,7 +330,7 @@
         </section>
       </section>
 
-      <section id="summaries" data-page hidden>
+      <section id="summaries" data-page>
         <header class="page-title">
           <div>
             <h1>Summaries</h1>

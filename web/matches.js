@@ -12,7 +12,7 @@ const statusMeta = {
   unverified: ["Check price times", "warn"],
 };
 
-export function setupMatcher({ onLogged }) {
+export function setupMatcher({ onLogged, switchExchange }) {
   let workspace;
   let task = null;
   let version = 0;
@@ -33,8 +33,15 @@ export function setupMatcher({ onLogged }) {
     };
   }
 
+  function syncExchangeDisplay(settings) {
+    $("match-exchange").value = settings.value.exchange;
+    $("matcher-source").textContent = [providerName(settings.provider), exchangeName(settings.value.exchange), "saved odds"].join(" · ");
+    $("commission-note").textContent = exchangeName(settings.value.exchange) + " " + settings.value.commission + "%";
+  }
+
   function configure(data, reset) {
     workspace = data;
+    syncExchangeDisplay(data.settings);
     const current = task && data.tasks.find(row => row.id === task.id);
     if (reset || (task && !current)) open(current || null);
   }
@@ -60,8 +67,7 @@ export function setupMatcher({ onLogged }) {
     $("open-task").hidden = !value;
     $("open-task-title").textContent = value?.title ?? "";
     $("open-task-terms").textContent = taskTerms(value);
-    $("matcher-source").textContent = [providerName(settings.provider), exchangeName(settings.value.exchange), "saved odds"].join(" · ");
-    $("commission-note").textContent = exchangeName(settings.value.exchange) + " " + settings.value.commission + "%";
+    syncExchangeDisplay(settings);
     clearMatches();
     if (task && $("match-book").value && $("match-league").value) {
       run($("compare"), "match-status", () => compare());
@@ -182,6 +188,7 @@ export function setupMatcher({ onLogged }) {
   }
 
   function onScopeChange(event) {
+    if (event.target.id === "match-exchange") return;
     clearMatches();
     syncStakePresets();
     if (!canAutoCompare()) return;
@@ -193,6 +200,11 @@ export function setupMatcher({ onLogged }) {
   }
 
   $("scope-form").addEventListener("input", onScopeChange);
+  $("match-exchange").addEventListener("change", () => run($("match-exchange"), "match-status", async () => {
+    clearMatches();
+    await switchExchange($("match-exchange").value);
+    if (canAutoCompare()) await compare();
+  }));
   $("match-stake-presets").addEventListener("click", event => {
     const chip = event.target.closest("button[data-stake]");
     if (!chip || $("match-stake").readOnly) return;

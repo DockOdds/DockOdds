@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::{Calculation, Mode, Prices, calculate, pence},
+    calculator::{Mode, Prices, calculate, pence},
     football::league_name,
     maintenance,
     server::{Error, Result, Shared},
@@ -112,7 +112,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     let result = calculate(input.prices)?;
     let task = if let Some(id) = &input.task_id {
         let details = tasks::find(&tx, id)?;
-        check_task(&input, book, &result, &details)?;
+        check_task(&input, book, &details)?;
         store::remove(&tx, "task", id)?;
         Some(details.task)
     } else {
@@ -186,12 +186,7 @@ fn previously_logged(db: &Connection, input: &Log, book: &str) -> Result<Option<
     }))
 }
 
-fn check_task(
-    input: &Log,
-    book: &str,
-    result: &Calculation,
-    details: &tasks::Details,
-) -> Result<()> {
+fn check_task(input: &Log, book: &str, details: &tasks::Details) -> Result<()> {
     details.require_single()?;
     let task = &details.task;
     let prices = input.prices;
@@ -204,17 +199,6 @@ fn check_task(
     {
         return Err(Error::bad(
             "The bet must use the to-do's bookmaker, bet type and stake.",
-        ));
-    }
-    if task
-        .plan
-        .league
-        .as_ref()
-        .is_some_and(|league| Some(league) != input.league.as_ref())
-        || !task.plan.filters.allows_prices(prices, result)
-    {
-        return Err(Error::bad(
-            "The bet must meet the to-do's league and odds requirements.",
         ));
     }
     if input.fixture.as_ref().is_some_and(|fixture| {
@@ -362,23 +346,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_mismatched_task_requirements_without_removing_task() {
+    fn allows_logging_task_bet_outside_odds_filters_and_rejects_mismatched_book_or_deadline() {
         let dir = std::env::temp_dir().join(format!("dockodds-ledger-check-{}", store::id()));
         let store = Store::new(&dir).unwrap();
         seed_book_and_task(&store);
-
-        let bad_odds = Log {
-            id: "0000000000000000000000000000000b".into(),
-            book: "coral".into(),
-            event: "Arsenal v Chelsea".into(),
-            selection: "Arsenal".into(),
-            prices: sample_prices(Mode::Qualifying, 10.0, 1.5),
-            exchange: Exchange::Smarkets,
-            task_id: Some("todo-1".into()),
-            league: Some("soccer_epl".into()),
-            fixture: None,
-        };
-        assert_eq!(record(&store, bad_odds).unwrap_err().0, StatusCode::BAD_REQUEST);
 
         let late_fixture = Log {
             id: "0000000000000000000000000000000c".into(),
@@ -397,6 +368,20 @@ mod tests {
         };
         assert_eq!(record(&store, late_fixture).unwrap_err().0, StatusCode::BAD_REQUEST);
         assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_some());
+
+        let low_odds = Log {
+            id: "0000000000000000000000000000000b".into(),
+            book: "coral".into(),
+            event: "Arsenal v Chelsea".into(),
+            selection: "Arsenal".into(),
+            prices: sample_prices(Mode::Qualifying, 10.0, 1.5),
+            exchange: Exchange::Smarkets,
+            task_id: Some("todo-1".into()),
+            league: Some("soccer_efl_champ".into()),
+            fixture: None,
+        };
+        assert!(record(&store, low_odds).is_ok());
+        assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_none());
 
         let _ = std::fs::remove_dir_all(dir);
     }

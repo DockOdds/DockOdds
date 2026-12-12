@@ -215,6 +215,9 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
         match => match.fixture.id === pick.eventId && match.selection === pick.selection
       );
       if (target) await selectMatch(target);
+    } else if (!selectedKey) {
+      const best = data.matches.find(match => match.status === "ready");
+      if (best) await selectMatch(best);
     }
   }
 
@@ -283,7 +286,20 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
         notice("match-status", "No direct feed for this bookmaker and league, and no other bookmakers have saved odds for this league yet.");
       }
     }
-    else if (!data.matches.length) notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
+    else if (!data.matches.length) {
+      const choices = (data.similar_books ?? []).map(book => [
+        book.id,
+        book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")",
+      ]);
+      if (choices.length) {
+        notice("match-status", (synced ? "Synced — no" : "No") + " saved matches for " + bookName(workspace, currentBookId()) + " yet." + mapped);
+        $("match-similar-note").textContent = "Or use similar prices from a bookmaker with saved odds:";
+        options("match-similar", choices, "Choose bookmaker with odds");
+        $("match-similar-panel").hidden = false;
+      } else {
+        notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
+      }
+    }
     else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
     else if (mappedParts.length) notice("match-status", "Showing matches using similar " + mappedParts.join(" and ") + ".", "info");
     else notice("match-status");
@@ -417,7 +433,13 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     $("refresh-dialog").close();
     notice("match-status", "Refreshing odds…", "info");
     const data = await api("/api/matches/refresh/confirm", "POST", { id });
-    if (version === started) render(data, { synced: true });
+    if (version === started) {
+      render(data, { synced: true });
+      if (!selectedKey) {
+        const best = data.matches.find(match => match.status === "ready");
+        if (best) await selectMatch(best);
+      }
+    }
   }));
 
   return { configure, open, openBook };

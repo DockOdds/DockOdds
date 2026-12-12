@@ -116,8 +116,18 @@ impl Feed {
         book: &Book,
         exchange: Exchange,
     ) -> Result<Option<(Self, Option<String>)>> {
-        if let Some(feed) = Self::for_book(source, league, book, exchange) {
-            return Ok(Some((feed, None)));
+        let direct = Self::for_book(source, league, book, exchange);
+        if let Some(feed) = &direct {
+            let has_link = book
+                .related_to
+                .as_deref()
+                .is_some_and(|parent| !parent.trim().is_empty());
+            if !has_link
+                || load(db, source, feed, Utc::now())?
+                    .is_some_and(|saved| saved.expires_at > Utc::now())
+            {
+                return Ok(Some((feed.clone(), None)));
+            }
         }
         let mut visited = HashSet::from([book_id.to_owned()]);
         let mut next = book.related_to.clone();
@@ -135,7 +145,7 @@ impl Feed {
             }
             next = parent.related_to;
         }
-        Ok(None)
+        Ok(direct.map(|feed| (feed, None)))
     }
 }
 

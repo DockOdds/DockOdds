@@ -63,6 +63,8 @@ test "$(status "$local_base/api/settings")" = 403
 test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
 [[ $(curl -fsS "$base/") == *'id="nav-api-usage"'* ]]
+[[ $(curl -fsS "$base/") == *'id="nav-api-toggle"'* ]]
+[[ $(curl -fsS "$base/") == *'id="api-pane"'* ]]
 [[ $(curl -fsS "$base/") == *'id="settings-api-usage"'* ]]
 [[ $(curl -fsS "$base/") == *'<button class="primary" id="compare">Search matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]

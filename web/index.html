@@ -24,11 +24,22 @@
         <a href="#settings">Settings</a>
       </nav>
       <div class="top-meta">
-        <div class="api-usage" id="nav-api-usage" aria-label="API usage this month" hidden></div>
+        <div class="api-usage" id="nav-api-usage" hidden>
+          <button id="nav-api-toggle" class="api-pct-btn" type="button" aria-expanded="false" aria-controls="api-pane"></button>
+        </div>
         <button id="logout" class="small ghost-top" type="button" hidden>Sign out</button>
       </div>
     </div>
   </header>
+
+  <aside class="api-pane" id="api-pane" aria-label="API usage left" hidden>
+    <div class="api-pane-head">
+      <strong>API usage left</strong>
+      <button id="api-pane-close" class="small api-pane-close" type="button" aria-label="Hide API usage pane">Hide</button>
+    </div>
+    <div class="api-pane-body" id="api-pane-list"></div>
+    <a class="api-pane-link" href="#settings">View details in Settings →</a>
+  </aside>
 
   <main>
     <section class="panel sign-in" id="signin" hidden>

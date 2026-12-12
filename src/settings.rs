@@ -1,7 +1,8 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::IntoResponse,
 };
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,118 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct Theme {
+    pub banner_start: String,
+    pub banner_end: String,
+    pub banner_angle: u16,
+    pub accent: String,
+    pub background: String,
+    pub usage_high: String,
+    pub usage_mid: String,
+    pub usage_low: String,
+    pub usage_warn_pct: u8,
+    pub usage_smooth: bool,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            banner_start: "#16392e".into(),
+            banner_end: "#112d24".into(),
+            banner_angle: 180,
+            accent: "#126149".into(),
+            background: "#f2f5f3".into(),
+            usage_high: "#0f6b4a".into(),
+            usage_mid: "#d97706".into(),
+            usage_low: "#b4232c".into(),
+            usage_warn_pct: 20,
+            usage_smooth: true,
+        }
+    }
+}
+
+fn normalize_hex(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 7
+        && bytes[0] == b'#'
+        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
+    {
+        Ok(trimmed.to_ascii_lowercase())
+    } else {
+        Err(Error::bad("Enter colours as 6-digit hex codes like #126149."))
+    }
+}
+
+fn darken_hex(hex: &str, factor: f64) -> String {
+    let parse = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&hex[range], 16).unwrap_or(0)
+    };
+    let scale = |channel: u8| ((f64::from(channel) * factor).round().clamp(0.0, 255.0)) as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        scale(parse(1..3)),
+        scale(parse(3..5)),
+        scale(parse(5..7))
+    )
+}
+
+impl Theme {
+    pub fn validated(self) -> Result<Self> {
+        if self.banner_angle > 360 {
+            return Err(Error::bad("Gradient angle must be between 0 and 360 degrees."));
+        }
+        if !(1..=99).contains(&self.usage_warn_pct) {
+            return Err(Error::bad("Warning threshold must be between 1% and 99%."));
+        }
+        Ok(Self {
+            banner_start: normalize_hex(&self.banner_start)?,
+            banner_end: normalize_hex(&self.banner_end)?,
+            banner_angle: self.banner_angle,
+            accent: normalize_hex(&self.accent)?,
+            background: normalize_hex(&self.background)?,
+            usage_high: normalize_hex(&self.usage_high)?,
+            usage_mid: normalize_hex(&self.usage_mid)?,
+            usage_low: normalize_hex(&self.usage_low)?,
+            usage_warn_pct: self.usage_warn_pct,
+            usage_smooth: self.usage_smooth,
+        })
+    }
+
+    pub fn to_css(&self) -> String {
+        let accent_hover = darken_hex(&self.accent, 0.8);
+        format!(
+            ":root{{\
+             --banner-start:{};\
+             --banner-end:{};\
+             --banner-angle:{}deg;\
+             --green:{};\
+             --green-hover:{};\
+             --page-bg:{};\
+             --usage-high:{};\
+             --usage-mid:{};\
+             --usage-low:{};\
+             }}\n",
+            self.banner_start,
+            self.banner_end,
+            self.banner_angle,
+            self.accent,
+            accent_hover,
+            self.background,
+            self.usage_high,
+            self.usage_mid,
+            self.usage_low,
+        )
+    }
+}
+
+pub fn read_theme(db: &Connection) -> Result<Theme> {
+    let saved = store::get::<Theme>(db, "settings", "theme")?.unwrap_or_default();
+    Ok(saved.validated().unwrap_or_default())
+}
+
 pub fn valid_stake(stake: f64) -> bool {
     0.0 < stake && stake <= 10_000.0
 }
@@ -159,8 +272,10 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let leagues = crate::football::enabled_leagues(&db)?;
     let provider = source(&app, &db)?;
     let api_usage = app.refresh.usage(&app, &db, provider)?;
+    let theme = read_theme(&db)?;
     Ok(Json(json!({
         "value": value,
+        "theme": theme,
         "sports": sports,
         "leagues": leagues,
         "provider": provider,
@@ -205,6 +320,35 @@ pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::f
     let saved = crate::football::save(&tx, defaults)?;
     tx.commit()?;
     Ok(Json(saved))
+}
+
+pub async fn save_theme(State(app): State<Shared>, Json(input): Json<Theme>) -> Result<Json<Theme>> {
+    let theme = input.validated()?;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    store::put(&tx, "settings", "theme", &theme)?;
+    tx.commit()?;
+    Ok(Json(theme))
+}
+
+pub async fn reset_theme(State(app): State<Shared>) -> Result<Json<Theme>> {
+    let theme = Theme::default();
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    store::put(&tx, "settings", "theme", &theme)?;
+    tx.commit()?;
+    Ok(Json(theme))
+}
+
+pub async fn theme_css(State(app): State<Shared>) -> impl IntoResponse {
+    let css = app
+        .store
+        .open()
+        .ok()
+        .and_then(|db| read_theme(&db).ok())
+        .unwrap_or_default()
+        .to_css();
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], css)
 }
 
 #[derive(Deserialize)]

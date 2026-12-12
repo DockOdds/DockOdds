@@ -6,6 +6,7 @@
   <title>DockOdds</title>
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="/app.css">
+  <link id="theme-css" rel="stylesheet" href="/theme.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -449,6 +450,42 @@
                 </div>
               </form>
               <p class="notice" id="maintenance-status" role="status"></p>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Appearance &amp; colour gradients</h2>
+                <button type="button" id="reset-theme" class="small">Reset defaults</button>
+              </div>
+              <div class="presets" id="theme-presets" role="group" aria-label="Theme presets">
+                <span class="presets-label">Presets</span>
+                <button type="button" class="chip" data-preset="forest">Forest</button>
+                <button type="button" class="chip" data-preset="ocean">Ocean</button>
+                <button type="button" class="chip" data-preset="slate">Slate</button>
+                <button type="button" class="chip" data-preset="plum">Plum</button>
+                <button type="button" class="chip" data-preset="sunset">Sunset</button>
+              </div>
+              <form id="theme-form" method="post">
+                <div class="color-grid">
+                  <label class="color-field">Banner start <input id="theme-banner-start" type="color"></label>
+                  <label class="color-field">Banner end <input id="theme-banner-end" type="color"></label>
+                  <label class="color-field">Accent <input id="theme-accent" type="color"></label>
+                  <label class="color-field">Background <input id="theme-background" type="color"></label>
+                </div>
+                <div class="fields">
+                  <label>Banner gradient angle (°) <input id="theme-banner-angle" type="number" min="0" max="360" step="1" required></label>
+                  <label>Usage warning threshold (%) <input id="theme-usage-warn-pct" type="number" min="1" max="99" step="1" required></label>
+                </div>
+                <div class="color-grid color-grid-3">
+                  <label class="color-field">Usage high <input id="theme-usage-high" type="color"></label>
+                  <label class="color-field">Usage warning <input id="theme-usage-mid" type="color"></label>
+                  <label class="color-field">Usage low <input id="theme-usage-low" type="color"></label>
+                </div>
+                <label class="check"><input id="theme-usage-smooth" type="checkbox"> Smooth colour gradient on usage rings</label>
+                <div class="actions">
+                  <button type="submit" class="primary">Save colours</button>
+                </div>
+              </form>
+              <p class="notice" id="theme-status" role="status"></p>
             </section>
           </div>
           <div class="stack">

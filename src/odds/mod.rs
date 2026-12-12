@@ -15,7 +15,7 @@ use crate::{
     calculator::Mode,
     football,
     server::{App, Error, Result, Shared},
-    settings::{self, Settings, Source, valid_stake},
+    settings::{self, Exchange, Settings, Source, valid_stake},
     store,
     tasks::{self, Filters},
 };
@@ -55,6 +55,8 @@ struct Search {
     next_3_days: bool,
     settings: Settings,
     source: Source,
+    resolved_exchange: Option<Exchange>,
+    mapped_exchange: Option<&'static str>,
     targets: Vec<FeedTarget>,
     mapped_from: Option<String>,
     mode: Mode,
@@ -155,19 +157,26 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         placement.qualifying
     };
 
+    let (resolved_exchange, mapped_exchange) = match settings.resolve_exchange(source) {
+        Some((exchange, mapped)) => (Some(exchange), mapped),
+        None => (None, None),
+    };
+
     let mut targets = Vec::new();
     let mut mapped_from = None;
-    for league in &leagues {
-        if let Some((feed, mapped)) =
-            Feed::resolve(db, source, league, book_id, &book, settings.exchange)?
-        {
-            if mapped_from.is_none() {
-                mapped_from = mapped;
+    if let Some(exchange) = resolved_exchange {
+        for league in &leagues {
+            if let Some((feed, mapped)) =
+                Feed::resolve(db, source, league, book_id, &book, exchange)?
+            {
+                if mapped_from.is_none() {
+                    mapped_from = mapped;
+                }
+                targets.push(FeedTarget {
+                    league: league.clone(),
+                    feed,
+                });
             }
-            targets.push(FeedTarget {
-                league: league.clone(),
-                feed,
-            });
         }
     }
 
@@ -187,6 +196,8 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         source,
         mode,
         settings,
+        resolved_exchange,
+        mapped_exchange,
         targets,
         mapped_from,
         stake,
@@ -242,12 +253,15 @@ fn apply_placement(mut required: Filters, preferred: Filters) -> Filters {
 #[derive(Serialize)]
 pub struct Board {
     provider: Source,
+    exchange_linked: bool,
+    mapped_exchange: Option<&'static str>,
     feed_linked: bool,
     mapped_from: Option<String>,
     provider_configured: bool,
     deadline_passed: bool,
     sport: String,
     next_3_days: bool,
+    similar_exchanges: Vec<availability::SimilarExchange>,
     similar_books: Vec<availability::SimilarBook>,
     matches: Vec<Match>,
 }
@@ -270,27 +284,48 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
     let deadline_passed = search
         .deadline
         .is_some_and(|due| due < now.with_timezone(&London).date_naive());
-    let similar_books =
-        if search.targets.is_empty() && search.source != Source::Manual && !deadline_passed {
-            availability::similar_candidates_for_leagues(
+    let similar_exchanges =
+        if search.resolved_exchange.is_none() && search.source != Source::Manual && !deadline_passed {
+            let book = books::active(db, &search.book_id)?;
+            availability::similar_exchange_candidates(
                 db,
                 search.source,
-                search.settings.exchange,
                 &search.leagues,
                 &search.book_id,
+                &book,
+                search.settings.exchange,
                 now,
             )?
         } else {
             Vec::new()
         };
+    let similar_books = if let Some(exchange) = search.resolved_exchange
+        && search.targets.is_empty()
+        && search.source != Source::Manual
+        && !deadline_passed
+    {
+        availability::similar_candidates_for_leagues(
+            db,
+            search.source,
+            exchange,
+            &search.leagues,
+            &search.book_id,
+            now,
+        )?
+    } else {
+        Vec::new()
+    };
     Ok(Board {
         provider: search.source,
+        exchange_linked: search.resolved_exchange.is_some(),
+        mapped_exchange: search.mapped_exchange,
         feed_linked: !search.targets.is_empty(),
         mapped_from: search.mapped_from.clone(),
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
         deadline_passed,
         sport: search.sport.clone(),
         next_3_days: search.next_3_days,
+        similar_exchanges,
         similar_books,
         matches,
     })

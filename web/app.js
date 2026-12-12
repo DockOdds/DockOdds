@@ -21,6 +21,7 @@ async function switchExchange(exchange) {
       ...value,
       exchange,
       commission: commission_rates[exchange] ?? value.commission,
+      matched_exchange: value.matched_exchange === exchange ? null : value.matched_exchange,
     },
   });
   await reload({ resetMatcher: false });

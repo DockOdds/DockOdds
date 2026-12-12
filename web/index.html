@@ -84,6 +84,7 @@
                   <select id="bookies-exchange">
                     <option value="smarkets">Smarkets</option>
                     <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
                   </select>
                 </label>
               </div>
@@ -188,6 +189,7 @@
                   <select id="match-exchange">
                     <option value="smarkets">Smarkets</option>
                     <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
                   </select>
                 </label>
                 <label>Bet type
@@ -213,6 +215,15 @@
               </div>
             </form>
             <p class="notice" id="match-status" role="status"></p>
+            <div class="match-similar" id="match-exchange-similar-panel" hidden>
+              <form id="match-exchange-similar-form" method="post">
+                <p class="muted small" id="match-exchange-similar-note"></p>
+                <div class="inline-form">
+                  <label>Matched exchange <select id="match-exchange-similar" required></select></label>
+                  <button class="primary small" type="submit" id="apply-match-exchange-similar">Use matched exchange</button>
+                </div>
+              </form>
+            </div>
             <div class="match-similar" id="match-similar-panel" hidden>
               <form id="match-similar-form" method="post">
                 <p class="muted small" id="match-similar-note"></p>
@@ -438,11 +449,24 @@
                 </label>
                 <div class="fields">
                   <label>Lay exchange
-                    <select id="exchange"><option value="smarkets">Smarkets</option><option value="betfair_ex_uk">Betfair Exchange</option></select>
+                    <select id="exchange">
+                      <option value="smarkets">Smarkets</option>
+                      <option value="betfair_ex_uk">Betfair Exchange</option>
+                      <option value="matchbook">Matchbook</option>
+                    </select>
+                  </label>
+                  <label>Matched exchange
+                    <select id="matched-exchange">
+                      <option value="">None (use selected exchange)</option>
+                      <option value="smarkets">Smarkets</option>
+                      <option value="betfair_ex_uk">Betfair Exchange</option>
+                      <option value="matchbook">Matchbook</option>
+                    </select>
                   </label>
                   <label>Commission (%) <input id="commission" type="number" min="0" max="99.99" step="any" required></label>
                   <label>Default stake (£) <input id="default-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
                 </div>
+                <small>Optional matched exchange: when a provider does not cover your lay exchange (e.g. Smarkets on OddsPapi), use lay prices from the matched exchange while keeping your commission and Bet log venue.</small>
                 <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
                 <button class="primary">Save settings</button>
               </form>

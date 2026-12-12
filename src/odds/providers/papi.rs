@@ -54,12 +54,17 @@ async fn check_account(client: &Client, feed: &Feed, key: &str, budget: &Budget<
         .as_array()
         .is_some_and(|items| items.iter().any(|item| item == 10));
     let books = &plan["bookmakers"];
-    if !covers_football
-        || books.get(&feed.remote_back).is_none()
-        || books.get(feed.remote_lay).is_none()
-    {
+    if !covers_football {
+        return Err(Error::bad("The OddsPapi plan must cover football."));
+    }
+    if books.get(feed.remote_lay).is_none() {
         return Err(Error::bad(
-            "The OddsPapi plan must cover football and both selected operators.",
+            "OddsPapi does not cover this lay exchange. Choose a matched exchange in Odds matcher or Settings.",
+        ));
+    }
+    if books.get(&feed.remote_back).is_none() {
+        return Err(Error::bad(
+            "The OddsPapi plan does not cover this bookmaker. Map similar prices to a covered bookmaker.",
         ));
     }
     let remaining = plan["request_limit"]

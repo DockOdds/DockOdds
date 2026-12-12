@@ -23,7 +23,9 @@ export function amountClass(value) {
 export const providerName = value => ({
   the_odds_api: "The Odds API", oddspapi: "OddsPapi", manual: "Manual entry",
 })[value];
-export const exchangeName = value => value === "smarkets" ? "Smarkets" : "Betfair Exchange";
+export const exchangeName = value => ({
+  smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook",
+})[value] ?? "Betfair Exchange";
 export const modeName = value => ({ qualifying: "Qualifying", freebet: "Free bet", manual: "Manual" })[value];
 
 export function element(tag, text, className) {
@@ -102,7 +104,7 @@ export function bookName(workspace, id) {
 
 export function accountName(workspace, venue, account) {
   if (venue === "bookmaker") return bookName(workspace, account);
-  return { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange" }[account] ?? account ?? "exchange";
+  return { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook" }[account] ?? account ?? "exchange";
 }
 
 export async function api(path, method = "GET", data) {

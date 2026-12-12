@@ -80,6 +80,9 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     $("match-similar-panel").hidden = true;
     $("match-similar-note").textContent = "";
     $("match-similar").replaceChildren();
+    $("match-exchange-similar-panel").hidden = true;
+    $("match-exchange-similar-note").textContent = "";
+    $("match-exchange-similar").replaceChildren();
   }
 
   function scope() {
@@ -99,8 +102,12 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
 
   function syncExchangeDisplay(settings) {
     $("match-exchange").value = settings.value.exchange;
-    $("matcher-source").textContent = [providerName(settings.provider), exchangeName(settings.value.exchange), "saved odds"].join(" · ");
-    $("commission-note").textContent = exchangeName(settings.value.exchange) + " " + settings.value.commission + "%";
+    const ex = exchangeName(settings.value.exchange);
+    const matched = settings.value.matched_exchange && settings.value.matched_exchange !== settings.value.exchange
+      ? ex + " (matched: " + exchangeName(settings.value.matched_exchange) + ")"
+      : ex;
+    $("matcher-source").textContent = [providerName(settings.provider), matched, "saved odds"].join(" · ");
+    $("commission-note").textContent = ex + " " + settings.value.commission + "%";
   }
 
   function configure(data, reset) {
@@ -233,9 +240,32 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     }
     setCountBadge("match-count", currentMatches.length);
     drawRows();
-    const mapped = data.mapped_from ? " Using similar prices mapped from " + data.mapped_from + "." : "";
+    const mappedParts = [
+      data.mapped_from && "back prices from " + data.mapped_from,
+      data.mapped_exchange && "lay prices from " + data.mapped_exchange,
+    ].filter(Boolean);
+    const mapped = mappedParts.length ? " Using similar " + mappedParts.join(" and ") + "." : "";
     if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.", true);
     else if (data.provider === "manual") notice("match-status", "Enter prices directly in the calculator.", "info");
+    else if (data.exchange_linked === false) {
+      const choices = (data.similar_exchanges ?? []).map(item => [
+        item.id,
+        item.fixtures > 0
+          ? item.name + " (" + item.fixtures + (item.fixtures === 1 ? " fixture" : " fixtures") + ")"
+          : item.name,
+      ]);
+      if (choices.length) {
+        notice("match-status");
+        const ex = exchangeName(workspace.settings.value.exchange);
+        $("match-exchange-similar-note").textContent =
+          providerName(data.provider) + " has no feed for " + ex
+          + ". Choose a matched exchange for similar lay prices (keeping " + ex + " " + workspace.settings.value.commission + "% for calculations & Bet log):";
+        options("match-exchange-similar", choices, "Choose matched exchange");
+        $("match-exchange-similar-panel").hidden = false;
+      } else {
+        notice("match-status", providerName(data.provider) + " has no feed for this lay exchange.");
+      }
+    }
     else if (!data.feed_linked) {
       const choices = (data.similar_books ?? []).map(book => [
         book.id,
@@ -254,7 +284,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     }
     else if (!data.matches.length) notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
     else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
-    else if (data.mapped_from) notice("match-status", "Showing matches using similar prices mapped from " + data.mapped_from + ".", "info");
+    else if (mappedParts.length) notice("match-status", "Showing matches using similar " + mappedParts.join(" and ") + ".", "info");
     else notice("match-status");
   }
 
@@ -342,6 +372,16 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     if (canAutoCompare()) run($("compare"), "match-status", () => compare());
   });
   submit("scope-form", "match-status", () => compare());
+  submit("match-exchange-similar-form", "match-status", async () => {
+    const matched_exchange = $("match-exchange-similar").value;
+    if (!matched_exchange) return;
+    const started = version;
+    await api("/api/settings/matched-exchange", "PUT", { matched_exchange });
+    if (version !== started) return;
+    if (onBookUpdated) await onBookUpdated();
+    if (version !== started) return;
+    await compare();
+  });
   submit("match-similar-form", "match-status", async () => {
     const bookId = currentBookId();
     const league = currentLeague();
@@ -398,7 +438,10 @@ function taskTerms(task) {
 }
 
 function estimateText(estimate) {
-  const scope = [estimate.bookmaker, estimate.league, exchangeName(estimate.exchange)].join(" · ");
+  const ex = estimate.mapped_exchange
+    ? exchangeName(estimate.exchange) + " (lay via " + estimate.mapped_exchange + ")"
+    : exchangeName(estimate.exchange);
+  const scope = [estimate.bookmaker, estimate.league, ex].join(" · ");
   const cost = providerName(estimate.provider) + " can use up to " + estimate.cost + " " + estimate.units + ".";
   const balance = estimate.remaining == null ? "Provider balance will be checked before fetching." :
     estimate.remaining + " remaining at the last provider check.";

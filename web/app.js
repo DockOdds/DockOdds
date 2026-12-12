@@ -4,7 +4,7 @@ import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, notice, run, setCountBadge, submit } from "./ui.js";
+import { $, api, notice, run, submit } from "./ui.js";
 
 const pages = ["summaries", "bookies", "matches", "tasks", "history", "settings"];
 let workspace;
@@ -43,12 +43,11 @@ const renderTasks = setupTasks({
 const renderSettings = setupSettings(reload);
 
 async function reload({ resetMatcher = false } = {}) {
-  const [books, tasks, settings, ledger, maintenance] = await Promise.all([
-    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/ledger"), api("/api/maintenance"),
+  const [books, tasks, settings, maintenance] = await Promise.all([
+    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/maintenance"),
   ]);
   const first = !workspace;
   workspace = { books, tasks, settings, maintenance };
-  setCountBadge("nav-history-count", ledger.open.length + ledger.withdrawals.length);
   bookies.configure(workspace);
   renderTasks(workspace);
   renderSettings(workspace);

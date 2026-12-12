@@ -21,7 +21,6 @@ export function setupLedger(workspace) {
   function render(report) {
     setCountBadge("open-bet-count", report.open.length);
     setCountBadge("withdrawal-count", report.withdrawals.length);
-    setCountBadge("nav-history-count", report.open.length + report.withdrawals.length);
 
     const totals = [
       ["Settled profit and loss", report.realised_pence, true],

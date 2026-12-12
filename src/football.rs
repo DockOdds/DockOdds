@@ -23,6 +23,12 @@ pub const LEAGUES: &[(&str, &str)] = &[
 const DEFAULT_SPORTS: &[(&str, &str, bool, &[(&str, &str)])] = &[
     ("football", "Football", true, LEAGUES),
     (
+        "horse_racing",
+        "Horse Racing",
+        true,
+        &[("horse_racing_uk", "UK & Irish Racing")],
+    ),
+    (
         "basketball",
         "Basketball",
         true,
@@ -275,6 +281,8 @@ mod tests {
         assert_eq!(catalog[0].id, "football");
         assert!(catalog[0].enabled);
         assert_eq!(catalog[0].leagues.len(), LEAGUES.len());
+        assert_eq!(catalog[1].id, "horse_racing");
+        assert!(catalog[1].enabled);
         assert!(validate_and_clean(catalog).is_ok());
     }
 

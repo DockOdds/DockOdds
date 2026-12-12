@@ -127,25 +127,30 @@ export function setupMatcher({ onLogged, switchExchange }) {
     }
   }
 
-  function render(data) {
+  function render(data, { synced = false } = {}) {
     currentMatches = data.matches;
     if (!currentMatches.some(match => matchKey(match) === selectedKey)) {
       selectedKey = "";
     }
     setCountBadge("match-count", currentMatches.length);
     drawRows();
+    const mapped = data.mapped_from ? " Using similar prices mapped from " + data.mapped_from + "." : "";
     if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.", true);
     else if (data.provider === "manual") notice("match-status", "Enter prices directly in the calculator.", "info");
-    else if (!data.feed_linked) notice("match-status", "The selected provider has no feed for this bookmaker and league.");
-    else if (!data.matches.length) notice("match-status", "No saved matches meet these requirements.");
+    else if (!data.feed_linked) notice("match-status", "The selected provider has no feed for this bookmaker and league. Add a feed key or set Similar prices to in Bookies.");
+    else if (!data.matches.length) notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
+    else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
+    else if (data.mapped_from) notice("match-status", "Showing matches using similar prices mapped from " + data.mapped_from + ".", "info");
     else notice("match-status");
   }
 
   function drawRows() {
-    $("match-list").replaceChildren(...currentMatches.map(matchRow));
+    const best = currentMatches.find(match => match.status === "ready");
+    const bestKey = best ? matchKey(best) : "";
+    $("match-list").replaceChildren(...currentMatches.map(match => matchRow(match, matchKey(match) === bestKey)));
   }
 
-  function matchRow(match) {
+  function matchRow(match, isBest = false) {
     const key = matchKey(match);
     const active = key === selectedKey;
     const row = element("li", null, active ? "row active" : "row");
@@ -156,6 +161,7 @@ export function setupMatcher({ onLogged, switchExchange }) {
     );
 
     const badges = element("div", null, "badge-row");
+    if (isBest) badges.append(badge("Best match", "good"));
     const [statusLabel, statusTone] = statusMeta[match.status] ?? [match.status, "neutral"];
     badges.append(badge(statusLabel, statusTone));
     if (match.prices) {
@@ -232,7 +238,7 @@ export function setupMatcher({ onLogged, switchExchange }) {
     $("refresh-dialog").close();
     notice("match-status", "Refreshing odds…", "info");
     const data = await api("/api/matches/refresh/confirm", "POST", { id });
-    if (version === started) render(data);
+    if (version === started) render(data, { synced: true });
   }));
 
   return { configure, open, openBook };

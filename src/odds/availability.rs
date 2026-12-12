@@ -51,7 +51,7 @@ pub async fn list(
         .into_iter()
         .map(|row| {
             let (feed, fixtures) =
-                available(&tx, provider, exchange, &input.league, &row.value, now)?;
+                available(&tx, provider, exchange, &input.league, &row.id, &row.value, now)?;
             Ok(Availability {
                 book: row.id,
                 feed,
@@ -87,7 +87,7 @@ pub async fn link(
         }
         let book = books::active(&tx, target)?;
         let exchange = settings::read(&tx)?.exchange;
-        let (_, fixtures) = available(&tx, provider, exchange, &input.league, &book, Utc::now())?;
+        let (_, fixtures) = available(&tx, provider, exchange, &input.league, target, &book, Utc::now())?;
         if fixtures == 0 {
             return Err(Error::bad(
                 "Choose a bookmaker with current saved odds for this league.",
@@ -111,10 +111,11 @@ fn available(
     source: Source,
     exchange: Exchange,
     league: &str,
+    book_id: &str,
     book: &Book,
     now: DateTime<Utc>,
 ) -> Result<(bool, usize)> {
-    let Some(feed) = Feed::for_book(source, league, book, exchange) else {
+    let Some((feed, _)) = Feed::resolve(db, source, league, book_id, book, exchange)? else {
         return Ok((false, 0));
     };
     let fixtures = cache::load(db, source, &feed, now)?

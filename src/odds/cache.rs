@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, Duration, Timelike, Utc};
 use chrono_tz::Europe::London;
 use rusqlite::Connection;
@@ -87,9 +89,14 @@ impl Feed {
                 } else {
                     "betfair-ex"
                 };
+                let back_key = if back.is_empty() {
+                    remote_back.clone()
+                } else {
+                    back.into()
+                };
                 Some(Self {
                     key: format!("oddspapi/{remote_back}/{remote_lay}"),
-                    back: back.into(),
+                    back: back_key,
                     lay,
                     remote_back,
                     remote_lay,
@@ -97,6 +104,36 @@ impl Feed {
             }
             _ => None,
         }
+    }
+
+    pub fn resolve(
+        db: &Connection,
+        source: Source,
+        league: &str,
+        book_id: &str,
+        book: &Book,
+        exchange: Exchange,
+    ) -> Result<Option<(Self, Option<String>)>> {
+        if let Some(feed) = Self::for_book(source, league, book, exchange) {
+            return Ok(Some((feed, None)));
+        }
+        let mut visited = HashSet::from([book_id.to_owned()]);
+        let mut next = book.related_to.clone();
+        while let Some(parent_id) = next {
+            if !visited.insert(parent_id.clone()) {
+                break;
+            }
+            let Some(parent) = store::get::<Book>(db, "book", &parent_id)? else {
+                break;
+            };
+            if parent.status != Status::Blocked
+                && let Some(feed) = Self::for_book(source, league, &parent, exchange)
+            {
+                return Ok(Some((feed, Some(parent.name))));
+            }
+            next = parent.related_to;
+        }
+        Ok(None)
     }
 }
 
@@ -255,6 +292,40 @@ mod tests {
         let loaded = load(&db, Source::TheOddsApi, &feed, now).unwrap().unwrap();
         assert_eq!(loaded.hours, 24);
         assert_eq!(loaded.snapshot.fetched_at, valid_daily.fetched_at);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolves_feed_through_similar_prices_link_when_direct_feed_missing() {
+        let dir = std::env::temp_dir().join(format!("dockodds-cache-map-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let db = store.open().unwrap();
+
+        let coral = sample_book("Coral", "coral", "known");
+        let sister: Book = serde_json::from_value(json!({
+            "name": "Sister Book",
+            "feed": "",
+            "status": "known",
+            "related_to": "coral",
+        }))
+        .unwrap();
+        store::put(&db, "book", "coral", &coral).unwrap();
+        store::put(&db, "book", "sisterbook", &sister).unwrap();
+
+        let (feed, mapped_from) = Feed::resolve(
+            &db,
+            Source::TheOddsApi,
+            "soccer_epl",
+            "sisterbook",
+            &sister,
+            Exchange::Smarkets,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(feed.key, "soccer_epl/coral/smarkets");
+        assert_eq!(feed.back, "coral");
+        assert_eq!(mapped_from.as_deref(), Some("Coral"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

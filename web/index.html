@@ -147,7 +147,9 @@
                   </label>
                 </div>
                 <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. coral"></label>
-                <small>Leave the feed key blank for manual odds.</small>
+                <small>Leave the feed key blank for manual odds or to use a mapped bookmaker's prices.</small>
+                <label>Similar prices to <select id="book-similar"></select></label>
+                <small>Optional: map saved odds and fresh syncs from another bookmaker with similar prices.</small>
                 <button class="primary">Save bookmaker</button>
               </form>
               <p class="notice" id="book-status" role="status"></p>

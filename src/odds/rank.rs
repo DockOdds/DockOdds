@@ -226,6 +226,7 @@ mod tests {
             },
             source: Source::TheOddsApi,
             feed: Some(sample_feed()),
+            mapped_from: None,
             mode: Mode::Qualifying,
             stake: 10.0,
             stake_returned: false,

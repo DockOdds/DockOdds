@@ -97,11 +97,12 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
       return row.value.saved_category === "gubbed" ? "Gubbed" : "Blocked through a linked bookie";
     }
     const available = coverage.books.find(item => item.book === id);
+    const mapped = row?.value.related_to ? " · similar prices to " + bookName(workspace, row.value.related_to) : "";
     if (available?.fixtures) {
       const count = available.fixtures;
-      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds";
+      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds" + mapped;
     }
-    return available?.feed ? "No current back odds" : "No feed for this provider and league";
+    return (available?.feed ? "No current back odds" : "No feed for this provider and league") + mapped;
   }
 
   function statusPill(row) {
@@ -196,10 +197,15 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
   }
 
   function showEditor() {
-    const existing = directory.find(row => row.id === $("settings-book").value)?.value;
+    const editingId = $("settings-book").value;
+    const existing = directory.find(row => row.id === editingId)?.value;
     $("book-name").value = existing?.name ?? "";
     $("book-feed").value = existing?.feed ?? "";
     $("book-category").value = existing?.saved_category ?? "prospective";
+    const similarChoices = directory
+      .filter(row => row.id !== editingId && row.value.category !== "gubbed")
+      .map(row => [row.id, row.value.name]);
+    options("book-similar", similarChoices, "None (use own feed or manual)", existing?.related_to ?? "");
   }
 
   function openEditor(bookId = "") {
@@ -272,8 +278,9 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     const id = $("settings-book").value;
     const path = id ? "/api/books/" + encodeURIComponent(id) : "/api/books";
     const savedCategory = $("book-category").value;
+    const related_to = $("book-similar").value || null;
     await api(path, id ? "PUT" : "POST", {
-      name: $("book-name").value, feed: $("book-feed").value, category: savedCategory,
+      name: $("book-name").value, feed: $("book-feed").value, category: savedCategory, related_to,
     });
     await reload({ resetMatcher: true });
     await load();

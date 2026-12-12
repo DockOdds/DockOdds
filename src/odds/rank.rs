@@ -269,6 +269,8 @@ mod tests {
                 feed: sample_feed(),
             }],
             mapped_from: None,
+            reference_book: None,
+            has_task_filters: false,
             mode: Mode::Qualifying,
             stake: 10.0,
             stake_returned: false,

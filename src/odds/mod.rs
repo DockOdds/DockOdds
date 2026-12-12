@@ -60,6 +60,8 @@ struct Search {
     mapped_exchange: Option<&'static str>,
     targets: Vec<FeedTarget>,
     mapped_from: Option<String>,
+    reference_book: Option<String>,
+    has_task_filters: bool,
     mode: Mode,
     stake: f64,
     stake_returned: bool,
@@ -74,6 +76,7 @@ struct Placement {
     hours: u16,
     qualifying: Filters,
     freebet: Filters,
+    reference_book: Option<String>,
 }
 
 impl Default for Placement {
@@ -82,6 +85,7 @@ impl Default for Placement {
             hours: 168,
             qualifying: Filters::default(),
             freebet: Filters::default(),
+            reference_book: None,
         }
     }
 }
@@ -187,6 +191,7 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         placement.hours.clamp(1, 168)
     };
 
+    let has_task_filters = task_info.is_some();
     Ok(Search {
         book_id: book_id.clone(),
         bookmaker: book.name,
@@ -201,6 +206,8 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         mapped_exchange,
         targets,
         mapped_from,
+        reference_book: placement.reference_book,
+        has_task_filters,
         stake,
         stake_returned: mode == Mode::Freebet && stake_returned,
         deadline: task.as_ref().and_then(tasks::Details::deadline),
@@ -267,9 +274,14 @@ pub struct Board {
     matches: Vec<Match>,
 }
 
-fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Result<Board> {
+fn rank_targets(
+    db: &Connection,
+    search: &Search,
+    targets: &[FeedTarget],
+    now: DateTime<Utc>,
+) -> Result<Vec<Match>> {
     let mut matches = Vec::new();
-    for target in &search.targets {
+    for target in targets {
         if let Some(saved) = cache::load(db, search.source, &target.feed, now)? {
             matches.extend(rank::rank_for_league(
                 &saved,
@@ -281,6 +293,63 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         }
     }
     rank::sort_and_limit(&mut matches);
+    Ok(matches)
+}
+
+fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Result<Board> {
+    let mut mapped_from = search.mapped_from.clone();
+    let mut matches = rank_targets(db, search, &search.targets, now)?;
+    if matches.is_empty() && !search.has_task_filters && search.filters != Filters::default() {
+        let relaxed = Search {
+            filters: Filters::default(),
+            ..search.clone()
+        };
+        matches = rank_targets(db, &relaxed, &search.targets, now)?;
+    }
+
+    if matches.is_empty()
+        && !search.targets.is_empty()
+        && let Some(exchange) = search.resolved_exchange
+        && let Some(ref_id) = search
+            .reference_book
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != search.book_id)
+        && let Ok(ref_book) = books::active(db, ref_id)
+    {
+        let mut ref_targets = Vec::new();
+        for league in &search.leagues {
+            if let Some((feed, _)) =
+                Feed::resolve(db, search.source, league, ref_id, &ref_book, exchange)?
+            {
+                ref_targets.push(FeedTarget {
+                    league: league.clone(),
+                    feed,
+                });
+            }
+        }
+        if !ref_targets.is_empty() {
+            let ref_search = Search {
+                mapped_from: Some(ref_book.name.clone()),
+                ..search.clone()
+            };
+            let mut ref_matches = rank_targets(db, &ref_search, &ref_targets, now)?;
+            if ref_matches.is_empty()
+                && !ref_search.has_task_filters
+                && ref_search.filters != Filters::default()
+            {
+                let relaxed = Search {
+                    filters: Filters::default(),
+                    ..ref_search
+                };
+                ref_matches = rank_targets(db, &relaxed, &ref_targets, now)?;
+            }
+            if !ref_matches.is_empty() {
+                matches = ref_matches;
+                mapped_from = Some(ref_book.name);
+            }
+        }
+    }
 
     let deadline_passed = search
         .deadline
@@ -301,7 +370,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             Vec::new()
         };
     let similar_books = if let Some(exchange) = search.resolved_exchange
-        && search.targets.is_empty()
+        && (search.targets.is_empty() || matches.is_empty())
         && search.source != Source::Manual
         && !deadline_passed
     {
@@ -321,7 +390,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         exchange_linked: search.resolved_exchange.is_some(),
         mapped_exchange: search.mapped_exchange,
         feed_linked: !search.targets.is_empty(),
-        mapped_from: search.mapped_from.clone(),
+        mapped_from,
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
         deadline_passed,
         sport: search.sport.clone(),

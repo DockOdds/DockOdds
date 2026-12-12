@@ -1017,4 +1017,93 @@ mod tests {
         // Uses Smarkets 2% commission, not Betfair's 5%
         assert_eq!(mapped["matches"][0]["prices"]["commission"], 2.0);
     }
+
+    #[tokio::test]
+    async fn falls_back_to_reference_book_and_related_to_when_book_has_no_stored_odds() {
+        let password = "integration-test-password-refbook";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        for payload in [
+            json!({ "name": "Coral", "feed": "coral", "category": "good" }),
+            json!({ "name": "Midnite", "feed": "midnite", "category": "good" }),
+        ] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        let now = Utc::now();
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "settings",
+            "placement",
+            &json!({
+                "hours": 24,
+                "qualifying": { "min_back": 2.7, "max_back": 4.5 },
+                "freebet": { "min_back": 2.7, "max_back": 4.5 },
+                "reference_book": "coral"
+            }),
+        )
+        .unwrap();
+        store::put(
+            &db,
+            "odds",
+            "soccer_epl/coral/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [{
+                    "id": "fx-low",
+                    "home_team": "Arsenal",
+                    "away_team": "Chelsea",
+                    "commence_time": now + Duration::hours(6),
+                    "bookmakers": [
+                        {
+                            "key": "coral",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h",
+                                "last_update": now,
+                                "outcomes": [{ "name": "Arsenal", "price": 1.9, "last_update": now, "bet_limit": null }]
+                            }]
+                        },
+                        {
+                            "key": "smarkets",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h_lay",
+                                "last_update": now,
+                                "outcomes": [{ "name": "Arsenal", "price": 1.95, "last_update": now, "bet_limit": 50.0 }]
+                            }]
+                        }
+                    ]
+                }]
+            }),
+        )
+        .unwrap();
+
+        let board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "midnite", "sport": "football" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["mapped_from"], "Coral");
+        assert_eq!(board["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(board["matches"][0]["fixture"]["id"], "fx-low");
+        assert_eq!(board["matches"][0]["links"]["back"]["url"], "https://www.midnite.com/");
+    }
 }

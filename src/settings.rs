@@ -141,7 +141,7 @@ impl Default for Theme {
             usage_high: "#0f6b4a".into(),
             usage_mid: "#d97706".into(),
             usage_low: "#b4232c".into(),
-            usage_warn_pct: 20,
+            usage_warn_pct: 80,
             usage_smooth: true,
         }
     }

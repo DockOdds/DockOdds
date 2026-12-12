@@ -23,17 +23,11 @@ pub const DEFAULT_BOOKS: &[(&str, &str, &str)] = &[
     ("bet365", "Bet365", "bet365"),
     ("betfair", "Betfair Sportsbook", "betfair_sb_uk"),
     ("betfred", "Betfred", "betfred_uk"),
-    ("betmgm", "BetMGM", "betmgm"),
-    ("betvictor", "BetVictor", "betvictor"),
-    ("betway", "Betway", "betway"),
-    ("boylesports", "BoyleSports", "boylesports"),
     ("coral", "Coral", "coral"),
     ("ladbrokes", "Ladbrokes", "ladbrokes_uk"),
-    ("livescorebet", "LiveScore Bet", "livescorebet"),
     ("paddypower", "Paddy Power", "paddypower"),
     ("skybet", "Sky Bet", "skybet"),
     ("unibet", "Unibet", "unibet_uk"),
-    ("virginbet", "Virgin Bet", "virginbet"),
     ("williamhill", "William Hill", "williamhill"),
 ];
 
@@ -445,6 +439,7 @@ mod tests {
 
     #[test]
     fn seeds_main_bookies_as_prospective_with_none_on_good_list() {
+        assert_eq!(DEFAULT_BOOKS.len(), 10);
         for &(id, name, feed) in DEFAULT_BOOKS {
             assert_eq!(id, identity(name), "id must match identity for {name}");
             assert!(valid_feed(feed), "invalid feed for {name}");

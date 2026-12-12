@@ -32,23 +32,96 @@ const svgNs = "http://www.w3.org/2000/svg";
 const ringRadius = 15;
 const ringCircumference = 2 * Math.PI * ringRadius;
 const paneStorageKey = "dockodds.apiPaneOpen";
+const defaultTheme = {
+  banner_start: "#16392e",
+  banner_end: "#112d24",
+  banner_angle: 180,
+  accent: "#126149",
+  background: "#f2f5f3",
+  usage_high: "#0f6b4a",
+  usage_mid: "#d97706",
+  usage_low: "#b4232c",
+  usage_warn_pct: 20,
+  usage_smooth: true,
+};
 let apiPaneOpen = false;
 try {
   apiPaneOpen = window.localStorage.getItem(paneStorageKey) === "1";
 } catch {}
 
-function remainingStats(item) {
+function parseHex(hex) {
+  const clean = /^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex : "#0f6b4a";
+  return [
+    parseInt(clean.slice(1, 3), 16),
+    parseInt(clean.slice(3, 5), 16),
+    parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
+function toHex([r, g, b]) {
+  const part = value => Math.round(Math.min(255, Math.max(0, value))).toString(16).padStart(2, "0");
+  return "#" + part(r) + part(g) + part(b);
+}
+
+function darkenHex(hex, factor) {
+  const [r, g, b] = parseHex(hex);
+  return toHex([r * factor, g * factor, b * factor]);
+}
+
+function mixHex(a, b, t) {
+  const ca = parseHex(a);
+  const cb = parseHex(b);
+  const k = Math.min(1, Math.max(0, t));
+  return toHex([
+    ca[0] + (cb[0] - ca[0]) * k,
+    ca[1] + (cb[1] - ca[1]) * k,
+    ca[2] + (cb[2] - ca[2]) * k,
+  ]);
+}
+
+function activeTheme(settings) {
+  return { ...defaultTheme, ...(settings?.theme ?? {}) };
+}
+
+function applyTheme(raw, { reloadSheet = false } = {}) {
+  const theme = { ...defaultTheme, ...(raw ?? {}) };
+  const root = document.documentElement.style;
+  root.setProperty("--banner-start", theme.banner_start);
+  root.setProperty("--banner-end", theme.banner_end);
+  root.setProperty("--banner-angle", theme.banner_angle + "deg");
+  root.setProperty("--green", theme.accent);
+  root.setProperty("--green-hover", darkenHex(theme.accent, 0.8));
+  root.setProperty("--page-bg", theme.background);
+  root.setProperty("--usage-high", theme.usage_high);
+  root.setProperty("--usage-mid", theme.usage_mid);
+  root.setProperty("--usage-low", theme.usage_low);
+  if (reloadSheet) {
+    const link = $("theme-css");
+    if (link) link.href = "/theme.css?v=" + Date.now();
+  }
+}
+
+function gradientColorAt(ratio, theme) {
+  const warnRatio = Math.min(0.99, Math.max(0.01, (theme.usage_warn_pct ?? 20) / 100));
+  if (ratio <= warnRatio) {
+    return mixHex(theme.usage_low, theme.usage_mid, ratio / warnRatio);
+  }
+  return mixHex(theme.usage_mid, theme.usage_high, (ratio - warnRatio) / (1 - warnRatio));
+}
+
+function remainingStats(item, theme) {
   const appLeft = Math.max(0, (item.limit ?? 0) - (item.spent ?? 0));
   const left = item.remaining != null ? Math.min(item.remaining, appLeft) : appLeft;
   const ratio = item.limit > 0 ? Math.min(1, Math.max(0, left / item.limit)) : 0;
   const pct = Math.round(ratio * 100);
+  const warnRatio = (theme?.usage_warn_pct ?? 20) / 100;
   const low = left === 0;
-  const warn = !low && (ratio <= 0.2 || left <= 10);
+  const warn = !low && (ratio <= warnRatio || left <= 10);
   const tone = low ? "api-tone-low" : warn ? "api-tone-warn" : "";
   return { left, ratio, pct, tone };
 }
 
-function usageLeftRing(left, ratio) {
+function usageLeftRing(provider, left, ratio, theme) {
   const visibleRatio = left > 0 ? Math.max(ratio, 0.03) : 0;
   const offset = ringCircumference * (1 - visibleRatio);
 
@@ -57,6 +130,31 @@ function usageLeftRing(left, ratio) {
 
   const svg = document.createElementNS(svgNs, "svg");
   svg.setAttribute("viewBox", "0 0 36 36");
+
+  let stroke = null;
+  if (theme.usage_smooth) {
+    const gradId = "api-grad-" + provider;
+    const defs = document.createElementNS(svgNs, "defs");
+    const grad = document.createElementNS(svgNs, "linearGradient");
+    grad.setAttribute("id", gradId);
+    grad.setAttribute("x1", "0%");
+    grad.setAttribute("y1", "0%");
+    grad.setAttribute("x2", "100%");
+    grad.setAttribute("y2", "100%");
+
+    const startColor = gradientColorAt(Math.max(0, ratio * 0.45), theme);
+    const endColor = gradientColorAt(ratio, theme);
+    const stop1 = document.createElementNS(svgNs, "stop");
+    stop1.setAttribute("offset", "0%");
+    stop1.setAttribute("stop-color", startColor);
+    const stop2 = document.createElementNS(svgNs, "stop");
+    stop2.setAttribute("offset", "100%");
+    stop2.setAttribute("stop-color", endColor);
+    grad.append(stop1, stop2);
+    defs.append(grad);
+    svg.append(defs);
+    stroke = "url(#" + gradId + ")";
+  }
 
   const track = document.createElementNS(svgNs, "circle");
   track.setAttribute("class", "api-ring-track");
@@ -71,6 +169,7 @@ function usageLeftRing(left, ratio) {
   fill.setAttribute("r", String(ringRadius));
   fill.setAttribute("stroke-dasharray", ringCircumference.toFixed(2));
   fill.setAttribute("stroke-dashoffset", offset.toFixed(2));
+  if (stroke) fill.setAttribute("stroke", stroke);
 
   svg.append(track, fill);
 
@@ -109,8 +208,9 @@ function renderApiUsage(settings) {
     return;
   }
 
+  const theme = activeTheme(settings);
   const primary = items.find(item => item.active) ?? items[0];
-  const primaryStats = remainingStats(primary);
+  const primaryStats = remainingStats(primary, theme);
   const primaryName = providerName(primary.provider) ?? primary.provider;
   toggle.className = ["api-pct-btn", primaryStats.tone].filter(Boolean).join(" ");
   toggle.replaceChildren(element("span", null, "api-dot"), document.createTextNode(primaryStats.pct + "%"));
@@ -119,12 +219,12 @@ function renderApiUsage(settings) {
   host.hidden = false;
 
   list.replaceChildren(...items.map(item => {
-    const { left, ratio, pct, tone } = remainingStats(item);
+    const { left, ratio, pct, tone } = remainingStats(item, theme);
     const fullName = providerName(item.provider) ?? item.provider;
     const classes = ["api-pane-item", item.active ? "api-pane-active" : "", tone].filter(Boolean);
     const card = element("div", null, classes.join(" "));
 
-    const ring = usageLeftRing(left, ratio);
+    const ring = usageLeftRing(item.provider, left, ratio, theme);
     const meta = element("div", null, "api-pane-meta");
     const title = element("div", null, "api-pane-title");
     title.append(element("span", fullName));
@@ -178,7 +278,15 @@ const renderTasks = setupTasks({
     window.scrollTo(0, 0);
   },
 });
-const settingsView = setupSettings(reload);
+const settingsView = setupSettings(reload, {
+  onThemePreview(theme) {
+    applyTheme(theme);
+    if (workspace) renderApiUsage({ ...workspace.settings, theme });
+  },
+  onThemeSaved(theme) {
+    applyTheme(theme, { reloadSheet: true });
+  },
+});
 
 async function reload({ resetMatcher = false } = {}) {
   const [books, tasks, settings, maintenance] = await Promise.all([
@@ -186,6 +294,7 @@ async function reload({ resetMatcher = false } = {}) {
   ]);
   const first = !workspace;
   workspace = { books, tasks, settings, maintenance };
+  applyTheme(settings.theme);
   renderApiUsage(settings);
   bookies.configure(workspace);
   renderTasks(workspace);

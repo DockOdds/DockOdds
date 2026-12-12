@@ -2,7 +2,11 @@
   color-scheme: light;
   font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   color: #14241f;
-  background: #f2f5f3;
+  --page-bg: #f2f5f3;
+  background: var(--page-bg);
+  --banner-start: #16392e;
+  --banner-end: #112d24;
+  --banner-angle: 180deg;
   --ink: #14241f;
   --muted: #51635c;
   --line: #d6e0da;
@@ -19,6 +23,9 @@
   --negative-bg: #fdeced;
   --warn: #8f5400;
   --warn-bg: #fef5e2;
+  --usage-high: #0f6b4a;
+  --usage-mid: #d97706;
+  --usage-low: #b4232c;
   --shadow: 0 1px 2px rgba(16, 42, 34, 0.05), 0 6px 18px rgba(16, 42, 34, 0.04);
   --radius: 14px;
 }
@@ -40,7 +47,7 @@ button, select, summary { cursor: pointer; }
   position: sticky;
   top: 0;
   z-index: 20;
-  background: linear-gradient(180deg, #16392e 0%, #112d24 100%);
+  background: linear-gradient(var(--banner-angle), var(--banner-start) 0%, var(--banner-end) 100%);
   color: #fff;
   box-shadow: 0 2px 10px rgba(12, 31, 25, 0.16);
 }
@@ -76,7 +83,7 @@ nav a {
   transition: background .14s ease, color .14s ease;
 }
 nav a:hover { background: rgba(255, 255, 255, 0.11); color: #fff; }
-nav a[aria-current] { background: #265a49; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+nav a[aria-current] { background: rgba(255, 255, 255, 0.18); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
 .nav-badge {
   display: inline-flex;
   align-items: center;
@@ -85,7 +92,7 @@ nav a[aria-current] { background: #265a49; color: #fff; box-shadow: inset 0 0 0 
   height: 1.25rem;
   padding: 0 .36rem;
   border-radius: 999px;
-  background: #2f8b6c;
+  background: var(--green);
   color: #fff;
   font-size: .74rem;
   font-weight: 700;
@@ -139,11 +146,12 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
   width: .42rem;
   height: .42rem;
   border-radius: 999px;
-  background: #6ee7b7;
+  background: var(--usage-high);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.45);
   flex: 0 0 auto;
 }
-.api-tone-warn .api-dot { background: #fbbf24; }
-.api-tone-low .api-dot { background: #f87171; }
+.api-tone-warn .api-dot { background: var(--usage-mid); }
+.api-tone-low .api-dot { background: var(--usage-low); }
 
 /* Hideable API usage side pane */
 .api-pane {
@@ -234,12 +242,12 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
   stroke: #dce6e0;
 }
 .api-ring-fill {
-  stroke: var(--positive);
+  stroke: var(--usage-high);
   stroke-linecap: round;
   transition: stroke-dashoffset .25s ease;
 }
-.api-tone-warn .api-ring-fill { stroke: #d97706; }
-.api-tone-low .api-ring-fill { stroke: var(--negative); }
+.api-tone-warn .api-ring-fill { stroke: var(--usage-mid); }
+.api-tone-low .api-ring-fill { stroke: var(--usage-low); }
 .api-ring-num {
   position: absolute;
   font-size: .78rem;
@@ -734,9 +742,9 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   margin-bottom: .7rem;
 }
 .api-usage-meter::-webkit-meter-bar { border: 0; background: #e3ece6; border-radius: 999px; }
-.api-usage-meter::-webkit-meter-optimum-value { background: var(--positive); border-radius: 999px; }
-.api-usage-meter::-webkit-meter-suboptimum-value { background: #d97706; border-radius: 999px; }
-.api-usage-meter::-webkit-meter-even-less-good-value { background: var(--negative); border-radius: 999px; }
+.api-usage-meter::-webkit-meter-optimum-value { background: var(--usage-high); border-radius: 999px; }
+.api-usage-meter::-webkit-meter-suboptimum-value { background: var(--usage-mid); border-radius: 999px; }
+.api-usage-meter::-webkit-meter-even-less-good-value { background: var(--usage-low); border-radius: 999px; }
 .api-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -752,6 +760,34 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   color: var(--ink);
 }
 .expected-callout { font-size: 1.4rem; font-weight: 740; margin: .45rem 0 .2rem; }
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem .85rem;
+}
+.color-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.color-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .42rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: var(--surface-subtle);
+  font-size: .83rem;
+  font-weight: 600;
+}
+.color-field input[type="color"] {
+  width: 2.1rem;
+  height: 1.75rem;
+  min-height: 0;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: .42rem;
+  background: var(--surface);
+  cursor: pointer;
+}
 #settings-expected-meta:empty { display: none; }
 .sports-list { max-height: 22rem; overflow-y: auto; }
 .sport-row { align-items: flex-start; }

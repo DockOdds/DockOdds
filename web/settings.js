@@ -2,13 +2,45 @@ import { $, api, badge, button, dateTime, element, notice, number, providerName,
 
 const apiProviders = ["the_odds_api", "oddspapi"];
 const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const themePresets = {
+  forest: {
+    banner_start: "#16392e", banner_end: "#112d24", banner_angle: 180,
+    accent: "#126149", background: "#f2f5f3",
+    usage_high: "#0f6b4a", usage_mid: "#d97706", usage_low: "#b4232c",
+    usage_warn_pct: 20, usage_smooth: true,
+  },
+  ocean: {
+    banner_start: "#0f2e4d", banner_end: "#0a1f36", banner_angle: 165,
+    accent: "#1565c0", background: "#f1f5f9",
+    usage_high: "#0ea5e9", usage_mid: "#f59e0b", usage_low: "#ef4444",
+    usage_warn_pct: 20, usage_smooth: true,
+  },
+  slate: {
+    banner_start: "#1f2937", banner_end: "#111827", banner_angle: 180,
+    accent: "#374151", background: "#f3f4f6",
+    usage_high: "#10b981", usage_mid: "#f59e0b", usage_low: "#ef4444",
+    usage_warn_pct: 20, usage_smooth: true,
+  },
+  plum: {
+    banner_start: "#3b1647", banner_end: "#240d2e", banner_angle: 150,
+    accent: "#7c3aed", background: "#f6f3fa",
+    usage_high: "#10b981", usage_mid: "#f59e0b", usage_low: "#e11d48",
+    usage_warn_pct: 20, usage_smooth: true,
+  },
+  sunset: {
+    banner_start: "#4a1d1f", banner_end: "#2b1114", banner_angle: 140,
+    accent: "#b45309", background: "#faf5f2",
+    usage_high: "#16a34a", usage_mid: "#ea580c", usage_low: "#dc2626",
+    usage_warn_pct: 20, usage_smooth: true,
+  },
+};
 
 function formatResetDate(isoDate) {
   if (!isoDate) return "1st of next month";
   return resetDateFmt.format(new Date(isoDate + "T00:00:00Z"));
 }
 
-export function setupSettings(reload) {
+export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
   let workspace;
 
   $("exchange").addEventListener("change", () => {
@@ -173,6 +205,59 @@ export function setupSettings(reload) {
     notice("sports-status", "Sports list reset to defaults.", "success");
   }));
 
+  function readThemeForm() {
+    return {
+      banner_start: $("theme-banner-start").value,
+      banner_end: $("theme-banner-end").value,
+      banner_angle: Math.trunc(number("theme-banner-angle") ?? 180),
+      accent: $("theme-accent").value,
+      background: $("theme-background").value,
+      usage_high: $("theme-usage-high").value,
+      usage_mid: $("theme-usage-mid").value,
+      usage_low: $("theme-usage-low").value,
+      usage_warn_pct: Math.trunc(number("theme-usage-warn-pct") ?? 20),
+      usage_smooth: $("theme-usage-smooth").checked,
+    };
+  }
+
+  function showTheme(raw) {
+    const theme = { ...themePresets.forest, ...(raw ?? {}) };
+    $("theme-banner-start").value = theme.banner_start;
+    $("theme-banner-end").value = theme.banner_end;
+    $("theme-banner-angle").value = theme.banner_angle;
+    $("theme-accent").value = theme.accent;
+    $("theme-background").value = theme.background;
+    $("theme-usage-high").value = theme.usage_high;
+    $("theme-usage-mid").value = theme.usage_mid;
+    $("theme-usage-low").value = theme.usage_low;
+    $("theme-usage-warn-pct").value = theme.usage_warn_pct;
+    $("theme-usage-smooth").checked = Boolean(theme.usage_smooth);
+  }
+
+  $("theme-form").addEventListener("input", () => {
+    if (onThemePreview) onThemePreview(readThemeForm());
+  });
+  $("theme-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-preset]");
+    const preset = chip && themePresets[chip.dataset.preset];
+    if (!preset) return;
+    showTheme(preset);
+    if (onThemePreview) onThemePreview(preset);
+    notice("theme-status", "Previewing " + chip.textContent + " preset — click Save colours to keep it.", "info");
+  });
+  submit("theme-form", "theme-status", async () => {
+    const saved = await api("/api/settings/theme", "PUT", readThemeForm());
+    if (onThemeSaved) onThemeSaved(saved);
+    await reload({ resetMatcher: false });
+    notice("theme-status", "Colours saved.", "success");
+  });
+  $("reset-theme").addEventListener("click", () => run($("reset-theme"), "theme-status", async () => {
+    const saved = await api("/api/settings/theme/reset", "POST");
+    if (onThemeSaved) onThemeSaved(saved);
+    await reload({ resetMatcher: false });
+    notice("theme-status", "Colours reset to defaults.", "success");
+  }));
+
   function showApiUsage(settings) {
     const list = $("settings-api-usage");
     if (!list || !settings) return;
@@ -243,6 +328,7 @@ export function setupSettings(reload) {
       $("commission").value = value.commission;
       $("linked-blocks").checked = value.share_linked_blocks;
       showKey();
+      showTheme(data.settings.theme);
       showApiUsage(data.settings);
       showMaintenance(data.maintenance);
       showSports(data.settings.sports);

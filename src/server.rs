@@ -90,6 +90,8 @@ pub fn routes(app: Shared) -> Router {
         )
         .route("/api/settings/sports", put(settings::save_sports))
         .route("/api/settings/sports/reset", post(settings::reset_sports))
+        .route("/api/settings/theme", put(settings::save_theme))
+        .route("/api/settings/theme/reset", post(settings::reset_theme))
         .route(
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
@@ -105,6 +107,7 @@ pub fn routes(app: Shared) -> Router {
 
     Router::new()
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/theme.css", get(settings::theme_css))
         .route("/api/login", post(crate::auth::login))
         .merge(crate::web::routes())
         .merge(private)
@@ -1206,5 +1209,93 @@ mod tests {
         let usage = single["api_usage"].as_array().unwrap();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0]["provider"], "the_odds_api");
+    }
+
+    #[tokio::test]
+    async fn settings_saves_validates_and_serves_theme_css() {
+        let password = "theme-settings-test-password";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let default_css = client
+            .get(format!("{}/theme.css", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(default_css.status(), StatusCode::OK);
+        assert!(
+            default_css
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("text/css")
+        );
+        let default_body = default_css.text().await.unwrap();
+        assert!(default_body.contains("--banner-start:#16392e;"));
+
+        let bad = client
+            .put(format!("{}/api/settings/theme", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "banner_start": "red; body{display:none}" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        let saved: Value = client
+            .put(format!("{}/api/settings/theme", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "banner_start": "#0F2E4D",
+                "banner_end": "#0A1F36",
+                "banner_angle": 135,
+                "accent": "#1565C0",
+                "background": "#F1F5F9",
+                "usage_high": "#0EA5E9",
+                "usage_mid": "#F59E0B",
+                "usage_low": "#EF4444",
+                "usage_warn_pct": 25,
+                "usage_smooth": false
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved["banner_start"], "#0f2e4d");
+        assert_eq!(saved["banner_angle"], 135);
+        assert_eq!(saved["usage_warn_pct"], 25);
+        assert_eq!(saved["usage_smooth"], false);
+
+        let updated_css = client
+            .get(format!("{}/theme.css", server.base))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(updated_css.contains("--banner-start:#0f2e4d;"));
+        assert!(updated_css.contains("--banner-angle:135deg;"));
+        assert!(updated_css.contains("--usage-high:#0ea5e9;"));
+
+        let reset: Value = client
+            .post(format!("{}/api/settings/theme/reset", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(reset["banner_start"], "#16392e");
+        assert_eq!(reset["usage_smooth"], true);
     }
 }

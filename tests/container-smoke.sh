@@ -66,6 +66,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="nav-api-toggle"'* ]]
 [[ $(curl -fsS "$base/") == *'id="api-pane"'* ]]
 [[ $(curl -fsS "$base/") == *'id="settings-api-usage"'* ]]
+[[ $(curl -fsS "$base/") == *'id="theme-form"'* ]]
+[[ $(curl -fsS "$base/theme.css") == *'--banner-start:#16392e;'* ]]
 [[ $(curl -fsS "$base/") == *'<button class="primary" id="compare">Search matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'id="settlement-quick"'* ]]
@@ -228,6 +230,10 @@ request "$base/api/ledger" | jq -e '.realised_pence == 596' >/dev/null
 request -X PUT -d '{"matched_exchange":"betfair_ex_uk"}' "$base/api/settings/matched-exchange" >/dev/null
 request "$base/api/settings" | jq -e '.value.matched_exchange == "betfair_ex_uk"' >/dev/null
 request -X PUT -d '{"matched_exchange":null}' "$base/api/settings/matched-exchange" >/dev/null
+request -X PUT -d '{"banner_start":"#0f2e4d","banner_end":"#0a1f36","banner_angle":135,"accent":"#1565c0","background":"#f1f5f9","usage_high":"#0ea5e9","usage_mid":"#f59e0b","usage_low":"#ef4444","usage_warn_pct":25,"usage_smooth":true}' "$base/api/settings/theme" >/dev/null
+[[ $(curl -fsS "$base/theme.css") == *'--banner-start:#0f2e4d;'* ]]
+request -X POST "$base/api/settings/theme/reset" >/dev/null
+[[ $(curl -fsS "$base/theme.css") == *'--banner-start:#16392e;'* ]]
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

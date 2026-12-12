@@ -4,7 +4,7 @@ import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, dateTime, element, notice, providerName, run, submit } from "./ui.js";
+import { $, api, badge, dateTime, element, notice, providerName, run, submit } from "./ui.js";
 
 const pages = ["summaries", "bookies", "matches", "tasks", "history", "settings"];
 let workspace;
@@ -28,14 +28,28 @@ async function switchExchange(exchange) {
 }
 
 const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const shortProvider = { the_odds_api: "Odds API", oddspapi: "OddsPapi" };
 const svgNs = "http://www.w3.org/2000/svg";
 const ringRadius = 15;
 const ringCircumference = 2 * Math.PI * ringRadius;
+const paneStorageKey = "dockodds.apiPaneOpen";
+let apiPaneOpen = false;
+try {
+  apiPaneOpen = window.localStorage.getItem(paneStorageKey) === "1";
+} catch {}
 
-function usageRing(spent, limit) {
-  const ratio = limit > 0 ? Math.min(1, Math.max(0, spent / limit)) : (spent > 0 ? 1 : 0);
-  const visibleRatio = spent > 0 ? Math.max(ratio, 0.03) : 0;
+function remainingStats(item) {
+  const appLeft = Math.max(0, (item.limit ?? 0) - (item.spent ?? 0));
+  const left = item.remaining != null ? Math.min(item.remaining, appLeft) : appLeft;
+  const ratio = item.limit > 0 ? Math.min(1, Math.max(0, left / item.limit)) : 0;
+  const pct = Math.round(ratio * 100);
+  const low = left === 0;
+  const warn = !low && (ratio <= 0.2 || left <= 10);
+  const tone = low ? "api-tone-low" : warn ? "api-tone-warn" : "";
+  return { left, ratio, pct, tone };
+}
+
+function usageLeftRing(left, ratio) {
+  const visibleRatio = left > 0 ? Math.max(ratio, 0.03) : 0;
   const offset = ringCircumference * (1 - visibleRatio);
 
   const wrap = element("span", null, "api-ring");
@@ -60,60 +74,80 @@ function usageRing(spent, limit) {
 
   svg.append(track, fill);
 
-  const text = String(spent);
+  const text = String(left);
   const numClass = text.length >= 4 ? "api-ring-num api-ring-num-sm" : "api-ring-num";
   wrap.append(svg, element("span", text, numClass));
-  return { wrap, pct: Math.round(ratio * 100) };
+  return wrap;
+}
+
+function syncApiPane(hasItems) {
+  const open = hasItems && apiPaneOpen;
+  $("api-pane").hidden = !open;
+  $("nav-api-toggle").setAttribute("aria-expanded", String(open));
+}
+
+function setApiPaneOpen(open) {
+  apiPaneOpen = Boolean(open);
+  try {
+    window.localStorage.setItem(paneStorageKey, apiPaneOpen ? "1" : "0");
+  } catch {}
+  const hasItems = Boolean(workspace?.settings?.api_usage?.length);
+  syncApiPane(hasItems);
 }
 
 function renderApiUsage(settings) {
   const host = $("nav-api-usage");
-  if (!host) return;
+  const toggle = $("nav-api-toggle");
+  const list = $("api-pane-list");
+  if (!host || !toggle || !list) return;
   const items = settings?.api_usage ?? [];
   if (!items.length) {
     host.hidden = true;
-    host.replaceChildren();
+    toggle.replaceChildren();
+    list.replaceChildren();
+    syncApiPane(false);
     return;
   }
-  host.replaceChildren(...items.map(item => {
-    const low = item.spent >= item.limit || item.remaining === 0;
-    const warn = !low && (
-      (item.limit > 0 && item.spent / item.limit >= 0.8) ||
-      (item.remaining != null && item.remaining <= 10)
-    );
-    const classes = ["api-pill"];
-    if (item.active) classes.push("api-pill-active");
-    if (low) classes.push("api-pill-low");
-    else if (warn) classes.push("api-pill-warn");
 
-    const pill = element("a", null, classes.join(" "));
-    pill.href = "#settings";
+  const primary = items.find(item => item.active) ?? items[0];
+  const primaryStats = remainingStats(primary);
+  const primaryName = providerName(primary.provider) ?? primary.provider;
+  toggle.className = ["api-pct-btn", primaryStats.tone].filter(Boolean).join(" ");
+  toggle.replaceChildren(element("span", null, "api-dot"), document.createTextNode(primaryStats.pct + "%"));
+  toggle.title = primaryName + ": " + primaryStats.left + " left (" + primaryStats.pct + "%) · Click to show or hide API usage";
+  toggle.setAttribute("aria-label", primaryName + " usage left: " + primaryStats.pct + "%. Toggle API usage pane.");
+  host.hidden = false;
 
-    const label = shortProvider[item.provider] ?? providerName(item.provider) ?? item.provider;
-    const { wrap, pct } = usageRing(item.spent, item.limit);
-    pill.append(wrap, element("span", label, "api-label"));
+  list.replaceChildren(...items.map(item => {
+    const { left, ratio, pct, tone } = remainingStats(item);
+    const fullName = providerName(item.provider) ?? item.provider;
+    const classes = ["api-pane-item", item.active ? "api-pane-active" : "", tone].filter(Boolean);
+    const card = element("div", null, classes.join(" "));
 
-    const fullName = providerName(item.provider) ?? label;
+    const ring = usageLeftRing(left, ratio);
+    const meta = element("div", null, "api-pane-meta");
+    const title = element("div", null, "api-pane-title");
+    title.append(element("span", fullName));
+    if (item.active) title.append(badge("Default", "good"));
+
+    const sub = element("div", pct + "% left · " + item.spent + "/" + item.limit + " used", "api-pane-sub");
+    meta.append(title, sub);
+    card.append(ring, meta);
+
     const parts = [
-      fullName + (item.active ? " (active)" : ""),
-      item.spent + " of " + item.limit + " used (" + pct + "%)",
+      fullName + (item.active ? " (default)" : ""),
+      left + " left (" + pct + "%)",
+      item.spent + " of " + item.limit + " used this month",
     ];
-    if (item.remaining != null) {
-      parts.push(
-        "Provider balance: " + item.remaining + " remaining" +
-        (item.checked_at ? " (checked " + dateTime(item.checked_at) + ")" : "")
-      );
-    } else {
-      parts.push("Provider balance not checked yet this month");
-    }
+    if (item.checked_at) parts.push("Checked " + dateTime(item.checked_at));
     if (item.resets_on) {
       parts.push("Quota refreshes " + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z")));
     }
-    pill.title = parts.join(" · ");
-    pill.setAttribute("aria-label", fullName + ": " + item.spent + " of " + item.limit + " used (" + pct + "%)");
-    return pill;
+    card.title = parts.join(" · ");
+    return card;
   }));
-  host.hidden = false;
+
+  syncApiPane(true);
 }
 
 async function refreshUsage() {
@@ -176,7 +210,9 @@ function showSignIn() {
   $("workspace").hidden = true;
   $("nav").hidden = true;
   $("nav-api-usage").hidden = true;
-  $("nav-api-usage").replaceChildren();
+  $("nav-api-toggle").replaceChildren();
+  $("api-pane-list").replaceChildren();
+  $("api-pane").hidden = true;
   $("logout").hidden = true;
   $("password").value = "";
 }
@@ -199,6 +235,14 @@ async function showPage() {
 
 window.addEventListener("hashchange", showPage);
 window.addEventListener("session-expired", showSignIn);
+$("nav-api-toggle").addEventListener("click", () => setApiPaneOpen(!apiPaneOpen));
+$("api-pane-close").addEventListener("click", () => setApiPaneOpen(false));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("api-pane").hidden) setApiPaneOpen(false);
+});
+$("api-pane").querySelector(".api-pane-link").addEventListener("click", () => {
+  if (window.innerWidth <= 820) setApiPaneOpen(false);
+});
 submit("login-form", "login-status", async () => {
   await api("/api/login", "POST", { password: $("password").value });
   $("password").value = "";

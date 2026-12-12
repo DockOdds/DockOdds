@@ -9,7 +9,7 @@ const categoryMeta = {
   prospective: ["Prospective", "warn"],
 };
 
-export function setupBookies({ reload, openMatcher }) {
+export function setupBookies({ reload, switchExchange, openMatcher }) {
   let workspace;
   let coverage;
   let directory = [];
@@ -30,6 +30,7 @@ export function setupBookies({ reload, openMatcher }) {
     workspace = data;
     const current = league() || "soccer_epl";
     options("bookies-league", data.settings.leagues, "Choose a league", current);
+    $("bookies-exchange").value = data.settings.value.exchange;
   }
 
   async function load() {
@@ -245,6 +246,10 @@ export function setupBookies({ reload, openMatcher }) {
     if (tab) chooseCategory(tab.dataset.category);
   });
   $("bookies-league").addEventListener("change", load);
+  $("bookies-exchange").addEventListener("change", () => run($("bookies-exchange"), "bookies-status", async () => {
+    await switchExchange($("bookies-exchange").value);
+    await load();
+  }));
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
   $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));

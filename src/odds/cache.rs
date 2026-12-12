@@ -18,6 +18,8 @@ pub struct Outcome {
     pub price: f64,
     pub last_update: Option<DateTime<Utc>>,
     pub bet_limit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -25,6 +27,8 @@ pub struct Market {
     pub key: String,
     pub last_update: Option<DateTime<Utc>>,
     pub outcomes: Vec<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -32,6 +36,8 @@ pub struct Firm {
     pub key: String,
     pub last_update: Option<DateTime<Utc>>,
     pub markets: Vec<Market>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

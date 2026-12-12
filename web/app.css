@@ -471,6 +471,30 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   border-top: 1px solid var(--line);
 }
 .calc-meta strong { color: var(--ink); }
+.calc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: .85rem;
+}
+.calc-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  flex: 1 1 10rem;
+  min-height: 2.2rem;
+  padding: .4rem .75rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: .52rem;
+  color: var(--green);
+  font-size: .88rem;
+  font-weight: 620;
+  text-decoration: none;
+  transition: background .14s ease, border-color .14s ease;
+}
+.calc-link:hover { background: var(--wash); border-color: var(--green); }
 .log { display: grid; gap: .7rem; justify-items: stretch; }
 .after-actions { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .7rem; }
 .inline-link { color: var(--green); font-weight: 620; text-decoration: none; font-size: .9rem; }

@@ -55,9 +55,11 @@ fn event(row: &Value, venue: &str, mapped: &str, lay: bool) -> Option<Event> {
         bookmakers: vec![Firm {
             key: mapped.into(),
             last_update: None,
+            link: None,
             markets: vec![Market {
                 key: if lay { "h2h_lay" } else { "h2h" }.into(),
                 last_update: None,
+                link: None,
                 outcomes,
             }],
         }],
@@ -79,6 +81,7 @@ fn quote(player: &Value, name: &str, lay: bool) -> Option<Outcome> {
         price,
         last_update,
         bet_limit,
+        link: None,
     })
 }
 

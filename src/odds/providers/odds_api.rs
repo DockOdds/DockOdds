@@ -42,6 +42,7 @@ pub async fn fetch(
         ("markets", "h2h"),
         ("oddsFormat", "decimal"),
         ("includeBetLimits", "true"),
+        ("includeLinks", "true"),
     ];
     if next_3_days {
         query.push(("commenceTimeFrom", from.as_str()));

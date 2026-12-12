@@ -73,6 +73,7 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="sports-list"'* ]]
 [[ $(curl -fsS "$base/") == *'id="matched-exchange"'* ]]
 [[ $(curl -fsS "$base/") == *'id="match-exchange-similar"'* ]]
+[[ $(curl -fsS "$base/") == *'id="calculator-links"'* ]]
 [[ $(curl -fsS "$base/") == *'id="auto-log-profit"'* ]]
 [[ $(curl -fsS "$base/") == *'id="profit-strategy"'* ]]
 [[ $(curl -fsS "$base/") != *'id="calculate"'* ]]
@@ -126,7 +127,7 @@ pick() {
 request -d "$(pick old)" "$base/api/matches/select" |
     jq -e '.status == "expired" and .prices == null' >/dev/null
 match=$(request -d "$(pick ready)" "$base/api/matches/select")
-jq -e '.status == "ready" and .available == 25 and .prices.back == 3.1' <<< "$match" >/dev/null
+jq -e '.status == "ready" and .available == 25 and .prices.back == 3.1 and (.links.back.url | startswith("https://")) and (.links.lay.url | startswith("https://"))' <<< "$match" >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
     jq -e '.matches[] | select(.fixture.id == "unknown" and .status == "check_liquidity" and .prices == null)' >/dev/null
 

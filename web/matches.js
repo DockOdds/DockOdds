@@ -25,6 +25,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     scope,
     settings: () => workspace.settings.value,
     logging: () => workspace?.maintenance?.config,
+    bookInfo: id => workspace?.books.find(row => row.id === id) ?? null,
     onLogged,
   });
 

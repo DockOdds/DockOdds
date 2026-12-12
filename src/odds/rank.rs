@@ -10,6 +10,7 @@ use crate::{
 use super::{
     Search,
     cache::{Event, Feed, Firm, Market, Outcome, Saved},
+    links::{self, MatchLinks},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -30,6 +31,7 @@ pub struct Match {
     pub available: Option<f64>,
     pub prices: Option<Prices>,
     pub result: Option<Calculation>,
+    pub links: MatchLinks,
 }
 
 pub fn rank_for_league(
@@ -147,6 +149,24 @@ fn matches_for_event(
             }
             let times = quote_time(outcome, back).zip(quote_time(opposite, lay));
             let status = quote_status(saved, times, available, now);
+            let links = MatchLinks {
+                back: links::resolve_back(
+                    &search.book_id,
+                    &search.bookmaker,
+                    &feed.back,
+                    search.mapped_from.is_some(),
+                    outcome.link.as_deref(),
+                    back.1.link.as_deref(),
+                    back.0.link.as_deref(),
+                ),
+                lay: Some(links::resolve_lay(
+                    search.settings.exchange,
+                    search.mapped_exchange.is_some(),
+                    opposite.link.as_deref(),
+                    lay.1.link.as_deref(),
+                    lay.0.link.as_deref(),
+                )),
+            };
             Some(Match {
                 fixture: Fixture {
                     id: event.id.clone(),
@@ -159,6 +179,7 @@ fn matches_for_event(
                 available,
                 prices: (status == Status::Ready).then_some(prices),
                 result: (status == Status::Ready).then_some(result),
+                links,
             })
         })
         .collect()
@@ -274,28 +295,34 @@ mod tests {
                 Firm {
                     key: "coral".into(),
                     last_update: updated,
+                    link: None,
                     markets: vec![Market {
                         key: "h2h".into(),
                         last_update: updated,
+                        link: None,
                         outcomes: vec![Outcome {
                             name: "Home".into(),
                             price: back,
                             last_update: updated,
                             bet_limit: None,
+                            link: None,
                         }],
                     }],
                 },
                 Firm {
                     key: "smarkets".into(),
                     last_update: updated,
+                    link: None,
                     markets: vec![Market {
                         key: "h2h_lay".into(),
                         last_update: updated,
+                        link: None,
                         outcomes: vec![Outcome {
                             name: "Home".into(),
                             price: lay,
                             last_update: updated,
                             bet_limit: limit,
+                            link: None,
                         }],
                     }],
                 },

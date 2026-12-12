@@ -106,6 +106,46 @@ fn check_league(league: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SimilarBook {
+    pub id: String,
+    pub name: String,
+    pub fixtures: usize,
+}
+
+pub fn similar_candidates(
+    db: &Connection,
+    source: Source,
+    exchange: Exchange,
+    league: &str,
+    book_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Vec<SimilarBook>> {
+    let mut candidates = Vec::new();
+    for row in books::visible(db)? {
+        if row.id == book_id {
+            continue;
+        }
+        if books::check_link_cycle(db, book_id, Some(&row.id)).is_err() {
+            continue;
+        }
+        let (_, fixtures) = available(db, source, exchange, league, &row.id, &row.value, now)?;
+        if fixtures > 0 {
+            candidates.push(SimilarBook {
+                id: row.id,
+                name: row.value.name,
+                fixtures,
+            });
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.fixtures
+            .cmp(&a.fixtures)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(candidates)
+}
+
 fn available(
     db: &Connection,
     source: Source,

@@ -35,6 +35,7 @@ pub struct Scope {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Search {
+    book_id: String,
     bookmaker: String,
     league: String,
     settings: Settings,
@@ -117,6 +118,7 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         None => (None, None),
     };
     Ok(Search {
+        book_id: book_id.clone(),
         bookmaker: book.name,
         league: league.clone(),
         source,
@@ -181,6 +183,7 @@ pub struct Board {
     mapped_from: Option<String>,
     provider_configured: bool,
     deadline_passed: bool,
+    similar_books: Vec<availability::SimilarBook>,
     matches: Vec<Match>,
 }
 
@@ -190,14 +193,29 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             .map_or_else(Vec::new, |saved| rank::rank(&saved, search, feed, now)),
         None => Vec::new(),
     };
+    let deadline_passed = search
+        .deadline
+        .is_some_and(|due| due < now.with_timezone(&London).date_naive());
+    let similar_books =
+        if search.feed.is_none() && search.source != Source::Manual && !deadline_passed {
+            availability::similar_candidates(
+                db,
+                search.source,
+                search.settings.exchange,
+                &search.league,
+                &search.book_id,
+                now,
+            )?
+        } else {
+            Vec::new()
+        };
     Ok(Board {
         provider: search.source,
         feed_linked: search.feed.is_some(),
         mapped_from: search.mapped_from.clone(),
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
-        deadline_passed: search
-            .deadline
-            .is_some_and(|due| due < now.with_timezone(&London).date_naive()),
+        deadline_passed,
+        similar_books,
         matches,
     })
 }

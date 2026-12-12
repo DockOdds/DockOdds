@@ -216,6 +216,7 @@ mod tests {
 
     fn sample_search(filters: Filters) -> Search {
         Search {
+            book_id: "coral".into(),
             bookmaker: "Coral".into(),
             league: "soccer_epl".into(),
             settings: Settings {

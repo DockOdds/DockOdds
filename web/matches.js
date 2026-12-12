@@ -12,15 +12,30 @@ const statusMeta = {
   unverified: ["Check price times", "warn"],
 };
 
-export function setupMatcher({ onLogged, switchExchange }) {
+export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
   let workspace;
   let task = null;
   let version = 0;
   let quote = null;
+  let lastProvider = null;
   let selectedKey = "";
   let currentMatches = [];
   let stakeTimer = null;
   const calculator = setupCalculator({ scope, settings: () => workspace.settings.value, onLogged });
+
+  function currentBookId() {
+    return task?.value.book ?? $("match-book").value;
+  }
+
+  function currentLeague() {
+    return task?.value.plan.league ?? $("match-league").value;
+  }
+
+  function hideSimilar() {
+    $("match-similar-panel").hidden = true;
+    $("match-similar-note").textContent = "";
+    $("match-similar").replaceChildren();
+  }
 
   function scope() {
     return {
@@ -91,6 +106,7 @@ export function setupMatcher({ onLogged, switchExchange }) {
     $("match-returned-label").hidden = $("match-mode").value !== "freebet";
     $("match-list").replaceChildren();
     calculator.reset();
+    hideSimilar();
     notice("match-status");
   }
 
@@ -101,6 +117,7 @@ export function setupMatcher({ onLogged, switchExchange }) {
 
   async function compare(pick = null) {
     const started = ++version;
+    hideSimilar();
     notice("match-status", "Checking saved matches…", "info");
     const data = await api("/api/matches", "POST", scope());
     if (version !== started) return;
@@ -128,6 +145,8 @@ export function setupMatcher({ onLogged, switchExchange }) {
   }
 
   function render(data, { synced = false } = {}) {
+    lastProvider = data.provider;
+    hideSimilar();
     currentMatches = data.matches;
     if (!currentMatches.some(match => matchKey(match) === selectedKey)) {
       selectedKey = "";
@@ -137,7 +156,22 @@ export function setupMatcher({ onLogged, switchExchange }) {
     const mapped = data.mapped_from ? " Using similar prices mapped from " + data.mapped_from + "." : "";
     if (data.deadline_passed) notice("match-status", "This to-do's deadline has passed.", true);
     else if (data.provider === "manual") notice("match-status", "Enter prices directly in the calculator.", "info");
-    else if (!data.feed_linked) notice("match-status", "The selected provider has no feed for this bookmaker and league. Add a feed key or set Similar prices to in Bookies.");
+    else if (!data.feed_linked) {
+      const choices = (data.similar_books ?? []).map(book => [
+        book.id,
+        book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")",
+      ]);
+      if (choices.length) {
+        notice("match-status");
+        const name = bookName(workspace, currentBookId());
+        $("match-similar-note").textContent =
+          "No direct feed for " + name + " in this league. Pick a bookmaker with saved odds to use similar prices:";
+        options("match-similar", choices, "Choose bookmaker with odds");
+        $("match-similar-panel").hidden = false;
+      } else {
+        notice("match-status", "No direct feed for this bookmaker and league, and no other bookmakers have saved odds for this league yet.");
+      }
+    }
     else if (!data.matches.length) notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
     else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
     else if (data.mapped_from) notice("match-status", "Showing matches using similar prices mapped from " + data.mapped_from + ".", "info");
@@ -220,6 +254,21 @@ export function setupMatcher({ onLogged, switchExchange }) {
     if (canAutoCompare()) run($("compare"), "match-status", () => compare());
   });
   submit("scope-form", "match-status", () => compare());
+  submit("match-similar-form", "match-status", async () => {
+    const bookId = currentBookId();
+    const league = currentLeague();
+    const related_to = $("match-similar").value;
+    const provider = lastProvider ?? workspace?.settings.provider;
+    if (!bookId || !league || !related_to || !provider) return;
+    const started = version;
+    await api("/api/books/" + encodeURIComponent(bookId) + "/link", "PUT", {
+      related_to, league, provider,
+    });
+    if (version !== started) return;
+    if (onBookUpdated) await onBookUpdated();
+    if (version !== started) return;
+    await compare();
+  });
   $("clear-task").addEventListener("click", () => open(null));
   $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
     if (!$("scope-form").reportValidity()) return;

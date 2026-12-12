@@ -257,6 +257,15 @@ main { max-width: 1180px; padding: 1.65rem 1.25rem 3.2rem; margin: auto; }
 .bookie-editor form { margin-top: .9rem; }
 .inline-form { display: flex; gap: .6rem; align-items: flex-end; width: 100%; }
 .inline-form label { flex: 1 1 auto; }
+.match-similar {
+  margin-top: .85rem;
+  padding: .85rem .95rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+.match-similar form { gap: .6rem; }
+.match-similar .inline-form { flex-wrap: wrap; }
 
 /* Task context banner */
 .task-context {

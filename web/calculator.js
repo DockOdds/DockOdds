@@ -1,36 +1,25 @@
 import {
-  $, amountClass, api, button, copyText, element, money, notice, number, run, signedMoney, submit,
+  $, amountClass, api, button, copyText, element, money, notice, number, run, signedMoney,
 } from "./ui.js";
 
 export function setupCalculator({ scope, settings, logging, onLogged }) {
   let fixture = null;
   let calculation = null;
   let saving = false;
-  let requestId;
-  let revision = 0;
+  let requestId = newRequestId();
 
   function reset() {
     $("calculator-form").reset();
     fixture = null;
     requestId = newRequestId();
-    clearResult();
-  }
-
-  function clearResult() {
-    revision += 1;
-    calculation = null;
-    $("calculation").hidden = true;
-    $("log-controls").hidden = true;
     $("calculator-after").hidden = true;
-    confirmPlaced(false);
-    showExpected();
     notice("calculator-status");
     notice("settings-log-status");
+    recalculate();
   }
 
-  function confirmPlaced(checked) {
-    $("placed").checked = checked;
-    $("settings-bet-placed").checked = checked;
+  function clearFixture() {
+    fixture = null;
   }
 
   function showExpected() {
@@ -52,32 +41,31 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
       valueNode.className = "expected-callout " + amountClass(value);
     } else {
       metaNode.textContent = "";
-      valueNode.textContent = "Calculate a bet in Matches to see its expected value here.";
+      valueNode.textContent = "Enter back and lay odds in Matches to see the expected value here.";
       valueNode.className = "amount expected-callout";
     }
-    $("settings-bet-placed").disabled = !calculation || saving;
-    $("settings-log-bet").disabled = !calculation || saving;
-    $("log-bet").disabled = !calculation || saving;
-  }
-
-  function showResult(result) {
-    calculation = result;
-    showCalculation(result, logging?.());
-    showExpected();
-  }
-
-  function refreshDisplay() {
-    if (calculation) showCalculation(calculation, logging?.());
-    showExpected();
+    const ready = Boolean(calculation && settings()?.exchange && !saving);
+    $("settings-log-bet").disabled = !ready;
+    $("log-bet").disabled = !ready;
   }
 
   function prices() {
     const current = scope();
+    const activeSettings = settings();
     return {
-      back: number("back"), lay: number("lay"), stake: current.stake,
-      mode: current.mode, stake_returned: current.stake_returned,
-      commission: settings().commission,
+      back: number("back"),
+      lay: number("lay"),
+      stake: current.stake,
+      mode: current.mode,
+      stake_returned: current.stake_returned,
+      commission: activeSettings?.commission ?? 0,
     };
+  }
+
+  function recalculate() {
+    calculation = computeCalculation(prices());
+    showCalculation(calculation, logging?.());
+    showExpected();
   }
 
   function fill(match) {
@@ -88,45 +76,60 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
     if (match.prices) {
       $("back").value = match.prices.back;
       $("lay").value = match.prices.lay;
-      showResult(match.result);
+      calculation = match.result ?? computeCalculation(prices());
+      showCalculation(calculation, logging?.());
+      showExpected();
     } else {
       notice("calculator-status", "Enter prices and check the available lay stake.", "info");
     }
   }
 
-  submit("calculator-form", "calculator-status", async () => {
-    if (!$("match-stake").reportValidity()) return;
-    const started = revision;
-    const result = await api("/api/calculate", "POST", prices());
-    if (revision === started) showResult(result);
+  $("calculator-form").addEventListener("submit", event => {
+    event.preventDefault();
   });
 
   $("calculator-form").addEventListener("input", event => {
+    requestId = newRequestId();
+    $("calculator-after").hidden = true;
+    notice("calculator-status");
+    notice("settings-log-status");
     if (["event", "selection"].includes(event.target.id)) {
       fixture = null;
-      confirmPlaced(false);
       showExpected();
     } else {
-      clearResult();
+      recalculate();
     }
   });
 
   async function logBet(status, message) {
     if (saving) return;
     const current = scope();
+    const currentPrices = prices();
+    const exchange = settings()?.exchange;
+    calculation = computeCalculation(currentPrices);
+    showCalculation(calculation, logging?.());
+    if (!calculation || !exchange) {
+      showExpected();
+      throw new Error("Enter back odds, lay odds, stake, and choose a lay exchange before logging.");
+    }
     const event = $("event").value.trim();
     const selection = $("selection").value.trim();
-    if (!calculation || !current.book || !event || !selection || !$("placed").checked) {
-      throw new Error("Choose a bookmaker, enter the event and selection, and confirm both bets are placed.");
-    }
     const hadTask = Boolean(current.task_id);
     saving = true;
     showExpected();
     try {
       const logged = await api("/api/bets", "POST", {
-        id: requestId, book: current.book, event, selection, task_id: current.task_id,
-        exchange: settings().exchange, league: current.league, fixture, prices: prices(),
+        id: requestId,
+        book: current.book ?? "",
+        event,
+        selection,
+        task_id: current.task_id,
+        exchange,
+        league: current.league,
+        fixture,
+        prices: currentPrices,
       });
+      requestId = newRequestId();
       await onLogged();
       const success = logged?.auto_settled
         ? (hadTask && status === "calculator-status" ? "Bet logged, profit auto-settled, and to-do completed." : "Bet logged and profit auto-settled.")
@@ -139,9 +142,6 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
     }
   }
 
-  for (const id of ["placed", "settings-bet-placed"]) {
-    $(id).addEventListener("change", event => confirmPlaced(event.target.checked));
-  }
   $("log-bet").addEventListener("click", () => run(null, "calculator-status", () =>
     logBet("calculator-status", "Bet logged.")
   ));
@@ -149,7 +149,43 @@ export function setupCalculator({ scope, settings, logging, onLogged }) {
     logBet("settings-log-status", "Expected value logged in Bet log.")
   ));
 
-  return { reset, fill, refreshDisplay };
+  showCalculation(null, null);
+
+  return { reset, clearFixture, fill, recalculate };
+}
+
+function calcPence(value) {
+  const scaled = Math.abs(value) * 100;
+  const adjusted = scaled + Math.max(scaled, 1) * Number.EPSILON;
+  return Math.round(adjusted) * (value < 0 ? -1 : 1);
+}
+
+function computeCalculation({ back, lay, stake, commission, mode, stake_returned }) {
+  if (
+    mode === "manual"
+    || !Number.isFinite(back) || !(back > 1 && back <= 10000)
+    || !Number.isFinite(lay) || !(lay > 1 && lay <= 10000)
+    || !Number.isFinite(stake) || !(stake > 0 && stake <= 10000)
+    || !Number.isFinite(commission) || !(commission >= 0 && commission < 100)
+  ) {
+    return null;
+  }
+  const rate = commission / 100;
+  const cashStake = mode === "qualifying" ? stake : 0;
+  const backWin = mode === "freebet" && stake_returned ? stake * back : stake * (back - 1);
+  const unroundedStake = (backWin + cashStake) / (lay - rate);
+  const layStake = Math.floor(unroundedStake * 100 + 0.5) / 100;
+  const liability = layStake * (lay - 1);
+  const winPence = calcPence(backWin - liability);
+  const losePence = calcPence(layStake * (1 - rate) - cashStake);
+  return {
+    lay_stake: layStake,
+    liability,
+    cash: cashStake + liability,
+    win: winPence / 100,
+    lose: losePence / 100,
+    expected_pence: Math.min(winPence, losePence),
+  };
 }
 
 function strategyName(strategy) {
@@ -177,33 +213,43 @@ function showCalculation(result, logging) {
 
   const layCard = element("div", null, "calc-metric");
   const layHead = element("div", null, "calc-metric-head");
-  const copy = button("Copy", () => copyText(result.lay_stake.toFixed(2), copy), "calc-copy");
+  const copy = button("Copy", () => result && copyText(result.lay_stake.toFixed(2), copy), "calc-copy");
   copy.setAttribute("aria-label", "Copy lay stake");
+  copy.disabled = !result;
   layHead.append(element("span", "Lay stake", "label"), copy);
-  layCard.append(layHead, element("strong", money(result.lay_stake)));
+  layCard.append(layHead, element("strong", result ? money(result.lay_stake) : "—"));
 
   const liabCard = element("div", null, "calc-metric");
-  liabCard.append(element("span", "Lay liability", "label"), element("strong", money(result.liability)));
+  liabCard.append(element("span", "Lay liability", "label"), element("strong", result ? money(result.liability) : "—"));
   hero.append(layCard, liabCard);
 
   const outcomes = element("div", null, "calc-outcomes");
-  for (const [label, amount] of [["Back wins", result.win], ["Lay wins", result.lose]]) {
+  for (const [label, amount] of [["Back wins", result?.win], ["Lay wins", result?.lose]]) {
     const cell = element("div", null, "calc-outcome");
-    cell.append(element("span", label, "muted"), element("strong", signedMoney(amount), amountClass(amount)));
+    cell.append(
+      element("span", label, "muted"),
+      amount == null
+        ? element("strong", "—", "amount muted")
+        : element("strong", signedMoney(amount), amountClass(amount)),
+    );
     outcomes.append(cell);
   }
 
   const meta = element("div", null, "calc-meta");
-  const outcome = strategyOutcome(result, logging);
-  meta.append(
-    element("span", "Cash needed: " + money(result.cash), "amount"),
-    element("strong", outcome.label + " " + signedMoney(outcome.value), amountClass(outcome.value)),
-  );
+  if (result) {
+    const outcome = strategyOutcome(result, logging);
+    meta.append(
+      element("span", "Cash needed: " + money(result.cash), "amount"),
+      element("strong", outcome.label + " " + signedMoney(outcome.value), amountClass(outcome.value)),
+    );
+  } else {
+    meta.append(
+      element("span", "Cash needed: —", "amount"),
+      element("span", "Enter back & lay odds", "muted"),
+    );
+  }
 
   box.replaceChildren(hero, outcomes, meta);
-  box.hidden = false;
-  $("log-controls").hidden = false;
-  $("calculator-after").hidden = true;
 }
 
 function newRequestId() {

@@ -229,18 +229,16 @@
               <span class="muted small" id="commission-note"></span>
             </div>
             <form id="calculator-form" method="post">
-              <label>Event <input id="event" maxlength="200" placeholder="Home v Away"></label>
-              <label>Selection <input id="selection" maxlength="150" placeholder="Team or Draw"></label>
               <div class="fields">
-                <label>Back odds <input id="back" type="number" min="1.0001" max="10000" step="any" required></label>
-                <label>Lay odds <input id="lay" type="number" min="1.0001" max="10000" step="any" required></label>
+                <label>Back odds <input id="back" type="number" min="1.0001" max="10000" step="any" placeholder="e.g. 3.0"></label>
+                <label>Lay odds <input id="lay" type="number" min="1.0001" max="10000" step="any" placeholder="e.g. 3.1"></label>
               </div>
-              <button id="calculate" type="submit" class="full-width">Calculate</button>
+              <label>Event <input id="event" maxlength="200" placeholder="Optional — e.g. Home v Away"></label>
+              <label>Selection <input id="selection" maxlength="150" placeholder="Optional — e.g. Team or Draw"></label>
             </form>
-            <div id="calculation" class="calc-card" hidden></div>
-            <div class="log" id="log-controls" hidden>
-              <label class="check"><input id="placed" type="checkbox"> I placed both bets and checked the offer terms.</label>
-              <button id="log-bet" type="button" class="primary full-width">Log bet</button>
+            <div id="calculation" class="calc-card"></div>
+            <div class="log" id="log-controls">
+              <button id="log-bet" type="button" class="primary full-width" disabled>Log bet</button>
             </div>
             <p class="notice" id="calculator-status" role="status"></p>
             <div class="after-actions" id="calculator-after" hidden>
@@ -396,7 +394,6 @@
               <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Matches to see its expected value here.</p>
               <p class="notice" id="settings-expected-note">The lower of Back wins and Lay wins is saved in Bet log.</p>
               <div class="log">
-                <label class="check"><input id="settings-bet-placed" type="checkbox" disabled> I placed both bets and checked the offer terms.</label>
                 <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
               </div>
               <p class="notice" id="settings-log-status" role="status"></p>

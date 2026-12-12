@@ -58,8 +58,11 @@ pub struct Bet {
 #[derive(Deserialize)]
 pub struct Log {
     id: String,
+    #[serde(default)]
     book: String,
+    #[serde(default)]
     event: String,
+    #[serde(default)]
     selection: String,
     prices: Prices,
     exchange: Exchange,
@@ -88,27 +91,28 @@ pub async fn log(State(app): State<Shared>, Json(input): Json<Log>) -> Result<Js
 }
 
 fn record(store: &store::Store, input: Log) -> Result<Logged> {
+    let book = input.book.trim();
     let event = input.event.trim();
     let selection = input.selection.trim();
     if input.id.len() != 32
         || !input.id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || event.is_empty()
         || event.len() > 200
-        || selection.is_empty()
         || selection.len() > 150
     {
-        return Err(Error::bad("Enter the event and selection for the bet."));
+        return Err(Error::bad("Enter valid bet details."));
     }
     let mut db = store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(logged) = previously_logged(&tx, &input)? {
+    if let Some(logged) = previously_logged(&tx, &input, book)? {
         return Ok(logged);
     }
-    books::active(&tx, &input.book)?;
+    if !book.is_empty() {
+        books::active(&tx, book)?;
+    }
     let result = calculate(input.prices)?;
     let task = if let Some(id) = &input.task_id {
         let details = tasks::find(&tx, id)?;
-        check_task(&input, &result, &details)?;
+        check_task(&input, book, &result, &details)?;
         store::remove(&tx, "task", id)?;
         Some(details.task)
     } else {
@@ -125,9 +129,14 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     let settlement = logging
         .auto_log_profit
         .then(|| review::Settlement::auto(profit_pence, now.with_timezone(&London).date_naive()));
+    let event_label = if event.is_empty() {
+        "Matched bet"
+    } else {
+        event
+    };
     let bet = Bet {
-        book: input.book,
-        event: event.into(),
+        book: book.into(),
+        event: event_label.into(),
         selection: selection.into(),
         mode: input.prices.mode,
         logged_at: now,
@@ -151,9 +160,9 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     })
 }
 
-fn previously_logged(db: &Connection, input: &Log) -> Result<Option<Logged>> {
+fn previously_logged(db: &Connection, input: &Log, book: &str) -> Result<Option<Logged>> {
     if let Some(bet) = store::get::<Bet>(db, "bet", &input.id)? {
-        if bet.book != input.book || bet.task_id != input.task_id {
+        if bet.book != book || bet.task_id != input.task_id {
             return Err(Error(
                 StatusCode::CONFLICT,
                 "That request ID is already used by another bet.",
@@ -177,11 +186,16 @@ fn previously_logged(db: &Connection, input: &Log) -> Result<Option<Logged>> {
     }))
 }
 
-fn check_task(input: &Log, result: &Calculation, details: &tasks::Details) -> Result<()> {
+fn check_task(
+    input: &Log,
+    book: &str,
+    result: &Calculation,
+    details: &tasks::Details,
+) -> Result<()> {
     details.require_single()?;
     let task = &details.task;
     let prices = input.prices;
-    if task.book != input.book
+    if task.book != book
         || task.mode != prices.mode
         || task
             .stake
@@ -449,6 +463,38 @@ mod tests {
             assert!(saved.settlement.is_some());
             assert_eq!(saved.expected_pence, Some(expected));
         }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn logs_bet_with_only_odds_and_exchange() {
+        let dir = std::env::temp_dir().join(format!("dockodds-ledger-minimal-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+
+        let logged = record(
+            &store,
+            Log {
+                id: "000000000000000000000000000000e1".into(),
+                book: String::new(),
+                event: String::new(),
+                selection: String::new(),
+                prices: sample_prices(Mode::Qualifying, 10.0, 3.0),
+                exchange: Exchange::Smarkets,
+                task_id: None,
+                league: None,
+                fixture: None,
+            },
+        )
+        .unwrap();
+        assert!(!logged.already_logged);
+        assert_eq!(logged.expected_pence, Some(-45));
+        let saved: Bet = store::get(&store.open().unwrap(), "bet", "000000000000000000000000000000e1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.book, "");
+        assert_eq!(saved.event, "Matched bet");
+        assert_eq!(saved.selection, "");
 
         let _ = std::fs::remove_dir_all(dir);
     }

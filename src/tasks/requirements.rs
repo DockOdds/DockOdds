@@ -66,12 +66,12 @@ pub struct Plan {
 
 impl Plan {
     pub fn validate(&self) -> Result<()> {
-        if self
-            .league
-            .as_deref()
-            .is_some_and(|id| league_name(id).is_none())
-        {
-            return Err(Error::bad("Choose a supported football league."));
+        self.validate_with(|id| league_name(id).is_some())
+    }
+
+    pub fn validate_with(&self, allowed: impl Fn(&str) -> bool) -> Result<()> {
+        if self.league.as_deref().is_some_and(|id| !allowed(id)) {
+            return Err(Error::bad("Choose a supported sport league."));
         }
         self.filters.validate()
     }

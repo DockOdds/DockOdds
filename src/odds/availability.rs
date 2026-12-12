@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -9,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books::{self, Book},
-    football::league_name,
+    football,
     server::{Error, Result, Shared},
     settings::{self, Exchange, Source},
 };
@@ -41,9 +43,9 @@ pub async fn list(
     State(app): State<Shared>,
     Query(input): Query<League>,
 ) -> Result<Json<Coverage>> {
-    check_league(&input.league)?;
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
+    check_league(&tx, &input.league)?;
     let provider = settings::source(&app, &tx)?;
     let exchange = settings::read(&tx)?.exchange;
     let now = Utc::now();
@@ -65,7 +67,10 @@ pub async fn list(
 #[derive(Deserialize)]
 pub struct Link {
     related_to: Option<String>,
-    league: String,
+    #[serde(default)]
+    league: Option<String>,
+    #[serde(default)]
+    sport: Option<String>,
     provider: Source,
 }
 
@@ -77,7 +82,7 @@ pub async fn link(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(target) = &input.related_to {
-        check_league(&input.league)?;
+        let leagues = resolve_link_leagues(&tx, input.league.as_deref(), input.sport.as_deref())?;
         let provider = settings::source(&app, &tx)?;
         if provider != input.provider {
             return Err(Error(
@@ -87,10 +92,15 @@ pub async fn link(
         }
         let book = books::active(&tx, target)?;
         let exchange = settings::read(&tx)?.exchange;
-        let (_, fixtures) = available(&tx, provider, exchange, &input.league, target, &book, Utc::now())?;
-        if fixtures == 0 {
+        let now = Utc::now();
+        let mut total_fixtures = 0usize;
+        for league in &leagues {
+            let (_, fixtures) = available(&tx, provider, exchange, league, target, &book, now)?;
+            total_fixtures = total_fixtures.saturating_add(fixtures);
+        }
+        if total_fixtures == 0 {
             return Err(Error::bad(
-                "Choose a bookmaker with current saved odds for this league.",
+                "Choose a bookmaker with current saved odds for this sport or league.",
             ));
         }
     }
@@ -99,9 +109,26 @@ pub async fn link(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn check_league(league: &str) -> Result<()> {
-    if league_name(league).is_none() {
-        return Err(Error::bad("Choose a supported football league."));
+fn resolve_link_leagues(
+    db: &Connection,
+    league: Option<&str>,
+    sport: Option<&str>,
+) -> Result<Vec<String>> {
+    if let Some(league) = league.map(str::trim).filter(|s| !s.is_empty()) {
+        check_league(db, league)?;
+        return Ok(vec![league.to_owned()]);
+    }
+    if let Some(sport_id) = sport.map(str::trim).filter(|s| !s.is_empty()) {
+        let found = football::find_sport(db, sport_id)?
+            .ok_or_else(|| Error::bad("Choose a configured sport."))?;
+        return Ok(found.leagues.into_iter().map(|item| item.key).collect());
+    }
+    Err(Error::bad("Choose a supported sport or league."))
+}
+
+fn check_league(db: &Connection, league: &str) -> Result<()> {
+    if football::find_league(db, league)?.is_none() {
+        return Err(Error::bad("Choose a supported sport league."));
     }
     Ok(())
 }
@@ -113,11 +140,11 @@ pub struct SimilarBook {
     pub fixtures: usize,
 }
 
-pub fn similar_candidates(
+pub fn similar_candidates_for_leagues(
     db: &Connection,
     source: Source,
     exchange: Exchange,
-    league: &str,
+    leagues: &[String],
     book_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Vec<SimilarBook>> {
@@ -129,12 +156,26 @@ pub fn similar_candidates(
         if books::check_link_cycle(db, book_id, Some(&row.id)).is_err() {
             continue;
         }
-        let (_, fixtures) = available(db, source, exchange, league, &row.id, &row.value, now)?;
-        if fixtures > 0 {
+        let mut seen_feeds = HashSet::new();
+        let mut total_fixtures = 0usize;
+        for league in leagues {
+            let Some((feed, _)) =
+                Feed::resolve(db, source, league, &row.id, &row.value, exchange)?
+            else {
+                continue;
+            };
+            if !seen_feeds.insert(feed.key.clone()) {
+                continue;
+            }
+            let fixtures = cache::load(db, source, &feed, now)?
+                .map_or(0, |saved| rank::current_back_fixtures(&saved, &feed, now));
+            total_fixtures = total_fixtures.saturating_add(fixtures);
+        }
+        if total_fixtures > 0 {
             candidates.push(SimilarBook {
                 id: row.id,
                 name: row.value.name,
-                fixtures,
+                fixtures: total_fixtures,
             });
         }
     }

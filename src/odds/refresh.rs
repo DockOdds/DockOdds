@@ -11,15 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     StartupResult,
-    football::league_name,
     server::{App, Error, Result, Shared},
     settings::{self, Exchange, Source},
     store,
 };
 
 use super::{
-    Board, Scope, Search,
-    cache::{Feed, Snapshot},
+    Board, FeedTarget, Scope, Search,
+    cache::Snapshot,
     list,
     providers::{self, Budget},
     search,
@@ -68,15 +67,15 @@ struct Pending {
     scope: Scope,
     search: Search,
     key_id: String,
-    previous: Option<DateTime<Utc>>,
+    previous: Vec<Option<DateTime<Utc>>>,
     expires: Instant,
 }
 
 struct Target {
     search: Search,
-    feed: Feed,
+    targets: Vec<FeedTarget>,
     key: String,
-    fetched_at: Option<DateTime<Utc>>,
+    fetched_at: Vec<Option<DateTime<Utc>>>,
 }
 
 fn target(app: &App, scope: &Scope) -> Result<Target> {
@@ -90,17 +89,24 @@ fn target(app: &App, scope: &Scope) -> Result<Target> {
     {
         return Err(Error::bad("The to-do's deadline has passed."));
     }
-    let feed = search
-        .feed
-        .clone()
-        .ok_or_else(|| Error::bad("The provider has no feed for this bookmaker and league."))?;
+    if search.targets.is_empty() {
+        return Err(Error::bad(
+            "The provider has no feed for this bookmaker and sport/league.",
+        ));
+    }
     let key = settings::provider_key(app, search.source)?
         .ok_or_else(|| Error::bad("Add the provider key in Settings before refreshing."))?;
-    let fetched_at =
-        store::get::<Snapshot>(&tx, "odds", &feed.key)?.map(|snapshot| snapshot.fetched_at);
+    let targets = search.targets.clone();
+    let fetched_at = targets
+        .iter()
+        .map(|item| {
+            Ok(store::get::<Snapshot>(&tx, "odds", &item.feed.key)?
+                .map(|snapshot| snapshot.fetched_at))
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(Target {
         search,
-        feed,
+        targets,
         key,
         fetched_at,
     })
@@ -110,7 +116,7 @@ fn target(app: &App, scope: &Scope) -> Result<Target> {
 pub struct Estimate {
     id: String,
     bookmaker: String,
-    league: &'static str,
+    league: String,
     exchange: Exchange,
     provider: Source,
     cost: u32,
@@ -125,7 +131,8 @@ pub async fn prepare(
     Json(scope): Json<Scope>,
 ) -> Result<Json<Estimate>> {
     let target = target(&app, &scope)?;
-    let (cost, units) = providers::estimate(target.search.source)?;
+    let (unit_cost, units) = providers::estimate(target.search.source)?;
+    let cost = unit_cost.saturating_mul(u32::try_from(target.targets.len()).unwrap_or(1));
     let budget = app.refresh.budget(&app, target.search.source, &target.key);
     let usage = budget.read()?;
     let mut pending = app.refresh.pending.lock().unwrap();
@@ -141,7 +148,7 @@ pub async fn prepare(
     let estimate = Estimate {
         id: id.clone(),
         bookmaker: target.search.bookmaker.clone(),
-        league: league_name(&target.search.league).unwrap_or("Football"),
+        league: target.search.scope_label.clone(),
         exchange: target.search.settings.exchange,
         provider: target.search.source,
         cost,
@@ -193,13 +200,18 @@ pub async fn confirm(
             "The matching scope changed. Review a new estimate.",
         ));
     }
-    let recent = target.fetched_at.is_some_and(|at| {
-        let now = Utc::now();
-        at <= now && (Some(at) != pending.previous || at > now - chrono::Duration::minutes(1))
-    });
-    if !recent {
-        let (cost, _) = providers::estimate(target.search.source)?;
-        if cost > budget.limit.saturating_sub(budget.read()?.spent) {
+    let (unit_cost, _) = providers::estimate(target.search.source)?;
+    for (idx, item) in target.targets.iter().enumerate() {
+        let fetched = target.fetched_at.get(idx).copied().flatten();
+        let previous = pending.previous.get(idx).copied().flatten();
+        let recent = fetched.is_some_and(|at| {
+            let now = Utc::now();
+            at <= now && (Some(at) != previous || at > now - chrono::Duration::minutes(1))
+        });
+        if recent {
+            continue;
+        }
+        if unit_cost > budget.limit.saturating_sub(budget.read()?.spent) {
             return Err(Error::bad(
                 "The app's monthly limit is too low for this refresh.",
             ));
@@ -207,12 +219,13 @@ pub async fn confirm(
         let snapshot = providers::fetch(
             &app.refresh.client,
             &target.search,
-            &target.feed,
+            &item.league,
+            &item.feed,
             &target.key,
             &budget,
         )
         .await?;
-        store::put(&app.store.open()?, "odds", &target.feed.key, &snapshot)?;
+        store::put(&app.store.open()?, "odds", &item.feed.key, &snapshot)?;
     }
     list(State(app.clone()), Json(pending.scope)).await
 }

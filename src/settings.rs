@@ -117,9 +117,12 @@ fn commission(db: &Connection, value: Settings, exchange: Exchange) -> Result<f6
 pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
     let value = read(&db)?;
+    let sports = crate::football::list(&db)?;
+    let leagues = crate::football::enabled_leagues(&db)?;
     Ok(Json(json!({
         "value": value,
-        "leagues": crate::football::LEAGUES,
+        "sports": sports,
+        "leagues": leagues,
         "provider": source(&app, &db)?,
         "commission_rates": {
             "smarkets": commission(&db, value, Exchange::Smarkets)?,
@@ -130,6 +133,31 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
             "oddspapi": provider_key(&app, Source::Oddspapi)?.is_some(),
         }
     })))
+}
+
+#[derive(Deserialize)]
+pub struct SportsUpdate {
+    sports: Vec<crate::football::Sport>,
+}
+
+pub async fn save_sports(
+    State(app): State<Shared>,
+    Json(input): Json<SportsUpdate>,
+) -> Result<Json<Vec<crate::football::Sport>>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = crate::football::save(&tx, input.sports)?;
+    tx.commit()?;
+    Ok(Json(saved))
+}
+
+pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::football::Sport>>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let defaults = crate::football::defaults();
+    let saved = crate::football::save(&tx, defaults)?;
+    tx.commit()?;
+    Ok(Json(saved))
 }
 
 #[derive(Deserialize)]

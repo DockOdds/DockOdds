@@ -261,8 +261,25 @@ async function refreshUsage() {
   settingsView.renderUsage(settings);
 }
 
+let statusTimer = null;
+
+function flashStatus(message) {
+  window.clearTimeout(statusTimer);
+  notice("app-status", message, "success");
+  statusTimer = window.setTimeout(() => {
+    if ($("app-status").textContent === message) notice("app-status");
+  }, 6000);
+}
+
 const matcher = setupMatcher({
-  onLogged: () => reload({ resetMatcher: true }),
+  onLogged: async info => {
+    await reload({ resetMatcher: true });
+    if (info?.fromCalculator) {
+      location.hash = "tasks";
+      flashStatus(info.message || "Bet logged.");
+      window.scrollTo(0, 0);
+    }
+  },
   onBookUpdated: () => reload({ resetMatcher: false }),
   onRefreshed: refreshUsage,
   switchExchange,

@@ -211,12 +211,12 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
         prices: currentPrices,
       });
       requestId = newRequestId();
-      await onLogged();
+      const fromCalculator = status === "calculator-status";
       const success = logged?.auto_settled
-        ? (hadTask && status === "calculator-status" ? "Bet logged, profit auto-settled, and to-do completed." : "Bet logged and profit auto-settled.")
-        : (hadTask && status === "calculator-status" ? "Bet logged and to-do completed." : message);
-      notice(status, success, "success");
-      if (status === "calculator-status") $("calculator-after").hidden = false;
+        ? (hadTask && fromCalculator ? "Bet logged, profit auto-settled, and to-do completed." : "Bet logged and profit auto-settled.")
+        : (hadTask && fromCalculator ? "Bet logged and to-do completed." : message);
+      await onLogged({ message: success, fromCalculator, hadTask });
+      if (!fromCalculator) notice(status, success, "success");
     } finally {
       saving = false;
       showExpected();

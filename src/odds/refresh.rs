@@ -82,6 +82,10 @@ impl Refresh {
         })
     }
 
+    pub fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     pub fn limit_for(&self, source: Source) -> u32 {
         if source == Source::Oddspapi {
             self.papi_limit

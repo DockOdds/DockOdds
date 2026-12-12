@@ -350,9 +350,13 @@ impl Report {
             self.recent_settled.push(row);
         } else {
             self.unpriced_open += usize::from(row.value.expected_pence.is_none());
-            self.open_expected_pence = self
-                .open_expected_pence
-                .saturating_add(row.value.expected_pence.unwrap_or(0));
+            if let Some(amount) = row.value.expected_pence {
+                self.open_expected_pence = self.open_expected_pence.saturating_add(amount);
+                self.add_month(
+                    row.value.logged_at.with_timezone(&London).date_naive(),
+                    amount,
+                );
+            }
             self.open.push(row);
         }
     }
@@ -360,6 +364,10 @@ impl Report {
     fn add_realised(&mut self, date: NaiveDate, amount: i64) {
         self.realised_count = self.realised_count.saturating_add(1);
         self.realised_pence = self.realised_pence.saturating_add(amount);
+        self.add_month(date, amount);
+    }
+
+    fn add_month(&mut self, date: NaiveDate, amount: i64) {
         if let Some(month) = self
             .months
             .iter_mut()
@@ -530,5 +538,40 @@ mod tests {
         assert_eq!(activity.active_days_30d, 4);
         assert_eq!(activity.bets_per_week, 1.2);
         assert!(activity.last_logged_at.is_some());
+    }
+
+    #[test]
+    fn monthly_profit_and_loss_includes_open_estimates_and_settled_entries() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let mut report = Report {
+            months: recent_months(today),
+            ..Report::default()
+        };
+        let open_nov: Bet = serde_json::from_value(json!({
+            "book": "coral", "event": "Nov open", "selection": "Home",
+            "mode": "freebet", "logged_at": "2026-11-20T12:00:00Z", "expected_pence": 750
+        }))
+        .unwrap();
+        let settled_nov: Bet = serde_json::from_value(json!({
+            "book": "coral", "event": "Nov settled", "selection": "Home",
+            "mode": "qualifying", "logged_at": "2026-11-18T12:00:00Z", "expected_pence": -50,
+            "settlement": { "net_pence": -45, "date": "2026-11-19" }
+        }))
+        .unwrap();
+        let open_dec: Bet = serde_json::from_value(json!({
+            "book": "kwiff", "event": "Dec open", "selection": "",
+            "mode": "qualifying", "logged_at": "2026-12-12T20:26:00Z", "expected_pence": -12
+        }))
+        .unwrap();
+        report.add(Row { id: "1".into(), value: open_nov });
+        report.add(Row { id: "2".into(), value: settled_nov });
+        report.add(Row { id: "3".into(), value: open_dec });
+
+        let nov = report.months.iter().find(|m| m.start == NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()).unwrap();
+        let dec = report.months.iter().find(|m| m.start == NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()).unwrap();
+        assert_eq!(nov.net_pence, 705);
+        assert_eq!(nov.entries, 2);
+        assert_eq!(dec.net_pence, -12);
+        assert_eq!(dec.entries, 1);
     }
 }

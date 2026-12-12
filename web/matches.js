@@ -195,6 +195,10 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
 
   async function compare(pick = null) {
     const started = ++version;
+    if (!pick) {
+      selectedKey = "";
+      calculator.clearFixture();
+    }
     hideSimilar();
     notice("match-status", "Checking saved matches…", "info");
     const data = await api("/api/matches", "POST", scope());
@@ -205,9 +209,6 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         match => match.fixture.id === pick.eventId && match.selection === pick.selection
       );
       if (target) await selectMatch(target);
-    } else if (!selectedKey) {
-      const best = data.matches.find(match => match.status === "ready");
-      if (best) await selectMatch(best);
     }
   }
 
@@ -417,11 +418,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     try {
       const data = await api("/api/matches/refresh/confirm", "POST", { id });
       if (version === started) {
+        selectedKey = "";
         render(data, { synced: true });
-        if (!selectedKey) {
-          const best = data.matches.find(match => match.status === "ready");
-          if (best) await selectMatch(best);
-        }
       }
     } finally {
       if (onRefreshed) onRefreshed().catch(() => {});

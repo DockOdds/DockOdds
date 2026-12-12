@@ -67,6 +67,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") == *'id="api-pane"'* ]]
 [[ $(curl -fsS "$base/") == *'id="settings-api-usage"'* ]]
 [[ $(curl -fsS "$base/") == *'id="theme-form"'* ]]
+[[ $(curl -fsS "$base/") == *'id="task-qual-count"'* ]]
+[[ $(curl -fsS "$base/") == *'id="task-free-count"'* ]]
 [[ $(curl -fsS "$base/theme.css") == *'--banner-start:#16392e;'* ]]
 [[ $(curl -fsS "$base/") == *'<button class="primary" id="compare">Search matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
@@ -234,6 +236,11 @@ request -X PUT -d '{"banner_start":"#0f2e4d","banner_end":"#0a1f36","banner_angl
 [[ $(curl -fsS "$base/theme.css") == *'--banner-start:#0f2e4d;'* ]]
 request -X POST "$base/api/settings/theme/reset" >/dev/null
 [[ $(curl -fsS "$base/theme.css") == *'--banner-start:#16392e;'* ]]
+batch_tasks=$(request -d '{"book":"coral","title":"Offer batch","qualifying_count":1,"qualifying_stake":10,"free_count":2,"free_stake":5}' "$base/api/tasks/batch")
+jq -e 'length == 3 and .[0].value.mode == "qualifying" and .[1].value.mode == "freebet" and .[2].value.mode == "freebet"' <<< "$batch_tasks" >/dev/null
+for tid in $(jq -r '.[].id' <<< "$batch_tasks"); do
+    request -X DELETE "$base/api/tasks/$tid" >/dev/null
+done
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

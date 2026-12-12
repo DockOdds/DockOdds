@@ -4,23 +4,38 @@ import {
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
-  $("task-mode").addEventListener("change", showStakeReturned);
-  $("task-stake").addEventListener("input", syncStakePresets);
-  $("task-stake-presets").addEventListener("click", event => {
+  $("task-qual-count").addEventListener("change", syncBetGroups);
+  $("task-free-count").addEventListener("change", syncBetGroups);
+  $("task-qual-stake").addEventListener("input", () => syncStakePresets("task-qual-stake", "task-qual-presets"));
+  $("task-free-stake").addEventListener("input", () => syncStakePresets("task-free-stake", "task-free-presets"));
+  $("task-qual-presets").addEventListener("click", event => {
     const chip = event.target.closest("button[data-stake]");
-    if (!chip) return;
-    $("task-stake").value = chip.dataset.stake;
-    syncStakePresets();
+    if (!chip || $("task-qual-stake").disabled) return;
+    $("task-qual-stake").value = chip.dataset.stake;
+    syncStakePresets("task-qual-stake", "task-qual-presets");
+  });
+  $("task-free-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-stake]");
+    if (!chip || $("task-free-stake").disabled) return;
+    $("task-free-stake").value = chip.dataset.stake;
+    syncStakePresets("task-free-stake", "task-free-presets");
   });
 
   submit("task-form", "task-status", async () => {
-    await api("/api/tasks", "POST", taskInput());
+    const payload = taskBatchInput();
+    const total = payload.qualifying_count + payload.free_count;
+    if (total === 0) {
+      throw new Error("Choose at least 1 qualifying bet or free bet.");
+    }
+    const created = await api("/api/tasks/batch", "POST", payload);
     $("task-form").reset();
-    showStakeReturned();
-    syncStakePresets();
+    syncBetGroups();
     await reload();
-    notice("task-status", "To-do added.", "success");
+    const count = created?.length ?? total;
+    notice("task-status", count === 1 ? "To-do added." : "Added " + count + " to-dos.", "success");
   });
+
+  syncBetGroups();
 
   return workspace => {
     const book = $("task-book").value;
@@ -92,28 +107,56 @@ function requirementLabels(filters) {
   return items;
 }
 
-function syncStakePresets() {
-  const current = $("task-stake").value;
-  for (const chip of $("task-stake-presets").querySelectorAll("button[data-stake]")) {
-    chip.setAttribute("aria-pressed", String(chip.dataset.stake === current));
+function syncStakePresets(inputId, groupId) {
+  const input = $(inputId);
+  const current = input.value;
+  for (const chip of $(groupId).querySelectorAll("button[data-stake]")) {
+    chip.disabled = input.disabled;
+    chip.setAttribute("aria-pressed", String(!input.disabled && chip.dataset.stake === current));
   }
 }
 
-function showStakeReturned() {
-  $("task-returned-label").hidden = $("task-mode").value !== "freebet";
+function syncBetGroups() {
+  const qual = Number($("task-qual-count").value) || 0;
+  const free = Number($("task-free-count").value) || 0;
+  $("task-qual-stake").disabled = qual === 0;
+  $("task-free-stake").disabled = free === 0;
+  $("task-returned-label").hidden = free === 0;
+  syncStakePresets("task-qual-stake", "task-qual-presets");
+  syncStakePresets("task-free-stake", "task-free-presets");
+
+  const total = qual + free;
+  const parts = [];
+  if (qual > 0) parts.push(qual + " qualifying");
+  if (free > 0) parts.push(free + (free === 1 ? " free bet" : " free bets"));
+  const label = total === 0
+    ? "Add to-do"
+    : total === 1
+      ? "Add 1 " + parts[0] + " to-do"
+      : "Add " + total + " to-dos (" + parts.join(" + ") + ")";
+  $("task-submit").textContent = label;
 }
 
-function taskInput() {
-  const mode = $("task-mode").value;
+function taskBatchInput() {
+  const qualifying_count = Number($("task-qual-count").value) || 0;
+  const free_count = Number($("task-free-count").value) || 0;
   return {
-    book: $("task-book").value, title: $("task-title").value, note: $("task-note").value,
-    mode, stake: number("task-stake"),
+    book: $("task-book").value,
+    title: $("task-title").value,
+    note: $("task-note").value,
+    qualifying_count,
+    qualifying_stake: qualifying_count > 0 ? number("task-qual-stake") : null,
+    free_count,
+    free_stake: free_count > 0 ? number("task-free-stake") : null,
     plan: {
-      league: $("task-league").value || null, due: $("task-due").value || null,
-      free_stake_returned: mode === "freebet" && $("task-returned").checked,
+      league: $("task-league").value || null,
+      due: $("task-due").value || null,
+      free_stake_returned: free_count > 0 && $("task-returned").checked,
       filters: {
-        min_back: number("min-back"), max_back: number("max-back"),
-        max_liability: number("max-liability"), min_liquidity: number("min-liquidity"),
+        min_back: number("min-back"),
+        max_back: number("max-back"),
+        max_liability: number("max-liability"),
+        min_liquidity: number("min-liquidity"),
       },
     },
   };

@@ -71,6 +71,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/calculate", post(calculator::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
+        .route("/api/tasks/batch", post(tasks::add_batch))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/ledger", get(ledger::review::report))
@@ -1297,5 +1298,81 @@ mod tests {
             .unwrap();
         assert_eq!(reset["banner_start"], "#16392e");
         assert_eq!(reset["usage_smooth"], true);
+    }
+
+    #[tokio::test]
+    async fn tasks_batch_creates_multiple_qualifying_and_free_bets_atomically() {
+        let password = "tasks-batch-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let zero = client
+            .post(format!("{}/api/tasks/batch", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Empty",
+                "qualifying_count": 0,
+                "free_count": 0
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(zero.status(), StatusCode::BAD_REQUEST);
+
+        let batch: Value = client
+            .post(format!("{}/api/tasks/batch", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Bet £10 get £30",
+                "qualifying_count": 2,
+                "qualifying_stake": 10.0,
+                "free_count": 3,
+                "free_stake": 10.0,
+                "plan": { "free_stake_returned": true }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rows = batch.as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["value"]["mode"], "qualifying");
+        assert_eq!(rows[0]["value"]["title"], "Bet £10 get £30 — Qualifying 1/2");
+        assert_eq!(rows[0]["value"]["plan"]["free_stake_returned"], false);
+        assert_eq!(rows[1]["value"]["title"], "Bet £10 get £30 — Qualifying 2/2");
+        assert_eq!(rows[2]["value"]["mode"], "freebet");
+        assert_eq!(rows[2]["value"]["title"], "Bet £10 get £30 — Free bet 1/3");
+        assert_eq!(rows[2]["value"]["plan"]["free_stake_returned"], true);
+        assert_eq!(rows[4]["value"]["title"], "Bet £10 get £30 — Free bet 3/3");
+
+        let listed: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 5);
+        assert_eq!(listed[0]["value"]["title"], "Bet £10 get £30 — Qualifying 1/2");
+        assert_eq!(listed[4]["value"]["title"], "Bet £10 get £30 — Free bet 3/3");
     }
 }

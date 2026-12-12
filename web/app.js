@@ -28,6 +28,42 @@ async function switchExchange(exchange) {
 }
 
 const shortProvider = { the_odds_api: "Odds API", oddspapi: "OddsPapi" };
+const svgNs = "http://www.w3.org/2000/svg";
+const ringRadius = 15;
+const ringCircumference = 2 * Math.PI * ringRadius;
+
+function usageRing(spent, limit) {
+  const ratio = limit > 0 ? Math.min(1, Math.max(0, spent / limit)) : (spent > 0 ? 1 : 0);
+  const visibleRatio = spent > 0 ? Math.max(ratio, 0.03) : 0;
+  const offset = ringCircumference * (1 - visibleRatio);
+
+  const wrap = element("span", null, "api-ring");
+  wrap.setAttribute("aria-hidden", "true");
+
+  const svg = document.createElementNS(svgNs, "svg");
+  svg.setAttribute("viewBox", "0 0 36 36");
+
+  const track = document.createElementNS(svgNs, "circle");
+  track.setAttribute("class", "api-ring-track");
+  track.setAttribute("cx", "18");
+  track.setAttribute("cy", "18");
+  track.setAttribute("r", String(ringRadius));
+
+  const fill = document.createElementNS(svgNs, "circle");
+  fill.setAttribute("class", "api-ring-fill");
+  fill.setAttribute("cx", "18");
+  fill.setAttribute("cy", "18");
+  fill.setAttribute("r", String(ringRadius));
+  fill.setAttribute("stroke-dasharray", ringCircumference.toFixed(2));
+  fill.setAttribute("stroke-dashoffset", offset.toFixed(2));
+
+  svg.append(track, fill);
+
+  const text = String(spent);
+  const numClass = text.length >= 4 ? "api-ring-num api-ring-num-sm" : "api-ring-num";
+  wrap.append(svg, element("span", text, numClass));
+  return { wrap, pct: Math.round(ratio * 100) };
+}
 
 function renderApiUsage(settings) {
   const host = $("nav-api-usage");
@@ -52,14 +88,14 @@ function renderApiUsage(settings) {
     const pill = element("a", null, classes.join(" "));
     pill.href = "#settings";
 
-    if (item.active) pill.append(element("span", null, "api-dot"));
     const label = shortProvider[item.provider] ?? providerName(item.provider) ?? item.provider;
-    const usage = item.spent + "/" + item.limit + (item.remaining != null ? " · " + item.remaining + " left" : "");
-    pill.append(element("strong", label), document.createTextNode(" " + usage));
+    const { wrap, pct } = usageRing(item.spent, item.limit);
+    pill.append(wrap, element("span", label, "api-label"));
 
+    const fullName = providerName(item.provider) ?? label;
     const parts = [
-      (providerName(item.provider) ?? label) + (item.active ? " (active)" : ""),
-      "App usage this month: " + item.spent + " of " + item.limit,
+      fullName + (item.active ? " (active)" : ""),
+      item.spent + " of " + item.limit + " used (" + pct + "%)",
     ];
     if (item.remaining != null) {
       parts.push(
@@ -70,6 +106,7 @@ function renderApiUsage(settings) {
       parts.push("Provider balance not checked yet this month");
     }
     pill.title = parts.join(" · ");
+    pill.setAttribute("aria-label", fullName + ": " + item.spent + " of " + item.limit + " used (" + pct + "%)");
     return pill;
   }));
   host.hidden = false;

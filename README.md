@@ -46,7 +46,7 @@ docker compose run --rm matchedbetter secret set oddspapi-api-key
 
 To enable password-free access from the Docker host, add `-f compose.yaml -f docker/compose.local.yaml` to your existing Compose command and open `http://127.0.0.1:18081` on that host. The regular port still accepts a workspace password or the configured gateway token.
 
-1. **Settings &amp; Bookies:** Pick your odds provider and lay exchange in **Settings**. Add the bookmakers you use in **Bookies**, organise them into **Good**, **Prospective**, or **Gubbed**, and link sister firms to track gubbed restrictions.
+1. **Settings &amp; Bookies:** Pick your odds provider and lay exchange in **Settings** (or switch exchanges directly in **Bookies** and **Matches**). Add the bookmakers you use in **Bookies**, organise them into **Good**, **Prospective**, or **Gubbed**, and link sister firms to track gubbed restrictions.
 2. **Close-enough matching:** Open a **To-do** or choose a bookmaker and league in **Matches**. Comparing and selecting saved matches reads local SQLite for 0 credits. **Use match** fills the calculator when both quotes are current and lay liquidity is available.
 3. **One daily fetch &amp; spend caps:** **Get fresh matches** shows the scope, estimated cost and last known balance before asking for confirmation. The app caps spending with `ODDS_MONTHLY_LIMIT` and `ODDSPAPI_MONTHLY_LIMIT`.
 4. **Atomic bet logging:** Verify live odds on the bookmaker and exchange, copy the lay stake, place both bets, then click **Log bet** to record the bet and complete the linked to-do in one transaction.

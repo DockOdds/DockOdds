@@ -2,7 +2,7 @@ import {
   $, amountClass, api, button, copyText, element, money, notice, number, run, signedMoney, submit,
 } from "./ui.js";
 
-export function setupCalculator({ scope, settings, onLogged }) {
+export function setupCalculator({ scope, settings, logging, onLogged }) {
   let fixture = null;
   let calculation = null;
   let saving = false;
@@ -36,8 +36,15 @@ export function setupCalculator({ scope, settings, onLogged }) {
   function showExpected() {
     const valueNode = $("settings-expected-value");
     const metaNode = $("settings-expected-meta");
+    const noteNode = $("settings-expected-note");
+    const config = logging?.();
+    if (noteNode) {
+      noteNode.textContent = config?.auto_log_profit
+        ? "Auto-log profit is on (" + strategyName(config.profit_strategy) + "): logging a bet settles this amount immediately in Bet log."
+        : "The lower of Back wins and Lay wins is saved as expected value in Bet log.";
+    }
     if (calculation) {
-      const value = calculation.expected_pence / 100;
+      const { value } = strategyOutcome(calculation, config);
       const event = $("event").value.trim();
       const selection = $("selection").value.trim();
       metaNode.textContent = [event, selection].filter(Boolean).join(" · ");
@@ -55,7 +62,12 @@ export function setupCalculator({ scope, settings, onLogged }) {
 
   function showResult(result) {
     calculation = result;
-    showCalculation(result);
+    showCalculation(result, logging?.());
+    showExpected();
+  }
+
+  function refreshDisplay() {
+    if (calculation) showCalculation(calculation, logging?.());
     showExpected();
   }
 
@@ -111,12 +123,15 @@ export function setupCalculator({ scope, settings, onLogged }) {
     saving = true;
     showExpected();
     try {
-      await api("/api/bets", "POST", {
+      const logged = await api("/api/bets", "POST", {
         id: requestId, book: current.book, event, selection, task_id: current.task_id,
         exchange: settings().exchange, league: current.league, fixture, prices: prices(),
       });
       await onLogged();
-      notice(status, hadTask && status === "calculator-status" ? "Bet logged and to-do completed." : message, "success");
+      const success = logged?.auto_settled
+        ? (hadTask && status === "calculator-status" ? "Bet logged, profit auto-settled, and to-do completed." : "Bet logged and profit auto-settled.")
+        : (hadTask && status === "calculator-status" ? "Bet logged and to-do completed." : message);
+      notice(status, success, "success");
       if (status === "calculator-status") $("calculator-after").hidden = false;
     } finally {
       saving = false;
@@ -134,10 +149,29 @@ export function setupCalculator({ scope, settings, onLogged }) {
     logBet("settings-log-status", "Expected value logged in Bet log.")
   ));
 
-  return { reset, fill };
+  return { reset, fill, refreshDisplay };
 }
 
-function showCalculation(result) {
+function strategyName(strategy) {
+  return ({ lesser: "Lesser", greater: "Greater", fifty_fifty: "50-50" })[strategy] ?? "Lesser";
+}
+
+function strategyOutcome(result, logging) {
+  if (!logging?.auto_log_profit) return { label: "Min", value: result.expected_pence / 100 };
+  const win = Math.round(result.win * 100);
+  const lose = Math.round(result.lose * 100);
+  if (logging.profit_strategy === "greater") {
+    return { label: "Auto-log (Greater)", value: Math.max(win, lose) / 100 };
+  }
+  if (logging.profit_strategy === "fifty_fifty") {
+    const avg = (win + lose) / 2;
+    const rounded = Math.sign(avg) * Math.round(Math.abs(avg));
+    return { label: "Auto-log (50-50)", value: rounded / 100 };
+  }
+  return { label: "Auto-log (Lesser)", value: Math.min(win, lose) / 100 };
+}
+
+function showCalculation(result, logging) {
   const box = $("calculation");
   const hero = element("div", null, "calc-hero");
 
@@ -160,10 +194,10 @@ function showCalculation(result) {
   }
 
   const meta = element("div", null, "calc-meta");
-  const expected = result.expected_pence / 100;
+  const outcome = strategyOutcome(result, logging);
   meta.append(
     element("span", "Cash needed: " + money(result.cash), "amount"),
-    element("strong", "Min " + signedMoney(expected), amountClass(expected)),
+    element("strong", outcome.label + " " + signedMoney(outcome.value), amountClass(outcome.value)),
   );
 
   box.replaceChildren(hero, outcomes, meta);

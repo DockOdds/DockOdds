@@ -195,24 +195,6 @@ fn daily_expiry(fetched_at: DateTime<Utc>) -> DateTime<Utc> {
         .unwrap_or(fetched_at)
 }
 
-pub fn prune_expired(db: &Connection, now: DateTime<Utc>) -> Result<usize> {
-    let mut pruned = 0usize;
-    for kind in ["odds", "daily-odds"] {
-        for row in store::list::<Snapshot>(db, kind)? {
-            let expired = if kind == "odds" {
-                row.value.fetched_at + Duration::hours(48) < now
-            } else {
-                daily_expiry(row.value.fetched_at) + Duration::hours(24) < now
-            };
-            if expired {
-                store::remove(db, kind, &row.id)?;
-                pruned += 1;
-            }
-        }
-    }
-    Ok(pruned)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

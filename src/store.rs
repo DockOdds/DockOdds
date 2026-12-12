@@ -33,32 +33,7 @@ impl Store {
                  value TEXT NOT NULL,
                  PRIMARY KEY (kind, id)
              );
-             CREATE TABLE IF NOT EXISTS compacted_bets (id TEXT PRIMARY KEY) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS calculations (
-                 id TEXT PRIMARY KEY,
-                 calculated_at TEXT NOT NULL,
-                 mode TEXT NOT NULL,
-                 stake REAL NOT NULL,
-                 back REAL NOT NULL,
-                 lay REAL NOT NULL,
-                 commission REAL NOT NULL,
-                 stake_returned INTEGER NOT NULL,
-                 lay_stake REAL NOT NULL,
-                 liability REAL NOT NULL,
-                 cash REAL NOT NULL,
-                 win_pence INTEGER NOT NULL,
-                 lose_pence INTEGER NOT NULL,
-                 expected_pence INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_calculations_at ON calculations(calculated_at);
-             CREATE TABLE IF NOT EXISTS calculation_summaries (
-                 day TEXT PRIMARY KEY,
-                 count INTEGER NOT NULL,
-                 total_stake_pence INTEGER NOT NULL,
-                 total_expected_pence INTEGER NOT NULL,
-                 best_expected_pence INTEGER NOT NULL,
-                 worst_expected_pence INTEGER NOT NULL
-             );",
+             CREATE TABLE IF NOT EXISTS compacted_bets (id TEXT PRIMARY KEY) WITHOUT ROWID;",
         )?;
         Ok(store)
     }

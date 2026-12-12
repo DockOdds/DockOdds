@@ -21,7 +21,12 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
   let selectedKey = "";
   let currentMatches = [];
   let stakeTimer = null;
-  const calculator = setupCalculator({ scope, settings: () => workspace.settings.value, onLogged });
+  const calculator = setupCalculator({
+    scope,
+    settings: () => workspace.settings.value,
+    logging: () => workspace?.maintenance?.config,
+    onLogged,
+  });
 
   function currentBookId() {
     return task?.value.book ?? $("match-book").value;
@@ -59,6 +64,7 @@ export function setupMatcher({ onLogged, onBookUpdated, switchExchange }) {
     syncExchangeDisplay(data.settings);
     const current = task && data.tasks.find(row => row.id === task.id);
     if (reset || (task && !current)) open(current || null);
+    else calculator.refreshDisplay();
   }
 
   function open(row) {

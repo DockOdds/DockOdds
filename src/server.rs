@@ -11,7 +11,7 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculations, calculator, ledger, maintenance, odds, secrets::Secrets,
+    auth::Auth, books, calculator, ledger, maintenance, odds, secrets::Secrets,
     settings, store::Store, tasks,
 };
 
@@ -70,8 +70,6 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/calculate", post(calculator::run))
-        .route("/api/calculations", get(calculations::list))
-        .route("/api/calculations.csv", get(calculations::export_csv))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/bets", get(ledger::list).post(ledger::log))
@@ -90,7 +88,6 @@ pub fn routes(app: Shared) -> Router {
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
         )
-        .route("/api/maintenance/run", post(maintenance::run_now))
         .route(
             "/api/settings/keys/{source}",
             put(settings::save_key).delete(settings::remove_key),
@@ -508,100 +505,89 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stores_calculations_exports_csv_and_runs_configurable_cleanup() {
-        let password = "integration-test-password-calc";
+    async fn saves_bet_retention_and_auto_logs_profit_by_strategy() {
+        let password = "integration-test-password-autolog";
         let server = spawn_test_server(password).await;
         let client = reqwest::Client::new();
         let cookie = sign_in(&client, &server.base, password).await;
 
-        let prices = json!({
-            "back": 3.0, "lay": 3.1, "stake": 10.0, "commission": 2.0, "mode": "qualifying"
-        });
-        let calc = client
-            .post(format!("{}/api/calculate", server.base))
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
-            .json(&prices)
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
             .send()
             .await
             .unwrap();
-        assert_eq!(calc.status(), StatusCode::OK);
+        assert_eq!(add_book.status(), StatusCode::CREATED);
 
-        let preview = client
-            .post(format!("{}/api/calculate?preview=1", server.base))
-            .header(header::COOKIE, &cookie)
-            .header("x-matched-better", "web")
-            .json(&prices)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(preview.status(), StatusCode::OK);
-
-        let list: Value = client
-            .get(format!("{}/api/calculations", server.base))
-            .header(header::COOKIE, &cookie)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(list["raw_count"], 1);
-
-        let csv_resp = client
-            .get(format!("{}/api/calculations.csv", server.base))
-            .header(header::COOKIE, &cookie)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(csv_resp.status(), StatusCode::OK);
-        assert!(
-            csv_resp
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .contains("text/csv")
-        );
-        let csv_body = csv_resp.text().await.unwrap();
-        assert!(csv_body.contains("record_type,date_or_timestamp"));
-        assert!(csv_body.contains("calculation,"));
-
-        let bad_timer = client
+        let bad_retention = client
             .put(format!("{}/api/maintenance", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
-            .json(&json!({ "interval_minutes": 2, "calc_retention_days": 0, "bet_retention_days": 30 }))
+            .json(&json!({
+                "bet_retention_days": 0,
+                "auto_log_profit": true,
+                "profit_strategy": "fifty_fifty"
+            }))
             .send()
             .await
             .unwrap();
-        assert_eq!(bad_timer.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_retention.status(), StatusCode::BAD_REQUEST);
 
-        let save_timer = client
+        let save = client
             .put(format!("{}/api/maintenance", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
-            .json(&json!({ "interval_minutes": 30, "calc_retention_days": 0, "bet_retention_days": 30 }))
+            .json(&json!({
+                "bet_retention_days": 45,
+                "auto_log_profit": true,
+                "profit_strategy": "fifty_fifty"
+            }))
             .send()
             .await
             .unwrap();
-        assert_eq!(save_timer.status(), StatusCode::NO_CONTENT);
+        assert_eq!(save.status(), StatusCode::NO_CONTENT);
 
-        let ran: Value = client
-            .post(format!("{}/api/maintenance/run", server.base))
+        let status: Value = client
+            .get(format!("{}/api/maintenance", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["config"]["bet_retention_days"], 45);
+        assert_eq!(status["config"]["auto_log_profit"], true);
+        assert_eq!(status["config"]["profit_strategy"], "fifty_fifty");
+
+        let logged: Value = client
+            .post(format!("{}/api/bets", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
+            .json(&json!({
+                "id": "000000000000000000000000000000f1",
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "league": "soccer_epl",
+                "prices": {
+                    "back": 4.0, "lay": 4.2, "stake": 10.0, "commission": 0.0, "mode": "qualifying"
+                }
+            }))
             .send()
             .await
             .unwrap()
             .json()
             .await
             .unwrap();
-        assert_eq!(ran["condensed_calculations"], 1);
+        assert_eq!(logged["auto_settled"], true);
+        assert_eq!(logged["expected_pence"], -47);
 
-        let after: Value = client
-            .get(format!("{}/api/calculations", server.base))
+        let report: Value = client
+            .get(format!("{}/api/ledger", server.base))
             .header(header::COOKIE, &cookie)
             .send()
             .await
@@ -609,19 +595,10 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(after["raw_count"], 0);
-        assert_eq!(after["totals"]["condensed_count"], 1);
-
-        let condensed_csv = client
-            .get(format!("{}/api/calculations.csv", server.base))
-            .header(header::COOKIE, &cookie)
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(condensed_csv.contains("daily_summary,"));
+        assert_eq!(report["open"].as_array().unwrap().len(), 0);
+        assert_eq!(report["recent_settled"].as_array().unwrap().len(), 1);
+        assert_eq!(report["realised_pence"], -47);
+        assert_eq!(report["open_expected_pence"], 0);
     }
 
     #[tokio::test]

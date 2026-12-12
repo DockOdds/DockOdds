@@ -26,6 +26,16 @@ pub(super) struct Settlement {
     withdrawals: Vec<Withdrawal>,
 }
 
+impl Settlement {
+    pub(super) fn auto(net_pence: i64, date: NaiveDate) -> Self {
+        Self {
+            net_pence,
+            date,
+            withdrawals: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Venue {

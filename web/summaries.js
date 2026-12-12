@@ -16,6 +16,7 @@ export function setupSummaries(workspace) {
       const current = workspace();
       if (revision !== started || !current) return;
       renderTotals(report);
+      renderActivity(report);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
       renderManual(current, report.manual);
@@ -43,6 +44,32 @@ function showTotals(id, totals) {
   $(id).replaceChildren(...totals.map(([label, pence, detail, signed]) => {
     const cell = element("div");
     const value = element("dd", signed ? signedPounds(pence) : pounds(pence), signed ? amountClass(pence / 100) : "amount");
+    if (detail) value.append(element("small", detail));
+    cell.append(element("dt", label), value);
+    return cell;
+  }));
+}
+
+function renderActivity(report) {
+  const activity = report.activity ?? {
+    this_week: 0, last_7_days: 0, last_30_days: 0, active_days_30d: 0, bets_per_week: 0, last_logged_at: null,
+  };
+  const attention = report.open.length + report.withdrawals.length;
+  const attentionDetail = count(report.open.length, "open bet")
+    + " · " + count(report.withdrawals.length, "withdrawal");
+  const avgDays = activity.last_30_days > 0
+    ? "~every " + (30 / activity.last_30_days).toFixed(1) + " days"
+    : "No bets in last 30 days";
+  const lastNote = activity.last_logged_at ? "Last bet " + dateTime(activity.last_logged_at) : "No bets logged yet";
+  const cells = [
+    ["Bet log items", String(attention), attentionDetail],
+    ["Bets this week", String(activity.this_week), "Mon–Sun · " + activity.last_7_days + " in last 7 days"],
+    ["Bets (last 30 days)", String(activity.last_30_days), "Across " + count(activity.active_days_30d, "active day")],
+    ["Cadence", activity.bets_per_week.toFixed(1) + " / wk", avgDays + " · " + lastNote],
+  ];
+  $("summary-activity").replaceChildren(...cells.map(([label, text, detail]) => {
+    const cell = element("div");
+    const value = element("dd", text, "amount");
     if (detail) value.append(element("small", detail));
     cell.append(element("dt", label), value);
     return cell;

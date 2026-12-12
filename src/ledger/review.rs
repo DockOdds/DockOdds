@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
-use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use chrono_tz::Europe::London;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -244,6 +246,16 @@ struct ManualSummary {
 }
 
 #[derive(Serialize, Default)]
+struct ActivitySummary {
+    this_week: usize,
+    last_7_days: usize,
+    last_30_days: usize,
+    active_days_30d: usize,
+    bets_per_week: f64,
+    last_logged_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Default)]
 pub struct Report {
     open: Vec<Row<Bet>>,
     recent_settled: Vec<Row<Bet>>,
@@ -259,13 +271,15 @@ pub struct Report {
     unpriced_open: usize,
     months: Vec<Month>,
     manual: ManualSummary,
+    activity: ActivitySummary,
 }
 
 pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
+    let today = Utc::now().with_timezone(&London).date_naive();
     let mut report = Report {
-        months: recent_months(Utc::now().with_timezone(&London).date_naive()),
+        months: recent_months(today),
         ..Report::default()
     };
     if let Some(history) = store::get::<CompactHistory>(&tx, "ledger", "compacted")? {
@@ -280,6 +294,7 @@ pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     let mut bets = store::list::<Bet>(&tx, "bet")?;
     bets.retain(|row| !row.value.archived);
     bets.sort_by_key(|row| std::cmp::Reverse(row.value.logged_at));
+    report.activity = summarize_activity(&bets, today);
     for row in bets {
         report.add(row);
     }
@@ -401,6 +416,43 @@ impl ManualSummary {
     }
 }
 
+fn summarize_activity(bets: &[Row<Bet>], today: NaiveDate) -> ActivitySummary {
+    let week_start = today - Days::new(u64::from(today.weekday().num_days_from_monday()));
+    let cutoff_7 = today - Days::new(6);
+    let cutoff_30 = today - Days::new(29);
+    let mut this_week = 0usize;
+    let mut last_7_days = 0usize;
+    let mut last_30_days = 0usize;
+    let mut active_days = HashSet::new();
+
+    for row in bets {
+        let day = row.value.logged_at.with_timezone(&London).date_naive();
+        if day > today {
+            continue;
+        }
+        if day >= week_start {
+            this_week += 1;
+        }
+        if day >= cutoff_7 {
+            last_7_days += 1;
+        }
+        if day >= cutoff_30 {
+            last_30_days += 1;
+            active_days.insert(day);
+        }
+    }
+
+    let bets_per_week = ((last_30_days as f64 * 7.0 / 30.0) * 10.0).round() / 10.0;
+    ActivitySummary {
+        this_week,
+        last_7_days,
+        last_30_days,
+        active_days_30d: active_days.len(),
+        bets_per_week,
+        last_logged_at: bets.first().map(|row| row.value.logged_at),
+    }
+}
+
 fn recent_months(today: NaiveDate) -> Vec<Month> {
     let month = today.with_day(1).unwrap();
     (0..6)
@@ -439,5 +491,34 @@ mod tests {
         assert_eq!(report.manual.realised_pence, 250);
         assert_eq!(report.months.last().unwrap().net_pence, 250);
         assert_eq!(report.realised_count, 1);
+    }
+
+    #[test]
+    fn summarizes_weekly_counts_active_days_and_cadence() {
+        let make = |id: &str, at: &str| Row {
+            id: id.into(),
+            value: serde_json::from_value::<Bet>(json!({
+                "book": "coral", "event": "Match", "selection": "Home",
+                "mode": "qualifying", "logged_at": at, "expected_pence": -40
+            }))
+            .unwrap(),
+        };
+        // Saturday 2026-12-12 (week started Monday 2026-12-07)
+        let today = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let bets = vec![
+            make("1", "2026-12-12T10:00:00Z"),
+            make("2", "2026-12-11T18:00:00Z"),
+            make("3", "2026-12-11T12:00:00Z"),
+            make("4", "2026-12-06T12:00:00Z"),
+            make("5", "2026-11-20T12:00:00Z"),
+            make("6", "2026-10-01T12:00:00Z"),
+        ];
+        let activity = summarize_activity(&bets, today);
+        assert_eq!(activity.this_week, 3);
+        assert_eq!(activity.last_7_days, 4);
+        assert_eq!(activity.last_30_days, 5);
+        assert_eq!(activity.active_days_30d, 4);
+        assert_eq!(activity.bets_per_week, 1.2);
+        assert!(activity.last_logged_at.is_some());
     }
 }

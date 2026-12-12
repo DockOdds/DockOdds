@@ -195,6 +195,7 @@ request -d "$manual" "$base/api/bets" >/dev/null
 request "$base/api/ledger" | jq -e '
     .manual.open_expected_pence == .open_expected_pence
     and .overall_pence == (.realised_pence + .open_expected_pence)
+    and (.months | map(.net_pence) | add) == (-235 + .open_expected_pence)
     and .manual.recent[0].realised == false
 ' >/dev/null
 request -X PUT -d '{"net":7.25}' "$base/api/bets/00000000000000000000000000000002/settlement" >/dev/null

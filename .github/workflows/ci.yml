@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (Clippy, Release Check & Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (matches Dockerfile)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Enforce coding standards (Clippy)
+        run: cargo clippy --locked -- -D warnings
+
+      - name: Verify release build compiles cleanly
+        run: cargo check --release --locked
+
+      - name: Run unit and HTTP integration tests
+        run: cargo test --locked
+
+  web:
+    name: Web JS Syntax Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check JavaScript syntax across web modules
+        run: |
+          for file in web/*.js; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+  docker:
+    name: Docker Build & Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build DockOdds container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: dockodds:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run synthetic container smoke test (offline)
+        run: bash tests/container-smoke.sh dockodds:ci

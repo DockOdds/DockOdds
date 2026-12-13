@@ -5,10 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: read
-  packages: write
+permissions: {}
 
 concurrency:
   group: auto-release-main
@@ -17,18 +14,34 @@ concurrency:
 jobs:
   release:
     name: Auto Release (Patch / Minor on Breaking)
+    # Hard guard: only the canonical DockOdds/DockOdds repository on refs/heads/main
+    # may ever build, attest, tag, or publish a release or container image.
+    if: github.repository == 'DockOdds/DockOdds' && github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+      pull-requests: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with:
+          egress-policy: audit
+
       - name: Checkout full history and tags
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: Calculate next version
         id: version
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const fs = require("fs");
@@ -137,18 +150,18 @@ jobs:
 
       - name: Set up Docker Buildx
         if: steps.version.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build and verify container image
         if: steps.version.outputs.skip != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/Dockerfile
           load: true
           tags: dockodds:release
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: true
+          cache-to: type=local,dest=/tmp/.buildx-cache,mode=max
 
       - name: Run offline container smoke test
         if: steps.version.outputs.skip != 'true'
@@ -156,15 +169,16 @@ jobs:
 
       - name: Log in to GitHub Container Registry
         if: steps.version.outputs.skip != 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push versioned image to GHCR
+        id: push
         if: steps.version.outputs.skip != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/Dockerfile
@@ -173,21 +187,38 @@ jobs:
             ${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}
             ${{ steps.version.outputs.image }}:${{ steps.version.outputs.minor_tag }}
             ${{ steps.version.outputs.image }}:latest
-          cache-from: type=gha
+          cache-from: type=local,src=/tmp/.buildx-cache
+
+      - name: Attest SLSA build provenance for released container image
+        if: steps.version.outputs.skip != 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ${{ steps.version.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
       - name: Create GitHub Release and tag
         if: steps.version.outputs.skip != 'true'
-        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_BUMP: ${{ steps.version.outputs.bump }}
+          RELEASE_REASON: ${{ steps.version.outputs.reason }}
+          RELEASE_IMAGE: ${{ steps.version.outputs.image }}
+          RELEASE_DIGEST: ${{ steps.push.outputs.digest }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
-            const tag = "${{ steps.version.outputs.tag }}";
-            const bump = "${{ steps.version.outputs.bump }}";
-            const reason = "${{ steps.version.outputs.reason }}";
-            const image = "${{ steps.version.outputs.image }}";
+            const tag = process.env.RELEASE_TAG;
+            const bump = process.env.RELEASE_BUMP;
+            const reason = process.env.RELEASE_REASON;
+            const image = process.env.RELEASE_IMAGE;
+            const digest = process.env.RELEASE_DIGEST;
             const header = [
               `Automatic **${bump}** release (${reason}).`,
               "",
-              `Container image: \`${image}:${tag}\``,
+              `- Container image: \`${image}:${tag}\``,
+              `- Image digest: \`${image}@${digest}\``,
+              `- Verify provenance: \`gh attestation verify oci://${image}@${digest} --owner ${context.repo.owner}\``,
               "",
             ].join("\n");
 

@@ -4,9 +4,8 @@
   <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
   <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
   <p>
-    <a href="https://dockodds.co.uk"><strong>Website</strong></a> ·
-    <a href="https://dockodds.co.uk/#quick-deploy"><strong>Quick-Deploy Server (Coming Soon)</strong></a> ·
-    <a href="https://dockodds.co.uk/#guides"><strong>Setup Guides</strong></a> ·
+    <a href="#getting-started-choose-what-suits-you"><strong>Quick-Deploy Server (Coming Soon)</strong></a> ·
+    <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
     <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
     <a href="LICENSE"><strong>Licence</strong></a>
   </p>

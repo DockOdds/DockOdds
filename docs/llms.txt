@@ -1,0 +1,26 @@
+# DockOdds
+
+> Self-hosted, locally hostable matched-betting odds calculator, Odds Search, offer to-do queue, and personal SQLite bet ledger packaged as a single hardened Rust + Docker container. Free for personal non-commercial use with no monthly software fee and no paywalls.
+
+## Overview
+- **Website:** https://dockodds.co.uk/
+- **Repository:** https://github.com/DockOdds/DockOdds
+- **Container Image:** `ghcr.io/dockodds/dockodds:latest` (versioned releases from `v1.0.0`)
+- **Licence:** PolyForm Noncommercial License 1.0.0 (free for personal non-commercial use; commercial licence required for business use)
+- **Support / Funding:** Voluntary community sponsorship via https://github.com/sponsors/DockOdds
+- **Compliance:** Strictly 18+ (UK). DockOdds is personal calculation and record-keeping software—not a bookmaker or UKGC-licensed gambling operator. It does not accept or place bets, never asks for bookmaker/exchange logins, and does not guarantee profit.
+
+## Core Capabilities
+- **Odds Search:** Compares locally cached bookmaker back odds against exchange lay odds (Smarkets, Betfair Exchange, Matchbook) for 0 API credits once fetched. Qualifying bets sort from closest back/lay odds (`Diff`) to furthest away; free bets sort by highest guaranteed extraction.
+- **Bring Your Own Key (BYOK) or Manual Mode:** Works with free-tier keys from The Odds API (500/month free) or OddsPapi (250/month free), or completely offline/free in Manual entry mode with no API key. Every paid fetch estimates credit cost and asks for explicit confirmation before calling a provider.
+- **Live Lay Calculator:** Real-time qualifying, SNR free-bet, and SR free-bet lay stake, liability, cash needed, Back/Lay win outcomes, one-click Lay stake copy, and clickable bookmaker/exchange links.
+- **Offer To-dos & Atomic Bet Ledger:** Add single or multi-bet qualifying/free-bet bundles, log bets atomically (completing linked to-dos in one SQLite transaction), settle outcomes in two clicks, track venue withdrawals, and review 6-month P&L summaries.
+- **Optional External Free-Bet REST API:** Disabled by default in Settings; supports SHA-256-hashed Bearer tokens (`POST /api/v1/free-bets`) with idempotency keys for external automations (Home Assistant, iOS Shortcuts, webhooks, scripts).
+- **Upcoming Quick-Deploy Hosted Container:** A streamlined low-cost hosted container option is planned for non-technical users who prefer not to install Docker locally.
+
+## Documentation Links
+- [Full Plain-Text Knowledge Base (llms-full.txt)](https://dockodds.co.uk/llms-full.txt)
+- [External Free-Bet REST API Reference](https://dockodds.co.uk/rest-api.md)
+- [GitHub Repository & README](https://github.com/DockOdds/DockOdds)
+- [Licence (PolyForm Noncommercial 1.0.0)](https://github.com/DockOdds/DockOdds/blob/main/LICENSE)
+- [GitHub Sponsors](https://github.com/sponsors/DockOdds)

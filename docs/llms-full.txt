@@ -1,0 +1,89 @@
+# DockOdds — Complete Documentation for AI Agents & Search Engines
+
+Canonical URL: https://dockodds.co.uk/
+Repository: https://github.com/DockOdds/DockOdds
+Container registry: ghcr.io/dockodds/dockodds
+Latest major release: v1.0.0
+Licence: PolyForm Noncommercial License 1.0.0 (https://github.com/DockOdds/DockOdds/blob/main/LICENSE)
+Sponsors: https://github.com/sponsors/DockOdds
+
+---
+
+## 1. What DockOdds Is (and Is Not)
+
+DockOdds is a lightweight, self-hosted Rust + Docker web application for personal matched-betting calculations and record-keeping. It applies standard lay-bet mathematics to bookmaker and exchange odds obtained via a user's own API key (or entered manually), stores everything privately in a local SQLite database, and removes the need for a recurring monthly matched-betting software subscription.
+
+DockOdds is **not** a bookmaker, betting exchange, tipping service, or UKGC-licensed gambling operator. It never places bets, never stores bookmaker or exchange passwords, and never guarantees profit. Intended strictly for 18+ users (UK safer gambling support: GambleAware.org, GamCare 0808 8020 133, GAMSTOP.co.uk).
+
+---
+
+## 2. Key Features
+
+1. **Odds Search (Cached-First):**
+   - Compares saved bookmaker back prices against Smarkets, Betfair Exchange, or Matchbook lay prices locally in SQLite for 0 API credits.
+   - **Qualifying mode** sorts strictly from closest back/lay decimal odds difference (`|lay - back|`) to furthest away, displaying the exact bet to make, back/lay prices, and colour-coded `Diff` badges on every row.
+   - **Free bet mode** ranks by highest guaranteed extraction (SNR or SR), breaking ties by closest odds.
+   - Configurable **Qualifying min/max odds**, **Free bet min/max odds**, **Match window (1–14 days)**, **Max matches shown (5–100)**, and active **Sports & leagues** (defaults to Football and Horse Racing).
+   - Supports **Similar odds to** mapping (reusing saved prices from another bookmaker when a bookie lacks a direct API feed) and **Matched exchange** fallback.
+
+2. **Live Lay Calculator:**
+   - Standard qualifying formula: `lay_stake = (stake * back) / (lay - commission_rate)`.
+   - Standard SNR free-bet formula: `lay_stake = (stake * (back - 1)) / (lay - commission_rate)`.
+   - Standard SR free-bet formula: `lay_stake = (stake * back) / (lay - commission_rate)`.
+   - Displays lay stake with one-click Copy (with HTTP/mobile fallback), lay liability, cash needed, Back wins / Lay wins outcomes, and direct bookmaker/Smarkets links.
+
+3. **Offer To-dos & Atomic Bet Log:**
+   - Create single bets or multi-bet offer bundles (e.g., 1 qualifying bet + multiple free bets) in one form.
+   - Logging a bet saves the calculation, records conservative expected P&L (or auto-settles via configurable Lesser / Greater / 50-50 strategy), and completes any linked to-do inside a single SQLite transaction.
+   - Two-click settlements (**Back won / Lay won**), withdrawal tracking by venue, configurable bet-history retention rollup, and 6-month P&L summaries.
+
+4. **Security & Privacy Architecture:**
+   - Runs as non-root (`10001:10001`) on a read-only `gcr.io/distroless/cc-debian13:nonroot` image with all Linux capabilities dropped (`cap_drop: [ALL]`, `no-new-privileges`).
+   - Built with `#![forbid(unsafe_code)]`, strict Clippy lints, Argon2 password hashing, `HttpOnly; SameSite=Strict` session cookies, strict Content-Security-Policy (`default-src 'none'`), and a private `0600` SQLite secrets vault (`/data/private/secrets.sqlite`).
+   - Optional External Free-Bet REST API (`/api/v1/free-bets`, `/api/v1/bookmakers`) disabled by default, authenticated via SHA-256-hashed Bearer tokens verified in constant time (`subtle::ConstantTimeEq`) with idempotency keys.
+
+---
+
+## 3. How to Deploy & Use DockOdds
+
+### Option A: Quick-Deploy Hosted Container (Coming Soon)
+A low-cost hosted container option is planned for users who do not want to install Docker or use a terminal.
+
+### Option B: Self-Host Locally (Free with Docker)
+```sh
+git clone https://github.com/DockOdds/DockOdds.git
+cd DockOdds
+docker compose build
+docker compose run --rm matchedbetter secret set app-password
+docker compose up -d
+```
+Open `http://localhost:8080` and sign in with your workspace password.
+
+### Connecting a Free-Tier Odds API Key
+- **The Odds API (Recommended — 500/month free):** Sign up at https://the-odds-api.com (no card required), copy the emailed key, and save it under **Settings → APIs & Quota → Provider keys**. Works with Smarkets, Betfair Exchange, and Matchbook.
+- **OddsPapi (Alternative — 250/month free):** Sign up at https://oddspapi.io and save under **Provider keys**.
+- **Manual entry (No API key):** Select **Manual entry** in **Settings → Matching** to use the calculator, to-dos, bet log, and summaries completely offline.
+
+### Efficient Searching & Stretching Free API Credits
+- **Search matches** costs **0 credits** (searches local SQLite snapshots).
+- **Get fresh matches** calls the provider and always displays the estimated credit cost and remaining balance for confirmation first.
+- Pull a single league (1 credit) instead of all leagues when refreshing; disable unused leagues in **Settings → Sports**; set Qualifying & Free-bet min/max odds and a 2–3 day match window in **Settings → Matching**; reuse one daily snapshot across all of the day's offers.
+
+---
+
+## 4. Frequently Asked Questions
+
+- **Is DockOdds free?** Yes, the full application is free for personal non-commercial use under the PolyForm Noncommercial License 1.0.0 with no paywalled features. Voluntary sponsorship via GitHub Sponsors helps cover ongoing development costs.
+- **Do I need a paid odds API subscription?** No. You can use Manual entry mode with no API key at all, or use free-tier keys from The Odds API (500 requests/month) or OddsPapi (250/month) by pulling once a day per active league.
+- **Does DockOdds need my bookmaker or exchange passwords?** No. DockOdds never asks for or stores bookmaker/exchange credentials and never places bets on your behalf.
+- **Where is my data stored?** Entirely inside your own private SQLite database volume (`/data/matchedbetter.sqlite` and `/data/private/secrets.sqlite`). Nothing is sent to DockOdds servers.
+- **Can I automate adding free bets from external tools?** Yes. Enable the optional External Free-Bet REST API in **Settings → APIs & Quota**, generate a Bearer token, and send `POST /api/v1/free-bets` (full spec at https://dockodds.co.uk/rest-api.md).
+
+---
+
+## 5. Project Roadmap
+1. Low-cost hosted container deployment for non-technical users.
+2. Improved direct bookmaker event and market deep links.
+3. Accumulator (acca) calculator and ongoing odds-ranking algorithm optimisation.
+4. Optional automated email offer filter to parse incoming offers into To-dos (recommended only for dedicated matched-betting email accounts).
+5. Additional matched-betting calculators.

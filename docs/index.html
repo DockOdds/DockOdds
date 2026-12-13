@@ -3,10 +3,111 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DockOdds — Locally Hostable Odds Maths &amp; Bet Ledger in Docker</title>
-  <meta name="description" content="DockOdds is a locally hostable Rust and Docker workspace applying straightforward lay-bet maths to odds pulled from your own API key or entered manually. Free for personal non-commercial use with no paywalls.">
+  <title>DockOdds — Self-Hosted Matched-Betting Calculator, Odds Search &amp; Bet Tracker (Docker)</title>
+  <meta name="description" content="Free self-hosted matched-betting lay calculator, cached Odds Search, offer to-dos, and private SQLite bet ledger in Rust &amp; Docker. Bring your own free-tier API key or enter odds manually—no monthly fee, no paywalls.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#0e2c23">
+  <link rel="canonical" href="https://dockodds.co.uk/">
+  <link rel="alternate" type="text/markdown" href="/llms.txt" title="DockOdds LLM-friendly summary">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DockOdds">
+  <meta property="og:locale" content="en_GB">
+  <meta property="og:url" content="https://dockodds.co.uk/">
+  <meta property="og:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
+  <meta property="og:description" content="Straightforward lay-bet maths, cached Odds Search, offer to-dos, and a private bet log in one Docker container. Free for personal use without a monthly fee.">
+  <meta property="og:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
+  <meta property="og:image:width" content="1360">
+  <meta property="og:image:height" content="900">
+  <meta property="og:image:alt" content="DockOdds Odds Search and live lay bet calculator interface">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
+  <meta name="twitter:description" content="Free personal lay-bet calculator, cached Odds Search, to-dos, and private SQLite bet tracker in Docker—without a monthly fee.">
+  <meta name="twitter:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "DockOdds",
+        "url": "https://dockodds.co.uk/",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Linux, macOS, Windows (Docker)",
+        "softwareVersion": "1.0.0",
+        "description": "Self-hosted Rust and Docker workspace for personal matched-betting lay calculations, cached Odds Search, offer to-do tracking, and private SQLite bet logging.",
+        "license": "https://github.com/DockOdds/DockOdds/blob/main/LICENSE",
+        "codeRepository": "https://github.com/DockOdds/DockOdds",
+        "image": "https://dockodds.co.uk/screenshots/odds-search.png",
+        "screenshot": [
+          "https://dockodds.co.uk/screenshots/odds-search.png",
+          "https://dockodds.co.uk/screenshots/todos.png",
+          "https://dockodds.co.uk/screenshots/summaries.png",
+          "https://dockodds.co.uk/screenshots/settings.png"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "GBP"
+        },
+        "featureList": [
+          "Cached Odds Search sorting qualifying bets from closest to furthest back/lay odds",
+          "Live qualifying, SNR free-bet, and SR free-bet lay calculator",
+          "Bring-your-own free-tier API key support (The Odds API, OddsPapi) or offline Manual entry",
+          "Single and multi-bet offer to-dos and atomic SQLite bet logging",
+          "Two-click settlements, venue withdrawal tracking, and 6-month P&L summaries",
+          "Optional Bearer-authenticated External Free-Bet REST API"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is DockOdds free for personal use?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Every feature in the repository is free for personal non-commercial use under the PolyForm Noncommercial License 1.0.0, with no paywalls or recurring software fee. Ongoing development is supported voluntarily via GitHub Sponsors."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need a paid odds API subscription?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. You can use Manual entry mode with no API key at all, or connect your own free-tier key from The Odds API (500 requests per month) or OddsPapi (250 per month). Searching saved odds in DockOdds costs 0 credits."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does DockOdds need my bookmaker or exchange passwords?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. DockOdds never asks for bookmaker or exchange logins and never places bets for you. It calculates lay stakes, compares odds from your chosen API or manual entry, and stores your personal bet log locally in SQLite."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I use DockOdds if I am not a developer?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. A quick-deploy low-cost hosted container option is coming soon so you can launch a private DockOdds server in a couple of clicks without using a terminal, or you can self-host free at home using Docker Desktop in five copy-and-paste commands."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does DockOdds avoid wasting free API credits?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "DockOdds separates searching saved odds (0 credits) from fetching fresh odds. Every paid refresh displays the estimated credit cost and remaining balance for confirmation first, enforces configurable monthly caps, and caches snapshots locally so one daily fetch per active league is typically enough."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
   <header class="site-header">
@@ -21,6 +122,7 @@
         <a href="#screenshots">Screenshots</a>
         <a href="#quick-deploy">Get Started</a>
         <a href="#roadmap">Roadmap</a>
+        <a href="#faq">FAQ</a>
         <a href="#license">Sponsorship &amp; Licence</a>
         <a class="nav-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor</a>
         <a class="nav-cta" href="https://github.com/DockOdds/DockOdds">GitHub</a>
@@ -487,6 +589,39 @@ docker compose up -d</pre>
         </div>
       </div>
     </section>
+
+    <section class="band" id="faq">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">Common questions</span>
+          <h2>Frequently asked questions.</h2>
+          <p>Straight answers about costs, API keys, privacy, and how DockOdds runs.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Is DockOdds free for personal use?</summary>
+            <p>Yes. Every feature in the repository is free for personal non-commercial use under the <strong>PolyForm Noncommercial License 1.0.0</strong>, with no paywalls or recurring software fee. Ongoing development is supported voluntarily via <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Do I need a paid odds API subscription?</summary>
+            <p>No. You can use <strong>Manual entry</strong> mode with no API key at all, or connect your own free-tier key from <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer">The Odds API</a> (500 requests/month free) or <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer">OddsPapi</a> (250/month free). Searching saved odds in DockOdds costs <strong>0 credits</strong>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does DockOdds need my bookmaker or exchange passwords?</summary>
+            <p>No. DockOdds never asks for bookmaker or exchange logins and never places bets for you. It calculates lay stakes, compares odds from your chosen API or manual entry, and stores your personal bet log privately in your own SQLite database.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I use DockOdds if I am not a developer?</summary>
+            <p>Yes. A quick-deploy low-cost hosted container option is coming soon so you can launch a private DockOdds server in a couple of clicks without using a terminal—or you can run it completely free on your own computer with Docker Desktop using five copy-and-paste lines.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does DockOdds avoid wasting free API credits?</summary>
+            <p>DockOdds separates <strong>Search matches</strong> (0 credits, reads saved SQLite odds) from <strong>Get fresh matches</strong> (calls your API provider). Every paid refresh displays the estimated credit cost and remaining balance for confirmation first, enforces your configurable monthly cap, and caches snapshots locally so one daily fetch per active league is usually enough.</p>
+          </details>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
@@ -504,6 +639,8 @@ docker compose up -d</pre>
           <a href="#screenshots">Screenshots</a>
           <a href="#guides">User Guides</a>
           <a href="#roadmap">Roadmap</a>
+          <a href="#faq">FAQ</a>
+          <a href="./llms.txt">llms.txt</a>
           <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a>
           <a href="https://github.com/DockOdds/DockOdds">GitHub</a>
           <a href="https://github.com/DockOdds/DockOdds/blob/main/LICENSE">Licence</a>

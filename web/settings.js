@@ -79,6 +79,10 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         max_matches: Math.trunc(number("max-matches") ?? 40),
         odds_monthly_limit: prev.odds_monthly_limit ?? null,
         oddspapi_monthly_limit: prev.oddspapi_monthly_limit ?? null,
+        qualifying_min_odds: number("qualifying-min-odds"),
+        qualifying_max_odds: number("qualifying-max-odds"),
+        freebet_min_odds: number("freebet-min-odds"),
+        freebet_max_odds: number("freebet-max-odds"),
       },
     });
     await reload({ resetMatcher: true });
@@ -360,6 +364,10 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("commission").value = value.commission;
       $("match-days").value = value.match_days ?? 3;
       $("max-matches").value = value.max_matches ?? 40;
+      $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";
+      $("qualifying-max-odds").value = value.qualifying_max_odds ?? "";
+      $("freebet-min-odds").value = value.freebet_min_odds ?? "";
+      $("freebet-max-odds").value = value.freebet_max_odds ?? "";
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;

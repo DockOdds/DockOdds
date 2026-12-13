@@ -102,6 +102,10 @@ pub const MIN_MAX_MATCHES: u16 = 5;
 pub const MAX_MAX_MATCHES: u16 = 100;
 /// Maximum configurable monthly API request/credit cap.
 pub const MAX_MONTHLY_LIMIT: u32 = 1_000_000;
+/// Minimum valid decimal back odds configurable in Settings.
+pub const MIN_ODDS_BOUND: f64 = 1.01;
+/// Maximum valid decimal back odds configurable in Settings.
+pub const MAX_ODDS_BOUND: f64 = 10_000.0;
 
 fn default_match_days() -> u8 {
     DEFAULT_MATCH_DAYS
@@ -128,9 +132,18 @@ pub struct Settings {
     pub odds_monthly_limit: Option<u32>,
     #[serde(default)]
     pub oddspapi_monthly_limit: Option<u32>,
+    #[serde(default)]
+    pub qualifying_min_odds: Option<f64>,
+    #[serde(default)]
+    pub qualifying_max_odds: Option<f64>,
+    #[serde(default)]
+    pub freebet_min_odds: Option<f64>,
+    #[serde(default)]
+    pub freebet_max_odds: Option<f64>,
 }
 
 impl Settings {
+    /// Resolves the exchange feed key for `source`, falling back to `matched_exchange`.
     pub fn resolve_exchange(self, source: Source) -> Option<(Exchange, Option<&'static str>)> {
         if self.exchange.provider_key(source).is_some() {
             return Some((self.exchange, None));
@@ -139,6 +152,16 @@ impl Settings {
         matched
             .provider_key(source)
             .map(|_| (matched, Some(matched.name())))
+    }
+
+    /// Returns the configured `(min, max)` decimal back-odds bounds for `mode`.
+    pub fn odds_bounds(self, mode: crate::calculator::Mode) -> (Option<f64>, Option<f64>) {
+        match mode {
+            crate::calculator::Mode::Freebet => (self.freebet_min_odds, self.freebet_max_odds),
+            crate::calculator::Mode::Qualifying | crate::calculator::Mode::Manual => {
+                (self.qualifying_min_odds, self.qualifying_max_odds)
+            }
+        }
     }
 }
 
@@ -154,6 +177,10 @@ impl Default for Settings {
             max_matches: DEFAULT_MAX_MATCHES,
             odds_monthly_limit: None,
             oddspapi_monthly_limit: None,
+            qualifying_min_odds: None,
+            qualifying_max_odds: None,
+            freebet_min_odds: None,
+            freebet_max_odds: None,
         }
     }
 }
@@ -416,7 +443,20 @@ pub struct Update {
     provider: Source,
 }
 
-/// HTTP handler for `PUT /api/settings`; saves provider, exchange, commission, and block sharing.
+/// Validates an optional `(min, max)` decimal back-odds pair against global bounds.
+fn validate_odds_range(min: Option<f64>, max: Option<f64>, range_err: &'static str, order_err: &'static str) -> Result<()> {
+    let valid =
+        |value: f64| value.is_finite() && (MIN_ODDS_BOUND..=MAX_ODDS_BOUND).contains(&value);
+    if min.is_some_and(|value| !valid(value)) || max.is_some_and(|value| !valid(value)) {
+        return Err(Error::bad(range_err));
+    }
+    if min.zip(max).is_some_and(|(low, high)| low > high) {
+        return Err(Error::bad(order_err));
+    }
+    Ok(())
+}
+
+/// HTTP handler for `PUT /api/settings`; saves provider, exchange, commission, odds bounds, and block sharing.
 pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Result<StatusCode> {
     let mut value = update.value;
     if value.matched_exchange == Some(value.exchange) {
@@ -433,6 +473,18 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     if !(MIN_MAX_MATCHES..=MAX_MAX_MATCHES).contains(&value.max_matches) {
         return Err(Error::bad("Max matches shown must be between 5 and 100."));
     }
+    validate_odds_range(
+        value.qualifying_min_odds,
+        value.qualifying_max_odds,
+        "Qualifying bet odds must be between 1.01 and 10000.",
+        "Qualifying bet minimum odds cannot exceed maximum odds.",
+    )?;
+    validate_odds_range(
+        value.freebet_min_odds,
+        value.freebet_max_odds,
+        "Free bet odds must be between 1.01 and 10000.",
+        "Free bet minimum odds cannot exceed maximum odds.",
+    )?;
     if value
         .odds_monthly_limit
         .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
@@ -551,4 +603,36 @@ pub async fn remove_key(
     let _guard = app.refresh.guard.lock().await;
     app.secrets.save(name, None)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calculator::Mode;
+
+    #[test]
+    fn validates_qualifying_and_freebet_odds_ranges() {
+        let check = |min, max| validate_odds_range(min, max, "range", "order");
+        assert!(check(None, None).is_ok());
+        assert!(check(Some(1.5), Some(5.0)).is_ok());
+        assert!(check(Some(4.0), None).is_ok());
+        assert!(check(None, Some(10.0)).is_ok());
+        assert!(check(Some(1.0), Some(5.0)).is_err());
+        assert!(check(Some(6.0), Some(4.0)).is_err());
+        assert!(check(Some(f64::NAN), None).is_err());
+        assert!(check(None, Some(10_001.0)).is_err());
+    }
+
+    #[test]
+    fn resolves_odds_bounds_by_bet_mode() {
+        let settings = Settings {
+            qualifying_min_odds: Some(1.5),
+            qualifying_max_odds: Some(4.0),
+            freebet_min_odds: Some(4.5),
+            freebet_max_odds: Some(12.0),
+            ..Settings::default()
+        };
+        assert_eq!(settings.odds_bounds(Mode::Qualifying), (Some(1.5), Some(4.0)));
+        assert_eq!(settings.odds_bounds(Mode::Freebet), (Some(4.5), Some(12.0)));
+    }
 }

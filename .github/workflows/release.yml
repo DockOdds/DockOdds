@@ -1,0 +1,205 @@
+name: Auto Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+  packages: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Auto Release (Patch / Minor on Breaking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Calculate next version
+        id: version
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const { execFileSync } = require("child_process");
+
+            const git = (...args) =>
+              execFileSync("git", args, { encoding: "utf8" }).trim();
+
+            const headTags = git("tag", "--points-at", "HEAD")
+              .split("\n")
+              .map(tag => tag.trim())
+              .filter(Boolean);
+
+            const existingSemver = headTags.find(tag => /^v\d+\.\d+\.\d+$/.test(tag));
+            if (existingSemver) {
+              core.info(`HEAD is already tagged with ${existingSemver}; skipping release.`);
+              core.setOutput("skip", "true");
+              return;
+            }
+
+            const allTags = git("tag", "-l", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname")
+              .split("\n")
+              .map(tag => tag.trim())
+              .filter(tag => /^v\d+\.\d+\.\d+$/.test(tag));
+
+            const lastTag = allTags[0] || "";
+            let major = 0;
+            let minor = 1;
+            let patch = 0;
+
+            if (lastTag) {
+              const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(lastTag);
+              major = Number(match[1]);
+              minor = Number(match[2]);
+              patch = Number(match[3]);
+            } else {
+              const cargo = fs.readFileSync("Cargo.toml", "utf8");
+              const match = /^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/m.exec(cargo);
+              if (match) {
+                major = Number(match[1]);
+                minor = Number(match[2]);
+                patch = Number(match[3]);
+              }
+            }
+
+            // Detect breaking change via PR label ("breaking" / "breaking-change"),
+            // git tag containing "breaking", or conventional breaking commit footer/bang.
+            let breakingReason = "";
+
+            if (headTags.some(tag => /breaking/i.test(tag))) {
+              breakingReason = "git tag containing 'breaking'";
+            }
+
+            if (!breakingReason) {
+              const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: context.sha,
+              });
+              for (const pr of prs.data) {
+                const labels = (pr.labels || []).map(l => l.name || "");
+                const hit = labels.find(name => /^breaking(?:[-_\s]change)?$/i.test(name.trim()));
+                if (hit) {
+                  breakingReason = `PR #${pr.number} label '${hit}'`;
+                  break;
+                }
+              }
+            }
+
+            if (!breakingReason) {
+              const range = lastTag ? `${lastTag}..HEAD` : "HEAD~1..HEAD";
+              let logText = "";
+              try {
+                logText = git("log", range, "--format=%s%n%b");
+              } catch {
+                logText = git("log", "-1", "--format=%s%n%b");
+              }
+              if (/^[a-z]+(?:\([^)]+\))?!:/m.test(logText) || /BREAKING[ -]CHANGE:/i.test(logText)) {
+                breakingReason = "breaking commit marker";
+              }
+            }
+
+            let bump = "patch";
+            if (breakingReason) {
+              minor += 1;
+              patch = 0;
+              bump = "minor";
+            } else {
+              patch += 1;
+            }
+
+            const version = `${major}.${minor}.${patch}`;
+            const tag = `v${version}`;
+            const minorTag = `v${major}.${minor}`;
+            const image = `ghcr.io/${context.repo.owner}/${context.repo.repo}`.toLowerCase();
+
+            core.info(`Previous: ${lastTag || "Cargo.toml"} -> Next: ${tag} (${bump}${breakingReason ? `: ${breakingReason}` : ""})`);
+            core.setOutput("skip", "false");
+            core.setOutput("last_tag", lastTag);
+            core.setOutput("version", version);
+            core.setOutput("tag", tag);
+            core.setOutput("minor_tag", minorTag);
+            core.setOutput("bump", bump);
+            core.setOutput("reason", breakingReason || "standard change");
+            core.setOutput("image", image);
+
+      - name: Set up Docker Buildx
+        if: steps.version.outputs.skip != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and verify container image
+        if: steps.version.outputs.skip != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: dockodds:release
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run offline container smoke test
+        if: steps.version.outputs.skip != 'true'
+        run: bash tests/container-smoke.sh dockodds:release
+
+      - name: Log in to GitHub Container Registry
+        if: steps.version.outputs.skip != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push versioned image to GHCR
+        if: steps.version.outputs.skip != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}
+            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.minor_tag }}
+            ${{ steps.version.outputs.image }}:latest
+          cache-from: type=gha
+
+      - name: Create GitHub Release and tag
+        if: steps.version.outputs.skip != 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const tag = "${{ steps.version.outputs.tag }}";
+            const bump = "${{ steps.version.outputs.bump }}";
+            const reason = "${{ steps.version.outputs.reason }}";
+            const image = "${{ steps.version.outputs.image }}";
+            const header = [
+              `Automatic **${bump}** release (${reason}).`,
+              "",
+              `Container image: \`${image}:${tag}\``,
+              "",
+            ].join("\n");
+
+            await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+              name: tag,
+              body: header,
+              generate_release_notes: true,
+              draft: false,
+              prerelease: false,
+            });
+            core.info(`Created GitHub release ${tag}.`);

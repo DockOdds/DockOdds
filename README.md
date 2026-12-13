@@ -65,7 +65,7 @@ If DockOdds is useful to you, please consider supporting the project through **[
 
 ## What DockOdds helps you do
 
-DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, a **Odds Search**, a **To-do list**, and a **personal bet log**:
+DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, an **Odds Search**, a **To-do list**, and a **personal bet log**:
 
 - **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 3 days**) in **Odds Search**. Qualifying bets are sorted from **closest odds to furthest away**, showing the exact bet to place, back/lay prices, and spread on every row.
 - **One daily pull is usually enough:** Pre-match football odds rarely move drastically overnight, so saving odds once a day usually keeps you comfortably inside free API tiers. Every refresh shows the estimated credit cost and asks you to confirm before spending anything.
@@ -83,6 +83,20 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 3. **Add your offers to To-dos:** Add a qualifying bet, free bet, or multi-bet offer bundle, then click **Open** to jump straight into **Odds Search**.
 4. **Match, check live odds & log:** Click **Get fresh matches** once a day (or **Search matches** to reuse saved odds for 0 credits), click **Use match**, verify live prices on the bookie and exchange, copy the lay stake, place both bets, and hit **Log bet**.
 5. **Settle & review:** After full time, settle open bets in **Bet log** (two clicks with **Back won / Lay won**), mark withdrawals once received, and view monthly P&amp;L in **Summaries**.
+
+---
+
+## Project goals &amp; roadmap
+
+Development is focused on making DockOdds easier to deploy, more accurate, and more capable while keeping it lightweight and straightforward:
+
+- [ ] **Hosted container deployment:** Launch a streamlined, low-cost hosted container option so users who prefer not to run Docker locally can deploy their own private workspace in minutes.
+- [ ] **Improved bookmaker deep links:** Make direct bookmaker event and market links work reliably across supported sites so verified selections open cleanly with minimal friction.
+- [ ] **Accumulator calculator &amp; ranking optimisation:** Build a dedicated accumulator (acca) calculator and continue optimising the odds-matching and ranking algorithms for tighter, faster selections.
+- [ ] **Optional email offer filter:** Add an automated email filter to detect incoming promotional offers and add them straight to your **To-dos** list, making the workflow more robust *(advisable only when using a dedicated email account for matched betting)*.
+- [ ] **Further calculators:** Expand the built-in calculation suite with additional matched-betting calculators while keeping the interface clean and responsive.
+
+> Want to help prioritise or fund these goals? Consider supporting development via [GitHub Sponsors](https://github.com/sponsors/DockOdds) or opening an issue on GitHub.
 
 ---
 

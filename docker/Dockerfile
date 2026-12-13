@@ -8,7 +8,7 @@ RUN cargo build --release --locked
 COPY docker/healthcheck.rs ./
 RUN rustc -O -C strip=symbols healthcheck.rs -o /app/healthcheck && mkdir /runtime-data
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /app/target/release/dockodds /usr/local/bin/dockodds
 COPY --from=build /app/healthcheck /usr/local/bin/healthcheck
 COPY --from=build --chown=10001:10001 /runtime-data /data

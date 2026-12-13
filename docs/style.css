@@ -185,6 +185,44 @@ code, pre {
 .btn-sponsor:hover { background: #92400e; }
 .btn-outline { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
 .btn-outline:hover { background: var(--surface-tint); border-color: var(--green); }
+.btn-tag {
+  display: inline-block;
+  padding: .1rem .45rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: .74rem;
+  font-weight: 700;
+}
+.btn-soon {
+  background: var(--amber-bg);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: var(--amber-ink);
+  cursor: default;
+  white-space: nowrap;
+}
+.guide-featured {
+  border-color: var(--green);
+  background: linear-gradient(180deg, #f7fcf9 0%, var(--surface) 100%);
+}
+.guide-pill-soon {
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.deploy-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .85rem 1rem;
+  margin: .9rem 0 1rem;
+  padding: .95rem 1.05rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.deploy-box strong { display: block; color: var(--ink); font-size: .95rem; }
+.deploy-sub { display: block; color: var(--muted); font-size: .86rem; margin-top: .18rem; max-width: 48ch; }
 
 .hero-points {
   display: flex;

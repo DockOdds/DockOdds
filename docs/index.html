@@ -18,7 +18,7 @@
       <nav class="nav" aria-label="Primary">
         <a href="#why-cheap">Why DockOdds</a>
         <a href="#features">Main Features</a>
-        <a href="#guides">User Guides</a>
+        <a href="#quick-deploy">Get Started</a>
         <a href="#license">Sponsorship &amp; Licence</a>
         <a class="nav-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor</a>
         <a class="nav-cta" href="https://github.com/DockOdds/DockOdds">GitHub</a>
@@ -30,23 +30,22 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="pill">Locally hostable in Rust + Docker · Free for personal use · No paywalls</span>
-          <h1>Straightforward odds maths from an API — <span>now locally hostable.</span></h1>
+          <span class="pill">Quick-deploy server (Coming soon) · Free to self-host · No paywalls</span>
+          <h1>Simple matched-betting maths — <span>without a monthly fee.</span></h1>
           <p class="hero-lead">
-            DockOdds does nothing fancy and nothing outwith a mathematical application to odds
-            gained through an API (or entered manually). It puts a Odds Search, live lay
-            calculator, offer to-dos, and a personal bet log inside one Docker container on your
-            own machine—without a monthly fee.
+            DockOdds does nothing fancy and nothing outwith straightforward maths applied to
+            bookmaker and exchange odds (pulled from your own API key or entered manually).
+            Use the upcoming quick-deploy low-cost hosted server or run it free on your own computer.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#guides">Read the setup guides</a>
+            <a class="btn btn-primary" href="#quick-deploy">Quick-deploy server <span class="btn-tag">Coming soon</span></a>
+            <a class="btn btn-ghost" href="#guide-docker">Run free at home</a>
             <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor on GitHub</a>
-            <a class="btn btn-ghost" href="https://github.com/DockOdds/DockOdds">View on GitHub</a>
           </div>
           <ul class="hero-points">
-            <li>Standard lay-bet maths applied to API or manual odds—nothing fancy</li>
-            <li>Locally hostable in one hardened Docker container with SQLite</li>
-            <li>Bring your own API key (protected by monthly caps &amp; confirmation)</li>
+            <li>Straightforward lay-bet maths applied to API or manual odds—nothing fancy</li>
+            <li>Quick-deploy low-cost hosted container coming soon (no coding needed)</li>
+            <li>Or run completely free on your own PC, Mac, or home server</li>
             <li>Full app free for personal use — optional GitHub Sponsors</li>
           </ul>
         </div>
@@ -118,16 +117,16 @@
           </div>
 
           <div class="card card-highlight">
-            <h3>DockOdds (Personal self-hosted)</h3>
+            <h3>DockOdds (Your own server or computer)</h3>
             <div class="price-line">
               <span class="price-big price-good">Free</span>
-              <span class="price-sub">+ optional GitHub Sponsors support</span>
+              <span class="price-sub">at home · or low-cost quick-deploy server (Coming soon)</span>
             </div>
             <ul class="check-list">
               <li><span class="mark ok">✓</span> Odds Search, live lay calculator, to-dos &amp; bet log — no paywalled features</li>
               <li><span class="mark ok">✓</span> Straightforward maths on API odds (free tiers often cover 1 fetch/day)</li>
               <li><span class="mark ok">✓</span> Manual entry mode works anytime with zero API keys</li>
-              <li><span class="mark ok">✓</span> Runs locally in Docker with a private SQLite database on your own machine</li>
+              <li><span class="mark ok">✓</span> Quick-deploy low-cost hosted container coming soon, or run free on your own machine</li>
             </ul>
           </div>
         </div>
@@ -180,27 +179,49 @@
     <section class="band" id="guides">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">User guides</span>
-          <h2>How to set up DockOdds, API keys, close-enough matching &amp; logging.</h2>
-          <p>Everything runs inside one hardened Docker container with SQLite on a local volume.</p>
+          <span class="eyebrow">Getting started &amp; guides</span>
+          <h2>Easy to get running — whether you're technical or not.</h2>
+          <p>Start with the upcoming quick-deploy low-cost hosted server, or run DockOdds completely free on your own computer.</p>
         </div>
 
         <div class="guides-layout">
+          <article class="guide-card guide-featured" id="quick-deploy">
+            <div class="guide-head">
+              <h3 class="guide-title"><span class="guide-num">1A</span>Quick-Deploy Low-Cost Hosted Server</h3>
+              <span class="guide-pill guide-pill-soon">Coming soon</span>
+            </div>
+            <p>
+              <strong>Not a developer? Start here.</strong> We're preparing a ready-to-launch hosted container URL so you can spin up your own private DockOdds workspace on a low-cost cloud server in a couple of clicks—no terminal, no coding, and without a monthly fee.
+            </p>
+            <div class="deploy-box">
+              <div>
+                <strong>Hosted container quick-deploy URL</strong>
+                <span class="deploy-sub">One-click personal server setup on low-cost hosting — your own private password, API key, and bet history.</span>
+              </div>
+              <span class="btn btn-soon" aria-disabled="true">Hosted container URL · Coming soon</span>
+            </div>
+            <ol class="steps">
+              <li><strong>Click to deploy (coming soon):</strong> Launch your own private DockOdds container on a low-cost host in under two minutes.</li>
+              <li><strong>Set your workspace password:</strong> Choose a private password so only you can open your workspace from your phone or laptop.</li>
+              <li><strong>Start matching &amp; logging:</strong> Add your bookies, optionally paste a free-tier odds API key (or use Manual entry), and you're ready.</li>
+            </ol>
+          </article>
+
           <article class="guide-card" id="guide-docker">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">1</span>Start DockOdds with Docker</h3>
-              <span class="guide-pill">~2 minutes</span>
+              <h3 class="guide-title"><span class="guide-num">1B</span>Run Free on Your Own Computer (Docker)</h3>
+              <span class="guide-pill">Free · ~2 minutes</span>
             </div>
-            <p>Install Git and Docker, then build and start the container. SQLite databases are created automatically on the Docker volume—never baked into the image.</p>
+            <p>Happy to copy and paste a few lines once? Install free <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker Desktop</a> and <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a>, open Terminal or PowerShell, and run these 5 lines:</p>
             <pre class="code">git clone https://github.com/DockOdds/DockOdds.git
 cd DockOdds
 docker compose build
 docker compose run --rm matchedbetter secret set app-password
 docker compose up -d</pre>
             <ol class="steps">
-              <li>Open <code class="inline">http://localhost:8080</code> and sign in with your 16+ character workspace password.</li>
-              <li>For password-free local desktop access on loopback only, run <code class="inline">docker compose -f compose.yaml -f docker/compose.local.yaml up -d</code> and open <code class="inline">http://127.0.0.1:18081</code>.</li>
-              <li>Copy <code class="inline">.env.example</code> to <code class="inline">.env</code> to tune <code class="inline">ODDS_MONTHLY_LIMIT</code> and <code class="inline">ODDSPAPI_MONTHLY_LIMIT</code>.</li>
+              <li>When asked by line 4, type a private password (16+ characters) that you'll use to sign in.</li>
+              <li>Open <code class="inline">http://localhost:8080</code> in your browser and sign in. Your bet history is saved automatically on your computer.</li>
+              <li><em>Optional desktop shortcut:</em> Run <code class="inline">docker compose -f compose.yaml -f docker/compose.local.yaml up -d</code> and open <code class="inline">http://127.0.0.1:18081</code> for password-free access on your own machine only.</li>
             </ol>
           </article>
 

@@ -1,10 +1,11 @@
 <div align="center">
   <img src="web/dockodds.png" width="96" height="96" alt="DockOdds logo">
   <h1>DockOdds</h1>
-  <p><strong>Straightforward odds maths and personal bet logging, locally hostable in Rust &amp; Docker.</strong></p>
-  <p>Nothing fancy and nothing outwith a mathematical application to odds gained through an API (or entered manually) — running locally on your own machine, without a monthly fee.</p>
+  <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
+  <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
   <p>
     <a href="https://dockodds.co.uk"><strong>Website</strong></a> ·
+    <a href="https://dockodds.co.uk/#quick-deploy"><strong>Quick-Deploy Server (Coming Soon)</strong></a> ·
     <a href="https://dockodds.co.uk/#guides"><strong>Setup Guides</strong></a> ·
     <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
     <a href="LICENSE"><strong>Licence</strong></a>
@@ -14,21 +15,27 @@
 ---
 
 > **18+ only (UK) · Please gamble responsibly.**
-> DockOdds is self-hosted odds-comparison, calculation, and personal record-keeping software. It is not a bookmaker or licensed gambling operator, does not accept or place bets, and does not guarantee profit. Only bet what you can afford to lose.
+> DockOdds is personal odds-comparison, calculation, and record-keeping software. It is not a bookmaker or licensed gambling operator, does not accept or place bets, and does not guarantee profit. Only bet what you can afford to lose.
 > Free, confidential UK support is available 24/7 from [GambleAware](https://www.gambleaware.org) and [GamCare](https://www.gamcare.org.uk) (National Gambling Helpline: **0808 8020 133**). To self-exclude from all GB-licensed online gambling operators, visit [GAMSTOP](https://www.gamstop.co.uk).
 
-## What DockOdds does
+---
 
-DockOdds does nothing fancy—just straightforward lay-bet maths applied to odds pulled from an API (or entered manually), paired with a **Odds Search**, offer to-dos, and a **local bet log** inside one hardened Docker container backed by SQLite:
+## Getting started (choose what suits you)
 
-- **Full app free for personal use (no repo paywalling):** every feature in the repository—odds matching, the live lay calculator with clickable bookie/exchange links, offer to-dos, atomic bet logging, settlements, withdrawals, and monthly P&amp;L summaries—is free for personal non-commercial use.
-- **Bring your own API key (BYOK):** provider API keys are limited, so DockOdds never polls blindly. When focusing on **football alone**, pre-match odds usually stay close enough to get by with **one saved fetch per day**—well within free-tier provider limits (or run with **no API key at all** in Manual entry mode).
-- **Cost &amp; quota guardrails:** every paid refresh estimates credit cost, checks your remaining balance, enforces monthly limits (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`), and waits for confirmation.
-- **Compact local storage:** bets, settings, and cached odds live in `/data/matchedbetter.sqlite`, with a configurable bet-history retention period (`Keep bet history for N days`) and optional auto-log profit strategy (`lesser`, `greater`, or `50-50`).
-- **Optional External Free-Bet REST API:** disabled by default in **Settings → APIs & Quota**; enable with a SHA-256-hashed Bearer token to submit free bets from external scripts, webhooks, or automations (`POST /api/v1/free-bets`). See [docs/rest-api.md](docs/rest-api.md) for full documentation.
-- **Voluntary GitHub Sponsors:** no locked features or paywalled repos—if DockOdds saves you money, optional [GitHub Sponsorship](https://github.com/sponsors/DockOdds) helps fund ongoing development and maintenance.
+### Option 1: Quick-Deploy Hosted Server *(Coming Soon)*
 
-## Start with Docker
+Don't want to install anything or touch a terminal?
+
+- **Hosted container URL:** *Coming soon* — will be linked here and at [dockodds.co.uk/#quick-deploy](https://dockodds.co.uk/#quick-deploy)
+- **What it is:** A simple, quick-deploy option designed to spin up your own private DockOdds server on a **low-cost container host** in just a couple of clicks—no developer setup required, and without a monthly software fee.
+- **Private to you:** Your password, API key, and bet history stay in your own private instance.
+
+### Option 2: Run it yourself for free (on your own computer)
+
+If you're happy copying and pasting a few commands once, you can run DockOdds completely free on your own PC, Mac, Linux machine, or home server:
+
+1. Install **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** (free for personal use) and **[Git](https://git-scm.com/downloads)**.
+2. Open Terminal (Mac/Linux) or PowerShell (Windows) and paste these 5 lines:
 
 ~~~sh
 git clone https://github.com/DockOdds/DockOdds.git
@@ -38,41 +45,55 @@ docker compose run --rm matchedbetter secret set app-password
 docker compose up -d
 ~~~
 
-Open `http://localhost:8080`. For an existing installation, use the same Compose project and environment file. The service name, data volume and SQLite filenames match the previous deployment. The port binds to loopback; use an HTTPS gateway for access from another device.
+*(When prompted by step 4, choose any 16+ character password you'll use to unlock your workspace.)*
 
-Set optional deployment values in your private environment file using [.env.example](.env.example) as a reference. Set provider keys in **Settings → Provider keys** or with the hidden secret prompt (keys live under `/data/private` on the app volume, never in Git or the image):
+3. Open **`http://localhost:8080`** in your web browser and sign in with the password you just set.
 
-~~~sh
-docker compose run --rm matchedbetter secret set odds-api-key
-docker compose run --rm matchedbetter secret set oddspapi-api-key
-~~~
+> **Using an odds API key (optional):** You can use DockOdds completely free with **no API key** in **Manual entry** mode, or paste a free-tier key from [The Odds API](https://the-odds-api.com) or [OddsPapi](https://oddspapi.io) inside **Settings → APIs & Quota → Provider keys**.
 
-## Use the workspace
+---
 
-To enable password-free access from the Docker host, add `-f compose.yaml -f docker/compose.local.yaml` to your existing Compose command and open `http://127.0.0.1:18081` on that host. The regular port still accepts a workspace password or the configured gateway token.
+## What DockOdds helps you do
 
-1. **Settings &amp; Bookies:** Pick your odds provider and lay exchange in **Settings** (or switch exchanges directly in **Bookies** and **Matches**), and configure your active **Sports** list (defaults to Football and Horse Racing). Add the bookmakers you use in **Bookies**, organise them into **Good**, **Prospective**, or **Gubbed**, and link sister firms to track gubbed restrictions.
-2. **Close-enough matching:** Open a **To-do** or choose a sport, bookmaker, and league (or **Next 3 days**) in **Matches**. Comparing and selecting saved matches reads local SQLite for 0 credits. If a bookmaker or exchange has no direct feed on the selected provider, map it to a similar bookmaker or matched exchange inline. Selecting a match fills the live calculator with direct bookie and exchange links.
-3. **One daily fetch &amp; spend caps:** **Get fresh matches** shows the scope, estimated cost and last known balance before asking for confirmation. The app caps spending with `ODDS_MONTHLY_LIMIT` and `ODDSPAPI_MONTHLY_LIMIT`.
-4. **Live calculator &amp; atomic bet logging:** Verify live odds on the bookmaker and exchange, copy the lay stake, place both bets, then click **Log bet** to record the bet (with optional auto-log profit strategy) and complete any linked to-do in one transaction.
-5. **Settle, withdraw &amp; retain history:** In **Bet log**, settle finished bets (or use **Back won / Lay won** quick-fill), mark withdrawals once collected, review monthly P&amp;L in **Summaries**, and choose how many days of bet history to retain in **Settings**.
+DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, a **Odds Search**, a **To-do list**, and a **personal bet log**:
 
-The rebuild focuses on football singles. Existing records for accumulator and racing workflows, offers, imported tasks and historical reports stay in SQLite. The Bet log shows all open bets and pending withdrawals, plus up to 100 recent settlements and completed withdrawals, and total settled P&amp;L includes older entries already rolled up in SQLite.
+- **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 3 days**) in **Odds Search**. Qualifying bets are sorted from **closest odds to furthest away**, showing the exact bet to place, back/lay prices, and spread on every row.
+- **One daily pull is usually enough:** Pre-match football odds rarely move drastically overnight, so saving odds once a day usually keeps you comfortably inside free API tiers. Every refresh shows the estimated credit cost and asks you to confirm before spending anything.
+- **Built-in live lay calculator:** Click **Use match** (or type odds manually) to see your exact lay stake, lay liability, and outcome on both sides, with a one-click **Copy** button and direct links to open your bookmaker and Smarkets match.
+- **Track offers, bets & profit in one place:** Add single or multi-bet offers in **To-dos** (e.g. 1 qualifying bet + 4 × £5 free bets), log bets in one click (with optional auto-log profit), settle results after full time, track withdrawals, and check monthly profit/loss in **Summaries**.
+- **Configurable odds rules & look:** Set your own minimum/maximum odds for qualifying bets and free bets, choose your match window (1–14 days), pick your active sports (Football & Horse Racing by default), and even customise the colour theme in **Settings**.
+- **Full app free for personal use:** No locked features and no paywalls. If DockOdds saves you money, optional [GitHub Sponsorship](https://github.com/sponsors/DockOdds) helps support ongoing updates.
 
-## Code map
+---
 
-- [src/odds](src/odds) reads snapshots, ranks eligible selections and handles confirmed refreshes.
-- [src/settings.rs](src/settings.rs) stores the exchange, sports catalog, odds limits, and odds provider settings.
-- [src/external_api.rs](src/external_api.rs) implements the optional Bearer-authenticated Free-Bet REST API documented in [docs/rest-api.md](docs/rest-api.md).
-- [src/tasks](src/tasks) holds to-do details and offer requirements. [src/ledger.rs](src/ledger.rs) records completed bets and auto-logged profit.
-- [src/maintenance.rs](src/maintenance.rs) manages bet-history retention and rolls up older settled bets.
-- [web](web) connects the forms to the Rust API.
-- [docs](docs) hosts the [dockodds.co.uk](https://dockodds.co.uk) landing page and user guides on GitHub Pages.
-- [docker](docker) contains the image and runtime health check.
+## Everyday workflow (5 quick steps)
 
-## Verify
+1. **Add your bookies:** Open **Bookies** and add the bookmaker accounts you actually use (organising them into **Good**, **Prospective**, or **Gubbed** as you go).
+2. **Choose your exchange & settings:** In **Settings**, pick your lay exchange (Smarkets, Betfair Exchange, or Matchbook), commission %, optional min/max odds for qualifying and free bets, and your odds provider (or **Manual entry**).
+3. **Add your offers to To-dos:** Add a qualifying bet, free bet, or multi-bet offer bundle, then click **Open** to jump straight into **Odds Search**.
+4. **Match, check live odds & log:** Click **Get fresh matches** once a day (or **Search matches** to reuse saved odds for 0 credits), click **Use match**, verify live prices on the bookie and exchange, copy the lay stake, place both bets, and hit **Log bet**.
+5. **Settle & review:** After full time, settle open bets in **Bet log** (two clicks with **Back won / Lay won**), mark withdrawals once received, and view monthly P&amp;L in **Summaries**.
 
-Run the Rust tests, JS syntax check, and synthetic Docker smoke test (no paid requests):
+---
+
+## Advanced & developer notes
+
+- **Password-free local desktop access:** Add `-f compose.yaml -f docker/compose.local.yaml` to your `docker compose up -d` command to also expose a loopback-only password-free port at `http://127.0.0.1:18081`.
+- **Environment & secret CLI:** Copy [.env.example](.env.example) to `.env` for optional overrides (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`, `BET_RETENTION_DAYS`). Keys can also be set via CLI (`docker compose run --rm matchedbetter secret set odds-api-key`) and live privately in `/data/private/secrets.sqlite` (`0600`).
+- **Optional External Free-Bet REST API:** Disabled by default in **Settings → APIs & Quota**. Enable with a SHA-256-hashed Bearer token to submit free bets from external scripts, webhooks, iOS Shortcuts, or Home Assistant (`POST /api/v1/free-bets`). See [docs/rest-api.md](docs/rest-api.md).
+
+### Code map
+
+- [src/odds](src/odds) — cached snapshots, closest-odds ranking, and confirmed provider refreshes.
+- [src/settings.rs](src/settings.rs) — exchange, sports catalog, qualifying/free-bet odds bounds, theme CSS, and provider settings.
+- [src/external_api.rs](src/external_api.rs) — optional Bearer-authenticated Free-Bet REST API ([docs/rest-api.md](docs/rest-api.md)).
+- [src/tasks](src/tasks) & [src/ledger.rs](src/ledger.rs) — offer to-dos, atomic bet logging, settlements, and auto-logged profit.
+- [src/maintenance.rs](src/maintenance.rs) — configurable bet-history retention and rollup.
+- [web](web) — browser UI modules.
+- [docs](docs) — [dockodds.co.uk](https://dockodds.co.uk) website and REST API documentation.
+- [docker](docker) — hardened distroless Dockerfile, healthcheck, and local Compose override.
+
+### Verify locally
 
 ~~~sh
 cargo test --locked
@@ -81,10 +102,12 @@ docker build -f docker/Dockerfile -t dockodds-test .
 bash tests/container-smoke.sh dockodds-test
 ~~~
 
+---
+
 ## Sponsorship &amp; Licence
 
 DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)) with **no feature locking or repository paywalling**.
 
-- **Personal non-commercial use:** the full DockOdds repository and all features are free for personal non-commercial use under [LICENSE](LICENSE) (using your own provider API key or manual entry).
-- **Optional GitHub Sponsors:** sponsorship via [GitHub Sponsors](https://github.com/sponsors/DockOdds) is completely voluntary—nothing is locked behind a sponsor paywall, and every contribution helps fund ongoing development and maintenance.
-- **Business or commercial use:** not covered by this license and requires a separate commercial license from DockOdds.
+- **Personal non-commercial use:** Free for personal use under [LICENSE](LICENSE).
+- **Optional GitHub Sponsors:** Voluntary support via [GitHub Sponsors](https://github.com/sponsors/DockOdds) helps fund ongoing development and maintenance.
+- **Business or commercial use:** Requires a separate commercial licence from DockOdds.

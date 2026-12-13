@@ -1,0 +1,36 @@
+name: PR Policy
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  ticket-link:
+    name: Require Linked Ticket
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify PR references a GitHub issue or ticket
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const author = pr.user?.login || "";
+            if (author === "dependabot[bot]") {
+              core.info("Allowing automated Dependabot security/dependency PR without manual ticket.");
+              return;
+            }
+            const text = `${pr.title || ""}\n${pr.body || ""}`;
+            const ticketPattern = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|ticket|issue)\s*[:#-]?\s*(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+/i;
+            if (!ticketPattern.test(text)) {
+              core.setFailed(
+                "Pull requests into main must link to a ticket/issue (e.g. 'Fixes #12', 'Closes #12', or 'Refs #12' in the PR description or title)."
+              );
+              return;
+            }
+            core.info("Found linked ticket reference in pull request.");

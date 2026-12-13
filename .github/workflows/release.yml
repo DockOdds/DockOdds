@@ -72,65 +72,73 @@ jobs:
             let minor = 1;
             let patch = 0;
 
+            const cargo = fs.readFileSync("Cargo.toml", "utf8");
+            const cargoMatch = /^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/m.exec(cargo);
+            const cargoVer = cargoMatch
+              ? [Number(cargoMatch[1]), Number(cargoMatch[2]), Number(cargoMatch[3])]
+              : null;
+
+            const compareSemver = (a, b) =>
+              a[0] !== b[0] ? a[0] - b[0] : a[1] !== b[1] ? a[1] - b[1] : a[2] - b[2];
+
+            let tagVer = null;
             if (lastTag) {
               const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(lastTag);
-              major = Number(match[1]);
-              minor = Number(match[2]);
-              patch = Number(match[3]);
-            } else {
-              const cargo = fs.readFileSync("Cargo.toml", "utf8");
-              const match = /^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/m.exec(cargo);
-              if (match) {
-                major = Number(match[1]);
-                minor = Number(match[2]);
-                patch = Number(match[3]);
-              }
-            }
-
-            // Detect breaking change via PR label ("breaking" / "breaking-change"),
-            // git tag containing "breaking", or conventional breaking commit footer/bang.
-            let breakingReason = "";
-
-            if (headTags.some(tag => /breaking/i.test(tag))) {
-              breakingReason = "git tag containing 'breaking'";
-            }
-
-            if (!breakingReason) {
-              const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                commit_sha: context.sha,
-              });
-              for (const pr of prs.data) {
-                const labels = (pr.labels || []).map(l => l.name || "");
-                const hit = labels.find(name => /^breaking(?:[-_\s]change)?$/i.test(name.trim()));
-                if (hit) {
-                  breakingReason = `PR #${pr.number} label '${hit}'`;
-                  break;
-                }
-              }
-            }
-
-            if (!breakingReason) {
-              const range = lastTag ? `${lastTag}..HEAD` : "HEAD~1..HEAD";
-              let logText = "";
-              try {
-                logText = git("log", range, "--format=%s%n%b");
-              } catch {
-                logText = git("log", "-1", "--format=%s%n%b");
-              }
-              if (/^[a-z]+(?:\([^)]+\))?!:/m.test(logText) || /BREAKING[ -]CHANGE:/i.test(logText)) {
-                breakingReason = "breaking commit marker";
-              }
+              tagVer = [Number(match[1]), Number(match[2]), Number(match[3])];
+              [major, minor, patch] = tagVer;
+            } else if (cargoVer) {
+              [major, minor, patch] = cargoVer;
             }
 
             let bump = "patch";
-            if (breakingReason) {
-              minor += 1;
-              patch = 0;
-              bump = "minor";
+            let breakingReason = "";
+            if (cargoVer && (!tagVer || compareSemver(cargoVer, tagVer) > 0)) {
+              [major, minor, patch] = cargoVer;
+              bump = tagVer && cargoVer[0] > tagVer[0] ? "major" : "release";
+              breakingReason = `explicit version ${major}.${minor}.${patch} in Cargo.toml`;
             } else {
-              patch += 1;
+              // Detect breaking change via PR label ("breaking" / "breaking-change"),
+              // git tag containing "breaking", or conventional breaking commit footer/bang.
+              if (headTags.some(tag => /breaking/i.test(tag))) {
+                breakingReason = "git tag containing 'breaking'";
+              }
+
+              if (!breakingReason) {
+                const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  commit_sha: context.sha,
+                });
+                for (const pr of prs.data) {
+                  const labels = (pr.labels || []).map(l => l.name || "");
+                  const hit = labels.find(name => /^breaking(?:[-_\s]change)?$/i.test(name.trim()));
+                  if (hit) {
+                    breakingReason = `PR #${pr.number} label '${hit}'`;
+                    break;
+                  }
+                }
+              }
+
+              if (!breakingReason) {
+                const range = lastTag ? `${lastTag}..HEAD` : "HEAD~1..HEAD";
+                let logText = "";
+                try {
+                  logText = git("log", range, "--format=%s%n%b");
+                } catch {
+                  logText = git("log", "-1", "--format=%s%n%b");
+                }
+                if (/^[a-z]+(?:\([^)]+\))?!:/m.test(logText) || /BREAKING[ -]CHANGE:/i.test(logText)) {
+                  breakingReason = "breaking commit marker";
+                }
+              }
+
+              if (breakingReason) {
+                minor += 1;
+                patch = 0;
+                bump = "minor";
+              } else {
+                patch += 1;
+              }
             }
 
             const version = `${major}.${minor}.${patch}`;

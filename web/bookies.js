@@ -129,6 +129,7 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     }));
     if (!rows.length) {
       const hasProspective = directory.some(row => row.value.category === "prospective");
+      const query = $("bookies-search").value.trim();
       if (category === "good" && !query && hasProspective) {
         const emptyItem = element("li", null, "empty-row");
         emptyItem.append(

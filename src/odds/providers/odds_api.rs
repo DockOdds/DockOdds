@@ -21,7 +21,8 @@ pub async fn fetch(
     client: &Client,
     league: &str,
     feed: &Feed,
-    next_3_days: bool,
+    limit_window: bool,
+    window_hours: u16,
     key: &str,
     budget: &Budget<'_>,
 ) -> Result<Snapshot> {
@@ -43,7 +44,7 @@ pub async fn fetch(
     let venues = format!("{},{}", feed.remote_back, feed.remote_lay);
     let now = Utc::now();
     let from = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let to = (now + Duration::hours(72))
+    let to = (now + Duration::hours(i64::from(window_hours)))
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
     let mut query = vec![
@@ -53,7 +54,7 @@ pub async fn fetch(
         ("includeBetLimits", "true"),
         ("includeLinks", "true"),
     ];
-    if next_3_days {
+    if limit_window {
         query.push(("commenceTimeFrom", from.as_str()));
         query.push(("commenceTimeTo", to.as_str()));
     }

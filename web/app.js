@@ -369,6 +369,7 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !$("api-pane").hidden) setApiPaneOpen(false);
 });
 $("api-pane").querySelector(".api-pane-link").addEventListener("click", () => {
+  settingsView.openTab("apis");
   if (window.innerWidth <= 820) setApiPaneOpen(false);
 });
 submit("login-form", "login-status", async () => {

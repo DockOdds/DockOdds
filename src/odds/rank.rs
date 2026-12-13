@@ -42,9 +42,6 @@ pub struct Match {
     pub links: MatchLinks,
 }
 
-/// Maximum number of ranked matches returned to the browser per query.
-const MAX_RANKED_MATCHES: usize = 40;
-
 /// Ranks eligible selections from a saved league snapshot against `search` filters.
 pub fn rank_for_league(
     saved: &Saved,
@@ -60,12 +57,12 @@ pub fn rank_for_league(
         .filter(|event| eligible(event, search, now))
         .flat_map(|event| matches_for_event(event, league, feed, search, saved, now))
         .collect();
-    sort_and_limit(&mut matches);
+    sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
     matches
 }
 
-/// Sorts candidate matches best expected value first (then earliest kickoff) and caps at 40.
-pub fn sort_and_limit(matches: &mut Vec<Match>) {
+/// Sorts candidate matches best expected value first (then earliest kickoff) and caps at `limit`.
+pub fn sort_and_limit(matches: &mut Vec<Match>, limit: usize) {
     matches.sort_by(|a, b| {
         let value = |item: &Match| item.result.as_ref().map(|result| result.expected_pence);
         value(b)
@@ -74,7 +71,7 @@ pub fn sort_and_limit(matches: &mut Vec<Match>) {
             .then(a.fixture.id.cmp(&b.fixture.id))
             .then(a.selection.cmp(&b.selection))
     });
-    matches.truncate(MAX_RANKED_MATCHES);
+    matches.truncate(limit.clamp(5, 100));
 }
 
 /// Counts upcoming fixtures in `saved` that carry a fresh, valid back-odds quote for `feed`.
@@ -272,8 +269,7 @@ mod tests {
                 exchange: Exchange::Smarkets,
                 commission: 2.0,
                 stake: 10.0,
-                share_linked_blocks: false,
-                matched_exchange: None,
+                ..Settings::default()
             },
             source: Source::TheOddsApi,
             resolved_exchange: Some(Exchange::Smarkets),

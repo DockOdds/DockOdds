@@ -53,7 +53,16 @@ pub async fn fetch(
 ) -> Result<Snapshot> {
     match search.source {
         Source::TheOddsApi => {
-            odds_api::fetch(client, league, feed, search.next_3_days, key, budget).await
+            odds_api::fetch(
+                client,
+                league,
+                feed,
+                search.next_3_days,
+                search.hours,
+                key,
+                budget,
+            )
+            .await
         }
         Source::Oddspapi => papi::fetch(client, feed, key, budget).await,
         Source::Manual => Err(Error::bad("Manual entry uses no odds provider.")),

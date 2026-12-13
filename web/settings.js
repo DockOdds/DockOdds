@@ -42,6 +42,24 @@ function formatResetDate(isoDate) {
 
 export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
   let workspace;
+  let activeTab = "matching";
+
+  function showTab(tab) {
+    activeTab = tab;
+    for (const btn of $("settings-tabs").querySelectorAll("button[data-settings-tab]")) {
+      const active = btn.dataset.settingsTab === tab;
+      btn.setAttribute("aria-pressed", String(active));
+      btn.setAttribute("aria-selected", String(active));
+    }
+    for (const panel of $("settings").querySelectorAll("[data-settings-panel]")) {
+      panel.hidden = panel.dataset.settingsPanel !== tab;
+    }
+  }
+
+  $("settings-tabs").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-settings-tab]");
+    if (btn) showTab(btn.dataset.settingsTab);
+  });
 
   $("exchange").addEventListener("change", () => {
     $("commission").value = workspace.settings.commission_rates[$("exchange").value];
@@ -57,10 +75,23 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         stake: prev.stake,
         share_linked_blocks: $("linked-blocks").checked,
         matched_exchange: prev.matched_exchange === exchange ? null : (prev.matched_exchange ?? null),
+        match_days: Math.trunc(number("match-days") ?? 3),
+        max_matches: Math.trunc(number("max-matches") ?? 40),
+        odds_monthly_limit: prev.odds_monthly_limit ?? null,
+        oddspapi_monthly_limit: prev.oddspapi_monthly_limit ?? null,
       },
     });
     await reload({ resetMatcher: true });
     notice("settings-status", "Settings saved.", "success");
+  });
+
+  submit("api-limits-form", "api-limits-status", async () => {
+    await api("/api/settings/api-limits", "PUT", {
+      the_odds_api: Math.trunc(number("limit-odds-api") ?? 500),
+      oddspapi: Math.trunc(number("limit-oddspapi") ?? 250),
+    });
+    await reload({ resetMatcher: false });
+    notice("api-limits-status", "Monthly API caps saved.", "success");
   });
 
   function keyPath() {
@@ -323,11 +354,16 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
   return {
     render(data) {
       workspace = data;
-      const { provider, value } = data.settings;
+      const { provider, value, api_limits } = data.settings;
       $("provider").value = provider;
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
+      $("match-days").value = value.match_days ?? 3;
+      $("max-matches").value = value.max_matches ?? 40;
       $("linked-blocks").checked = value.share_linked_blocks;
+      $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
+      $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;
+      showTab(activeTab);
       showKey();
       showTheme(data.settings.theme);
       showApiUsage(data.settings);
@@ -335,5 +371,6 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       showSports(data.settings.sports);
     },
     renderUsage: showApiUsage,
+    openTab: showTab,
   };
 }

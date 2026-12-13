@@ -798,6 +798,8 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
 .summary-link:hover { text-decoration: underline; }
 
 /* Settings */
+.settings-tabs { margin-bottom: 1.1rem; }
+.settings-narrow { max-width: 44rem; }
 .api-usage-list { display: grid; gap: .75rem; margin-top: .75rem; }
 .api-usage-card {
   padding: .85rem .95rem;

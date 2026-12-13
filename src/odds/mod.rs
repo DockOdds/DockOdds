@@ -33,7 +33,7 @@ use crate::{
 use cache::Feed;
 use rank::Match;
 
-const NEXT_THREE_DAYS_HOURS: u16 = 72;
+const HOURS_PER_DAY: u16 = 24;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Scope {
@@ -141,9 +141,13 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         if keys.is_empty() {
             return Err(Error::bad("This sport has no configured league keys."));
         }
+        let days = settings
+            .match_days
+            .clamp(settings::MIN_MATCH_DAYS, settings::MAX_MATCH_DAYS);
+        let unit = if days == 1 { "day" } else { "days" };
         (
             sport.id,
-            format!("{} (next 3 days)", sport.name),
+            format!("{} (next {days} {unit})", sport.name),
             keys,
             true,
         )
@@ -195,8 +199,11 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         }
     }
 
+    let match_days = settings
+        .match_days
+        .clamp(settings::MIN_MATCH_DAYS, settings::MAX_MATCH_DAYS);
     let hours = if next_3_days {
-        NEXT_THREE_DAYS_HOURS
+        u16::from(match_days).saturating_mul(HOURS_PER_DAY)
     } else {
         placement.hours.clamp(1, 168)
     };
@@ -302,7 +309,7 @@ fn rank_targets(
             ));
         }
     }
-    rank::sort_and_limit(&mut matches);
+    rank::sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
     Ok(matches)
 }
 

@@ -329,14 +329,23 @@ fn rank_targets(
             ));
         }
     }
-    rank::sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
+    rank::sort_and_limit(
+        &mut matches,
+        search.mode,
+        usize::from(search.settings.max_matches),
+    );
     Ok(matches)
 }
 
 fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Result<Board> {
     let mut mapped_from = search.mapped_from.clone();
     let mut matches = rank_targets(db, search, &search.targets, now)?;
-    if matches.is_empty() && !search.has_task_filters && search.filters != Filters::default() {
+    let has_settings_odds = search.settings.odds_bounds(search.mode) != (None, None);
+    if matches.is_empty()
+        && !search.has_task_filters
+        && !has_settings_odds
+        && search.filters != Filters::default()
+    {
         let relaxed = Search {
             filters: Filters::default(),
             ..search.clone()

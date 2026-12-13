@@ -134,6 +134,9 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
       showCalculation(calculation, logging?.());
       showLinks();
       showExpected();
+      if (match.status === "check_liquidity") {
+        notice("calculator-status", "Check available lay liquidity on the exchange before placing.", "info");
+      }
     } else {
       showLinks();
       notice("calculator-status", "Enter prices and check the available lay stake.", "info");

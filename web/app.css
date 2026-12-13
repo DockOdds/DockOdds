@@ -686,6 +686,14 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
 .calc-metric span.label { font-size: .78rem; font-weight: 640; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .calc-metric strong { display: block; margin-top: .22rem; font-size: 1.32rem; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink); }
 .calc-copy { min-height: 1.65rem; padding: .14rem .5rem; font-size: .76rem; }
+.match-bet-line {
+  display: block;
+  margin: .18rem 0 .12rem;
+  font-size: .86rem;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 .calc-outcomes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

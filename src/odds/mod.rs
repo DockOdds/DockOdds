@@ -170,11 +170,18 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
     let stake_returned =
         task_info.map_or(input.stake_returned, |task| task.plan.free_stake_returned);
     let placement = store::get::<Placement>(db, "settings", "placement")?.unwrap_or_default();
-    let preferred = if mode == Mode::Freebet {
+    let (settings_min_odds, settings_max_odds) = settings.odds_bounds(mode);
+    let mut preferred = if mode == Mode::Freebet {
         placement.freebet
     } else {
         placement.qualifying
     };
+    if settings_min_odds.is_some() {
+        preferred.min_back = settings_min_odds;
+    }
+    if settings_max_odds.is_some() {
+        preferred.max_back = settings_max_odds;
+    }
 
     let (resolved_exchange, mapped_exchange) = match settings.resolve_exchange(source) {
         Some((exchange, mapped)) => (Some(exchange), mapped),
@@ -261,7 +268,20 @@ fn validate_task_scope(db: &Connection, task: &tasks::Details, input: &Scope) ->
     Ok(())
 }
 
+/// Merges task-specific requirements with user-configured Settings odds and liquidity defaults.
 fn apply_placement(mut required: Filters, preferred: Filters) -> Filters {
+    let min_back = required.min_back.or_else(|| {
+        preferred
+            .min_back
+            .filter(|&min| required.max_back.is_none_or(|max| min <= max))
+    });
+    let max_back = required.max_back.or_else(|| {
+        preferred
+            .max_back
+            .filter(|&max| min_back.is_none_or(|min| min <= max))
+    });
+    required.min_back = min_back;
+    required.max_back = max_back;
     required.max_liability = required
         .max_liability
         .into_iter()
@@ -468,4 +488,39 @@ pub async fn select(
         selected.links.lay = Some(link);
     }
     Ok(Json(selected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_placement_merges_settings_odds_without_overriding_task_bounds() {
+        let preferred = Filters {
+            min_back: Some(1.5),
+            max_back: Some(5.0),
+            max_liability: Some(50.0),
+            min_liquidity: Some(10.0),
+        };
+
+        let inherited = apply_placement(Filters::default(), preferred);
+        assert_eq!(inherited.min_back, Some(1.5));
+        assert_eq!(inherited.max_back, Some(5.0));
+
+        let task_min_only = Filters {
+            min_back: Some(2.0),
+            ..Filters::default()
+        };
+        let merged = apply_placement(task_min_only, preferred);
+        assert_eq!(merged.min_back, Some(2.0));
+        assert_eq!(merged.max_back, Some(5.0));
+
+        let task_high_min = Filters {
+            min_back: Some(6.0),
+            ..Filters::default()
+        };
+        let high_merged = apply_placement(task_high_min, preferred);
+        assert_eq!(high_merged.min_back, Some(6.0));
+        assert_eq!(high_merged.max_back, None);
+    }
 }

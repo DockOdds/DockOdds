@@ -62,8 +62,12 @@ curl -fsS -H 'Host: 127.0.0.1:18081' "$local_base/api/session" | jq -e '.local' 
 test "$(status "$local_base/api/settings")" = 403
 test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$local_base/api/logout")" = 403
 [[ $(curl -fsS "$base/") == *'<title>DockOdds</title>'* ]]
-[[ $(curl -fsS "$base/") == *'id="safer-gambling-bar"'* ]]
+[[ $(curl -fsS "$base/") != *'id="safer-gambling-bar"'* ]]
+[[ $(curl -fsS "$base/") == *'id="safer-gambling-signin"'* ]]
+[[ $(curl -fsS "$base/") == *'id="safer-gambling-footer"'* ]]
+[[ $(curl -fsS "$base/") == *'>Odds Search</a>'* ]]
 [[ $(curl -fsS "$base/") == *'https://www.gambleaware.org'* ]]
+[[ $(curl -fsS "$base/") == *'https://www.taketimetothink.co.uk'* ]]
 [[ $(curl -fsS "$base/") == *'https://www.gamstop.co.uk'* ]]
 [[ $(curl -fsS "$base/") == *'0808 8020 133'* ]]
 [[ $(curl -fsS "$base/") == *'id="nav-api-usage"'* ]]

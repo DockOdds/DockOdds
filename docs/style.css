@@ -40,53 +40,30 @@ code, pre {
 
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 1.25rem; }
 
-/* UK Safer Gambling bar */
-.sg-bar {
-  background: #081a14;
-  color: #d6e8df;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: .8rem;
-  line-height: 1.4;
-}
-.sg-bar-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .45rem 1rem;
-  flex-wrap: wrap;
-  padding-top: .45rem;
-  padding-bottom: .45rem;
-}
+/* Safer gambling footer badge & links */
 .sg-badge-18 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.95rem;
-  height: 1.4rem;
-  padding: 0 .38rem;
+  min-width: 1.9rem;
+  height: 1.35rem;
+  padding: 0 .36rem;
+  margin-right: .4rem;
   border-radius: 999px;
   border: 1.5px solid #f87171;
   background: rgba(180, 35, 44, 0.22);
   color: #fecaca;
-  font-size: .73rem;
+  font-size: .72rem;
   font-weight: 800;
   line-height: 1;
-  flex: 0 0 auto;
+  vertical-align: middle;
 }
-.sg-links {
-  display: inline-flex;
-  align-items: center;
-  gap: .45rem;
-  flex-wrap: wrap;
-}
-.sg-bar a,
 .disclaimer a {
   color: #a7f3d0;
   font-weight: 620;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.sg-bar a:hover,
 .disclaimer a:hover { color: #fff; }
 
 /* Header */

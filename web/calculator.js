@@ -116,7 +116,7 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
       valueNode.className = "expected-callout " + amountClass(value);
     } else {
       metaNode.textContent = "";
-      valueNode.textContent = "Enter back and lay odds in Matches to see the expected value here.";
+      valueNode.textContent = "Enter back and lay odds in Odds Search to see the expected value here.";
       valueNode.className = "amount expected-callout";
     }
     const ready = Boolean(calculation && settings()?.exchange && !saving);

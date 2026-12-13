@@ -10,21 +10,6 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <div class="sg-bar" id="safer-gambling-bar" role="region" aria-label="UK safer gambling information">
-    <div class="sg-bar-inner">
-      <span class="sg-badge-18" aria-label="18 plus only">18+</span>
-      <span>UK safer gambling · Please gamble responsibly.</span>
-      <span class="sg-links">
-        <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
-        <span aria-hidden="true">·</span>
-        <a href="tel:08088020133">Helpline: 0808 8020 133</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP</a>
-      </span>
-    </div>
-  </div>
   <header class="top">
     <div class="bar">
       <a class="wordmark" href="#summaries">
@@ -34,7 +19,7 @@
       <nav id="nav" aria-label="Workspace" hidden>
         <a href="#summaries">Summaries</a>
         <a href="#bookies">Bookies</a>
-        <a href="#matches">Matches</a>
+        <a href="#matches">Odds Search</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#history">Bet log</a>
         <a href="#settings">Settings</a>
@@ -71,12 +56,14 @@
         <button class="primary full-width">Sign in</button>
       </form>
       <p class="notice" id="login-status" role="status"></p>
-      <p class="sg-signin-note">
+      <p class="sg-signin-note" id="safer-gambling-signin">
         <span class="sg-badge-18" aria-hidden="true">18+</span>
         <span>
-          UK adults 18+ only. DockOdds is self-hosted calculation and record-keeping software — it does not accept bets or guarantee profit.
-          Free, confidential support is available 24/7 at
+          <strong>18+ only — underage gambling is an offence.</strong>
+          DockOdds is self-hosted calculation and record-keeping software — not a bookmaker, and does not accept bets or guarantee profit.
+          Take time to think and only bet what you can afford to lose. Free, confidential 24/7 support:
           <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>,
+          <a href="https://www.taketimetothink.co.uk" target="_blank" rel="noopener noreferrer">Take Time To Think</a>,
           <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
           (<a href="tel:08088020133">0808 8020 133</a>), or self-exclude via
           <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP</a>.
@@ -203,7 +190,7 @@
       <section id="matches" data-page hidden>
         <header class="page-title">
           <div>
-            <h1>Odds matcher</h1>
+            <h1>Odds Search</h1>
             <p class="subtitle" id="matcher-source"></p>
           </div>
         </header>
@@ -489,7 +476,7 @@
             <section class="panel">
               <h2>Expected value</h2>
               <p id="settings-expected-meta" class="muted small"></p>
-              <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Matches to see its expected value here.</p>
+              <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Odds Search to see its expected value here.</p>
               <p class="notice" id="settings-expected-note">The lower of Back wins and Lay wins is saved in Bet log.</p>
               <div class="log">
                 <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
@@ -609,7 +596,7 @@
                 <h2>Sports</h2>
                 <button type="button" id="reset-sports" class="small">Reset defaults</button>
               </div>
-              <p class="muted small">Choose which sports appear in Odds matcher and manage their provider league keys.</p>
+              <p class="muted small">Choose which sports appear in Odds Search and manage their provider league keys.</p>
               <ul class="rows sports-list" id="sports-list"></ul>
               <form id="sport-add-form" method="post" class="subpanel">
                 <h3>Add sport or league</h3>
@@ -636,10 +623,12 @@
   <footer class="sg-footer" id="safer-gambling-footer" aria-label="Safer gambling and legal notice">
     <div class="sg-footer-inner">
       <div class="sg-footer-top">
-        <span class="sg-badge-18">18+</span>
-        <strong>Please gamble responsibly — only bet what you can afford to lose.</strong>
+        <span class="sg-badge-18" aria-label="18 plus only">18+</span>
+        <strong>Take time to think — please gamble responsibly. Underage gambling is an offence.</strong>
         <span class="sg-links">
           <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.taketimetothink.co.uk" target="_blank" rel="noopener noreferrer">Take Time To Think</a>
           <span aria-hidden="true">·</span>
           <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
           <span aria-hidden="true">·</span>
@@ -649,8 +638,8 @@
         </span>
       </div>
       <p class="sg-footer-note">
-        Strictly 18+ (Great Britain / UK). DockOdds is personal odds-comparison, lay-calculation, and record-keeping software.
-        It is not a bookmaker or licensed gambling operator, does not accept or place bets, and does not provide gambling advice or guarantee profit.
+        Strictly 18+ (Great Britain / UK). Only bet what you can afford to lose. DockOdds is personal odds-comparison, lay-calculation, and record-keeping software.
+        It is not a bookmaker or UKGC-licensed gambling operator, does not accept or place bets, and does not provide gambling advice or guarantee profit.
         Always verify live odds, exchange liquidity, and bookmaker terms yourself.
       </p>
     </div>

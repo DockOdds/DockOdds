@@ -300,8 +300,20 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     else notice("match-status");
   }
 
+  function formatOdds(value) {
+    if (!Number.isFinite(value)) return "—";
+    return value.toFixed(2);
+  }
+
+  function diffTone(diff) {
+    if (diff <= 0.05) return "good";
+    if (diff <= 0.2) return "neutral";
+    if (diff <= 0.5) return "warn";
+    return "bad";
+  }
+
   function drawRows() {
-    const best = currentMatches.find(match => match.status === "ready");
+    const best = currentMatches.find(match => match.status === "ready" || match.status === "check_liquidity");
     const bestKey = best ? matchKey(best) : "";
     $("match-list").replaceChildren(...currentMatches.map(match => matchRow(match, matchKey(match) === bestKey)));
   }
@@ -312,18 +324,31 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const row = element("li", null, active ? "row active" : "row");
     const detail = element("div");
     const showLeague = !$("match-league").value;
-    const subParts = [match.selection, showLeague && leagueLabel(match.fixture.league), dateTime(match.fixture.starts_at)].filter(Boolean);
+    const metaParts = [showLeague && leagueLabel(match.fixture.league), dateTime(match.fixture.starts_at)].filter(Boolean);
+
+    const betSummary = match.prices
+      ? (match.result
+        ? "Back " + match.selection + " " + money(match.prices.stake) + " @ " + formatOdds(match.prices.back)
+          + " · Lay " + money(match.result.lay_stake) + " @ " + formatOdds(match.prices.lay)
+        : "Bet: " + match.selection + " · Back " + formatOdds(match.prices.back) + " / Lay " + formatOdds(match.prices.lay))
+      : "Bet: " + match.selection;
+
     detail.append(
       element("strong", match.event),
-      element("span", subParts.join(" · "), "muted"),
+      element("span", betSummary, "match-bet-line"),
+      element("span", metaParts.join(" · "), "muted"),
     );
 
     const badges = element("div", null, "badge-row");
-    if (isBest) badges.append(badge("Best match", "good"));
+    if (isBest) {
+      badges.append(badge($("match-mode").value === "freebet" ? "Best match" : "Closest match", "good"));
+    }
     const [statusLabel, statusTone] = statusMeta[match.status] ?? [match.status, "neutral"];
     badges.append(badge(statusLabel, statusTone));
     if (match.prices) {
-      badges.append(badge(match.prices.back + " / " + match.prices.lay, "neutral"));
+      badges.append(badge("Back " + formatOdds(match.prices.back) + " / Lay " + formatOdds(match.prices.lay), "neutral"));
+      const diff = match.odds_diff ?? Math.abs(match.prices.lay - match.prices.back);
+      badges.append(badge("Diff " + diff.toFixed(2), diffTone(diff)));
     }
     if (match.available != null) {
       badges.append(badge(money(match.available) + " lay avail", "neutral"));

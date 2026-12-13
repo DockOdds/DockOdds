@@ -152,7 +152,7 @@ request -d "$(pick old)" "$base/api/matches/select" |
 match=$(request -d "$(pick ready)" "$base/api/matches/select")
 jq -e '.status == "ready" and .available == 25 and .prices.back == 3.1 and (.links.back.url | startswith("https://")) and (.links.lay.url | startswith("https://"))' <<< "$match" >/dev/null
 request -d '{"book":"coral","league":"soccer_epl"}' "$base/api/matches" |
-    jq -e '.matches[] | select(.fixture.id == "unknown" and .status == "check_liquidity" and .prices == null)' >/dev/null
+    jq -e '.matches[] | select(.fixture.id == "unknown" and .status == "check_liquidity" and .prices != null and .odds_diff != null)' >/dev/null
 
 estimate=$(request -d "$scope" "$base/api/matches/refresh")
 jq -e '.cost == 1 and .spent == 0 and .remaining == null' <<< "$estimate" >/dev/null

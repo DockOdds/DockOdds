@@ -228,68 +228,68 @@ docker compose up -d</pre>
 
           <article class="guide-card" id="guide-api-keys">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">2</span>User-provided API keys &amp; provider limits</h3>
-              <span class="guide-pill">Bring your own key</span>
+              <h3 class="guide-title"><span class="guide-num">2</span>Getting &amp; adding a free odds API key</h3>
+              <span class="guide-pill">2 minutes · No coding</span>
             </div>
             <p>
-              DockOdds does not bundle or resell odds feeds—you supply your own API key (stored in <code class="inline">/data/private/secrets.sqlite</code> with <code class="inline">0600</code> permissions, never exposed back to the browser or logs).
-              <strong>API keys are strictly limited</strong> by each provider's free or paid plan, so DockOdds treats every fetch carefully:
+              Think of an <strong>API key</strong> as a personal free pass from an odds data website—it lets your DockOdds workspace fetch bookmaker and exchange prices directly for you.
+              Your key is saved privately on your own server and never shared. You can also skip API keys entirely and use <strong>Manual entry</strong> mode.
             </p>
 
             <div class="provider-grid">
               <div class="provider-box">
+                <span class="provider-cost">Recommended · Free tier</span>
+                <h4>The Odds API (500/month free)</h4>
+                <p>Easiest starting point—covers UK &amp; European football against Smarkets, Betfair Exchange, and Matchbook.</p>
+                <ul>
+                  <li>Visit <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer"><strong>the-odds-api.com</strong></a> and click <strong>Get API Key</strong> (free plan, no card needed).</li>
+                  <li>Confirm your email and copy the key they send you.</li>
+                  <li>In DockOdds, open <strong>Settings → APIs &amp; Quota → Provider keys</strong>, pick <strong>The Odds API</strong>, paste your key, and click <strong>Save key</strong>.</li>
+                </ul>
+              </div>
+
+              <div class="provider-box">
+                <span class="provider-cost">Alternative · Free tier</span>
+                <h4>OddsPapi (250/month free)</h4>
+                <p>Covers Premier League fixtures with exchange lay depth for major UK bookies.</p>
+                <ul>
+                  <li>Sign up for a free key at <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer"><strong>oddspapi.io</strong></a>.</li>
+                  <li>Paste it under <strong>Settings → APIs &amp; Quota → Provider keys → OddsPapi</strong> and click <strong>Save key</strong>.</li>
+                  <li>Select <strong>OddsPapi</strong> as your provider under <strong>Settings → Matching</strong>.</li>
+                </ul>
+              </div>
+
+              <div class="provider-box">
                 <span class="provider-cost">No key needed</span>
                 <h4>Manual entry</h4>
-                <p>Use the calculator, to-dos, bet log, and summaries without any external odds API.</p>
+                <p>Use the live calculator, to-dos, bet log, and monthly summaries with zero external APIs.</p>
                 <ul>
-                  <li>Pick <strong>Manual entry</strong> in <strong>Settings → Odds and calculator</strong>.</li>
-                  <li>Type back and lay odds directly into the Calculator and log bets as usual.</li>
+                  <li>Pick <strong>Manual entry</strong> in <strong>Settings → Matching</strong>.</li>
+                  <li>Type back and lay odds directly into the Calculator and click <strong>Log bet</strong>.</li>
                   <li>Ideal when you already have bookmaker and exchange tabs open.</li>
-                </ul>
-              </div>
-
-              <div class="provider-box">
-                <span class="provider-cost">Free tier available</span>
-                <h4>The Odds API</h4>
-                <p>Covers UK &amp; European football leagues against Smarkets or Betfair Exchange.</p>
-                <ul>
-                  <li>Sign up for a free API key at <strong>the-odds-api.com</strong> (free tier gives limited monthly credits).</li>
-                  <li>Add your key in <strong>Settings → Provider keys</strong> or via CLI: <code class="inline">secret set odds-api-key</code>.</li>
-                  <li>Cap monthly app spend with <code class="inline">ODDS_MONTHLY_LIMIT</code> (default <code class="inline">500</code>).</li>
-                </ul>
-              </div>
-
-              <div class="provider-box">
-                <span class="provider-cost">Free tier available</span>
-                <h4>OddsPapi (Premier League)</h4>
-                <p>Supports Premier League fixtures with exchange lay depth for 10 major UK bookies.</p>
-                <ul>
-                  <li>Create a key at <strong>oddspapi.io</strong> (free tier has monthly &amp; rate limits).</li>
-                  <li>Save it under <strong>Settings → Provider keys → OddsPapi</strong> or via CLI: <code class="inline">secret set oddspapi-api-key</code>.</li>
-                  <li>Cap monthly app spend with <code class="inline">ODDSPAPI_MONTHLY_LIMIT</code> (default <code class="inline">250</code>).</li>
                 </ul>
               </div>
             </div>
 
             <div class="callout">
-              <strong>Why free API tiers work for football:</strong> Football match odds usually stay close enough for 12–24 hours before kick-off. On a single sport like football, pulling saved odds roughly <strong>once per day</strong> for the bookie and league you actually need is often enough to stay inside free-tier limits. DockOdds caches live pulls for 6 hours and daily snapshots until 04:00 UK time, and always asks you to confirm the credit estimate before contacting a provider.
+              <strong>Built-in quota safety:</strong> Your monthly usage ring sits right in the top bar (with full stats and reset dates under <strong>Settings → APIs &amp; Quota</strong>). You can adjust your monthly safety caps anytime, and DockOdds always shows the estimated credit cost and asks you to confirm before contacting a provider.
             </div>
           </article>
 
           <article class="guide-card" id="guide-close-enough">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">3</span>Guide to "close enough" matching</h3>
-              <span class="guide-pill">Save credits, match fast</span>
+              <h3 class="guide-title"><span class="guide-num">3</span>How searches work &amp; filtering efficiently</h3>
+              <span class="guide-pill">Save credits · Find tighter matches</span>
             </div>
             <p>
-              Instead of burning API credits every two minutes chasing live updates, DockOdds is built around <strong>close-enough matching</strong>:
+              DockOdds separates <strong>searching saved odds (0 credits)</strong> from <strong>fetching fresh odds</strong> so a single daily pull usually covers your whole day:
             </p>
             <ol class="steps">
-              <li><strong>Add your Good bookies once:</strong> Open <strong>Bookies</strong> and add only the accounts you actively use (along with their provider feed key or a similar-odds link) so irrelevant bookmakers never clutter your search.</li>
-              <li><strong>Pull once a day per active league:</strong> In <strong>Odds Search</strong>, pick your bookmaker, sport, and league (or <em>Next 3 days</em>), then click <strong>Get fresh matches</strong> once for the day and confirm the credit cost.</li>
-              <li><strong>Reuse saved odds all day for 0 credits:</strong> Opening a <strong>To-do</strong>, changing your stake, switching between Qualifying and Free bet, or clicking <strong>Search matches</strong> reads local SQLite only—no API calls.</li>
-              <li><strong>Pick a fixture to load the calculator:</strong> Saved matches are ranked purely by the lay-bet maths. Click <strong>Use match</strong> on any row to fill the live calculator and direct bookmaker/exchange links.</li>
-              <li><strong>Do one quick live price check before placing:</strong> Open the fixture on your bookmaker and exchange, check the live back price, lay price, and lay liquidity, tweak the numbers in the DockOdds Calculator if they moved by a tick, hit <strong>Copy</strong> on the lay stake, and place both bets.</li>
+              <li><strong>Know the two buttons:</strong> <strong>Search matches</strong> reads odds already saved inside DockOdds for <strong>0 credits</strong>—use it as often as you like when changing stakes, bookies, or bet type. <strong>Get fresh matches</strong> calls your API provider and always asks you to confirm the credit cost first.</li>
+              <li><strong>How results are sorted:</strong> <strong>Qualifying bets</strong> sort from <strong>closest back &amp; lay odds to furthest away</strong> (smallest <code class="inline">Diff</code> badge first, breaking ties by lowest qualifying loss), showing the exact bet and prices on every row. <strong>Free bets</strong> sort by <strong>highest guaranteed return</strong> first.</li>
+              <li><strong>Pick a single league when refreshing:</strong> Pulling one league (e.g. <em>Premier League</em>) costs just 1 credit, whereas pulling <em>All Football</em> costs 1 credit per enabled league. Turn off leagues you don't bet on in <strong>Settings → Sports</strong>.</li>
+              <li><strong>Set default Min &amp; Max odds once:</strong> Under <strong>Settings → Matching</strong>, set separate minimum and maximum odds for <strong>Qualifying</strong> (e.g. <code class="inline">1.50</code>–<code class="inline">5.00</code>) and <strong>Free bets</strong> (e.g. <code class="inline">4.00</code>–<code class="inline">10.00</code>), plus a tight <strong>Match window</strong> (e.g. 2–3 days) for better exchange liquidity.</li>
+              <li><strong>Reuse saved odds with "Similar odds to":</strong> If a bookmaker isn't directly in your API feed, pick another bookmaker with saved odds right inside <strong>Odds Search</strong> to reuse already-fetched fixtures for 0 credits—then click <strong>Use match</strong>, check live prices on the bookmaker and exchange, copy the lay stake, and place both bets.</li>
             </ol>
           </article>
 

@@ -49,7 +49,42 @@ docker compose up -d
 
 3. Open **`http://localhost:8080`** in your web browser and sign in with the password you just set.
 
-> **Using an odds API key (optional):** You can use DockOdds completely free with **no API key** in **Manual entry** mode, or paste a free-tier key from [The Odds API](https://the-odds-api.com) or [OddsPapi](https://oddspapi.io) inside **Settings → APIs & Quota → Provider keys**.
+---
+
+## Setting up your free odds API key (2 minutes)
+
+An **API key** is simply a personal free pass from an odds data website that lets your DockOdds workspace pull bookmaker and exchange prices for you. You can skip this completely and use **Manual entry** mode, or connect a free-tier key:
+
+### Recommended: The Odds API (free tier — 500 credits/month)
+Works with **Smarkets**, **Betfair Exchange**, and **Matchbook** across UK & European football and other sports.
+
+1. Go to **[the-odds-api.com](https://the-odds-api.com)** and click **Get API Key** (choose the free plan—no card needed).
+2. Enter your email address, click the confirmation link they send, and copy your API key.
+3. In DockOdds, open **Settings → APIs & Quota → Provider keys**.
+4. Select **The Odds API**, paste your key, and click **Save key** *(your key stays encrypted/private on your own server and is never shown again)*.
+5. Open **Settings → Matching**, confirm **Odds provider** is set to **The Odds API**, and choose your **Lay exchange** and commission %.
+
+*(Prefer **OddsPapi**? Sign up at **[oddspapi.io](https://oddspapi.io)**, choose **OddsPapi** under **Provider keys**, and save it the same way. You can watch your monthly usage ring in the top bar and set hard monthly caps in **Settings → APIs & Quota**.)*
+
+---
+
+## How searches work & how to filter efficiently
+
+DockOdds separates **searching saved odds** from **fetching fresh odds** so you never waste free API credits:
+
+- **`Search matches` (0 credits — instant & unlimited):** Searches odds already saved in DockOdds. Use it freely when changing stakes, switching bookmakers, swapping between **Qualifying** and **Free bet**, or adjusting your odds limits.
+- **`Get fresh matches` (uses API credits — always asks first):** Pulls live prices from your provider for the selected league(s). DockOdds always shows the credit estimate and remaining balance and waits for you to confirm.
+- **How matches are sorted:**
+  - **Qualifying bets** sort from **closest back & lay odds to furthest away** (smallest `Diff` badge first, then lowest qualifying loss), showing the exact bet to place and odds right on each row.
+  - **Free bets** sort by **highest guaranteed return** first, then closest odds.
+
+### Tips for cleaner matches & lower API usage
+
+1. **Fetch one league at a time when refreshing:** Picking a specific league (e.g. *Premier League*) uses **1 credit**, whereas *All Football* uses 1 credit per enabled league. Disable leagues you don't bet on in **Settings → Sports**.
+2. **Set Qualifying & Free bet Min/Max odds once:** In **Settings → Matching**, set separate minimum and maximum odds for Qualifying bets (e.g. `1.50`–`5.00`) and Free bets (e.g. `4.00`–`10.00`) so unsuitable matches are filtered out automatically.
+3. **Keep your Match window tight:** Set **Match window (days ahead)** in **Settings → Matching** to `2–3` days so results focus on upcoming fixtures with stronger exchange liquidity.
+4. **Reuse saved odds with "Similar odds to":** If a bookmaker isn't directly covered by your API provider, pick another bookmaker with saved odds right inside **Odds Search** to find close fixtures for 0 extra credits, then verify the live odds before placing.
+5. **One pull per day is usually enough:** Pre-match football prices rarely swing dramatically overnight, so one daily refresh typically covers all your offers for the day—just do a quick live price check on the bookmaker and exchange before placing.
 
 ---
 

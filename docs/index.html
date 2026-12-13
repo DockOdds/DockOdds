@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DockOdds — Low-Cost, Self-Hosted Matched Betting in Docker</title>
-  <meta name="description" content="DockOdds is a self-hosted Rust and Docker matched-betting workspace. Free for personal non-commercial use with no feature paywalls, using your own API key or manual odds, supported voluntarily via GitHub Sponsors.">
+  <title>DockOdds — Locally Hostable Odds Maths &amp; Bet Ledger in Docker</title>
+  <meta name="description" content="DockOdds is a locally hostable Rust and Docker workspace applying straightforward lay-bet maths to odds pulled from your own API key or entered manually. Free for personal non-commercial use with no paywalls.">
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -30,12 +30,13 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="pill">Self-hosted Rust + Docker · Free for personal use · No paywalls</span>
-          <h1>Close-enough matching and clean bet logging, without the <span>£35/month</span> bill.</h1>
+          <span class="pill">Locally hostable in Rust + Docker · Free for personal use · No paywalls</span>
+          <h1>Straightforward odds maths from an API — <span>now locally hostable.</span></h1>
           <p class="hero-lead">
-            DockOdds is built for low-cost personal matched betting. The full app—odds matching,
-            the live lay calculator, to-dos, and your bet log—is free to self-host with no locked features
-            using your own limited API key (typically one saved fetch a day) or manual entry. Voluntary GitHub Sponsors support ongoing development.
+            DockOdds does nothing fancy and nothing outwith a mathematical application to odds
+            gained through an API (or entered manually). It puts a Mini-Oddsmatcher, live lay
+            calculator, offer to-dos, and a personal bet log inside one Docker container on your
+            own machine—without a £35/month subscription.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#guides">Read the setup guides</a>
@@ -43,10 +44,10 @@
             <a class="btn btn-ghost" href="https://github.com/DockOdds/DockOdds">View on GitHub</a>
           </div>
           <ul class="hero-points">
-            <li>Full app free for personal use — no repo paywalls</li>
-            <li>Bring your own API key (protected by monthly caps)</li>
-            <li>One daily football fetch is usually close enough</li>
-            <li>Optional GitHub Sponsors to support development</li>
+            <li>Standard lay-bet maths applied to API or manual odds—nothing fancy</li>
+            <li>Locally hostable in one hardened Docker container with SQLite</li>
+            <li>Bring your own API key (protected by monthly caps &amp; confirmation)</li>
+            <li>Full app free for personal use — optional GitHub Sponsors</li>
           </ul>
         </div>
 
@@ -54,7 +55,7 @@
           <div class="mock-bar">
             <span class="mock-bar-brand">
               <img src="./dockodds.png" width="22" height="22" alt="">
-              DockOdds · Matcher &amp; Bet Log
+              DockOdds · Mini-Oddsmatcher &amp; Bet Log
             </span>
             <span class="mock-tag">Cached · 1 fetch/day</span>
           </div>
@@ -93,11 +94,11 @@
     <section class="band" id="why-cheap">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Built to keep costs low</span>
-          <h2>One daily football fetch is usually all you need.</h2>
+          <span class="eyebrow">Nothing fancy — just local maths</span>
+          <h2>Standard odds arithmetic, running locally on your own machine.</h2>
           <p>
-            You don't need second-by-second live scraping across every sport just to place football qualifying bets and free bets.
-            When you bet on football alone, pre-match odds move slowly enough that one cached snapshot per day is close enough to spot good matches—meaning free-tier user API keys go a long way.
+            Strip away the sales pitch and matched-betting tools are simply a mathematical calculation applied to bookmaker and exchange odds pulled from an API.
+            DockOdds keeps it that plain: cache pre-match snapshots locally in SQLite so one daily pull on your own free-tier key is usually enough, and keep every number on your own hardware.
           </p>
         </div>
 
@@ -123,10 +124,10 @@
               <span class="price-sub">+ optional GitHub Sponsors support</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Full odds matcher, live calculator, to-dos &amp; bet logging — no paywalled features</li>
-              <li><span class="mark ok">✓</span> User-provided API keys: free provider tiers often cover 1 fetch/day on football</li>
+              <li><span class="mark ok">✓</span> Mini-Oddsmatcher, live lay calculator, to-dos &amp; bet log — no paywalled features</li>
+              <li><span class="mark ok">✓</span> Straightforward maths on API odds (free tiers often cover 1 fetch/day)</li>
               <li><span class="mark ok">✓</span> Manual entry mode works anytime with zero API keys</li>
-              <li><span class="mark ok">✓</span> Backed by a private SQLite database on your own machine</li>
+              <li><span class="mark ok">✓</span> Runs locally in Docker with a private SQLite database on your own machine</li>
             </ul>
           </div>
         </div>
@@ -136,16 +137,16 @@
     <section class="band band-alt" id="features">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Main features</span>
-          <h2>Close-enough matching + reliable bet logging.</h2>
-          <p>DockOdds focuses on doing two core jobs really well without bloated menus or surprise API charges.</p>
+          <span class="eyebrow">What it actually does</span>
+          <h2>API odds + lay maths + local bet ledger.</h2>
+          <p>Nothing clever or opaque: DockOdds applies standard qualifying and free-bet lay equations to saved API odds (or manual prices) and records your results locally.</p>
         </div>
 
         <div class="features-grid">
           <article class="card feature-card">
             <span class="feature-tag">Main feature #1</span>
-            <h3>Close-enough football matching</h3>
-            <p>Compare saved SQLite odds across Premier League, EFL, Champions League, La Liga, and Bundesliga. One daily pull narrows down the closest fixtures; you verify the exact live price on the bookie and exchange before placing.</p>
+            <h3>Mini-Oddsmatcher &amp; live calculator</h3>
+            <p>Rank cached SQLite odds by mathematical return across your configured sports and leagues, click <strong>Use match</strong> to load the live lay calculator with direct bookmaker and Smarkets match links, and verify live prices before placing.</p>
           </article>
           <article class="card feature-card">
             <span class="feature-tag">Main feature #2</span>
@@ -263,9 +264,9 @@ docker compose up -d</pre>
             </p>
             <ol class="steps">
               <li><strong>Pick your Good bookies once:</strong> The 10 biggest UK bookmakers start in <strong>Bookies → Prospective</strong> with pre-mapped feed keys. Click <strong>Move to Good</strong> only on the accounts you use so irrelevant feeds never waste your time.</li>
-              <li><strong>Pull once a day per active league:</strong> In <strong>Matches</strong>, pick your bookmaker and league (for example Premier League or Championship), then click <strong>Get fresh matches</strong> once for the day and confirm the credit cost.</li>
-              <li><strong>Reuse saved odds all day for 0 credits:</strong> Opening a <strong>To-do</strong>, changing your stake, switching between Qualifying and Free bet, or clicking <strong>Compare saved matches</strong> reads local SQLite only—no API calls.</li>
-              <li><strong>Focus on fixtures close enough to the top:</strong> A saved match ranked near 95–98% qualifying retention (or 75%+ SNR free-bet return) rarely collapses overnight on mainstream football markets. Click <strong>Use match</strong> to load it into the calculator.</li>
+              <li><strong>Pull once a day per active league:</strong> In <strong>Mini-Oddsmatcher</strong>, pick your bookmaker, sport, and league (or <em>Next 3 days</em>), then click <strong>Get fresh matches</strong> once for the day and confirm the credit cost.</li>
+              <li><strong>Reuse saved odds all day for 0 credits:</strong> Opening a <strong>To-do</strong>, changing your stake, switching between Qualifying and Free bet, or clicking <strong>Search matches</strong> reads local SQLite only—no API calls.</li>
+              <li><strong>Pick a fixture to load the calculator:</strong> Saved matches are ranked purely by the lay-bet maths. Click <strong>Use match</strong> on any row to fill the live calculator and direct bookmaker/exchange links.</li>
               <li><strong>Do one quick live price check before placing:</strong> Open the fixture on your bookmaker and exchange, check the live back price, lay price, and lay liquidity, tweak the numbers in the DockOdds Calculator if they moved by a tick, hit <strong>Copy</strong> on the lay stake, and place both bets.</li>
             </ol>
             <div class="bookie-chips" aria-label="Preloaded UK bookmakers">
@@ -284,8 +285,8 @@ docker compose up -d</pre>
               Clean logging is what turns matched betting from guesswork into measurable profit. Every bet and calculation stays in your local SQLite database:
             </p>
             <ol class="steps">
-              <li><strong>Start with a To-do (optional but fast):</strong> Add the offer in <strong>To-dos</strong> with stake, bet type (Qualifying or Free bet + <em>Stake returned</em>), deadline, and any min odds / max liability rules. Click <strong>Open</strong> to pre-fill the Matcher.</li>
-              <li><strong>Log the bet atomically:</strong> Once both bets are placed, click <strong>Log bet</strong>. DockOdds records the bet (or auto-logs profit using your chosen strategy in <strong>Settings</strong>) and completes any linked to-do in the same SQLite transaction.</li>
+              <li><strong>Start with a To-do (single or multi-bet):</strong> Add an offer in <strong>To-dos</strong> with your number of qualifying bets and free bets (plus stakes, deadline, and any offer terms) in one form, then click <strong>Open</strong> to pre-fill <strong>Mini-Oddsmatcher</strong>.</li>
+              <li><strong>Log the bet atomically:</strong> Once both bets are placed, click <strong>Log bet</strong>. DockOdds records the bet (or auto-logs profit using your chosen strategy in <strong>Settings</strong>), completes any linked to-do in the same SQLite transaction, and returns you to <strong>To-dos</strong>.</li>
               <li><strong>Settle in two clicks after full time:</strong> Open <strong>Bet log → Open bets</strong>, click <strong>Settle</strong>, and use <strong>Back won</strong> or <strong>Lay won</strong> quick-fill buttons to populate exact net profit/loss and which venue holds the winnings (fully editable if odds changed slightly).</li>
               <li><strong>Track withdrawals &amp; monthly P&amp;L:</strong> Mark each venue withdrawal once it hits your bank, and check <strong>Summaries</strong> for 6-month profit bars, manual entries, and venue totals.</li>
               <li><strong>Keep history tidy:</strong> Set your preferred retention window in <strong>Settings → Bet history &amp; auto-log</strong> so older settled bets roll up into totals automatically while keeping your database compact.</li>
@@ -314,10 +315,10 @@ docker compose up -d</pre>
               <span class="price-sub">PolyForm Noncommercial 1.0.0</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Full odds matcher, configurable sports &amp; similar-odds mapping (BYOK or manual)</li>
-              <li><span class="mark ok">✓</span> Live qualifying &amp; free-bet lay calculator with direct bookie/exchange links</li>
-              <li><span class="mark ok">✓</span> Offer to-dos, bet log, settlements, auto-log profit &amp; history retention</li>
-              <li><span class="mark ok">✓</span> Self-hosted in Docker for your own personal use — no paywalled features</li>
+              <li><span class="mark ok">✓</span> Mini-Oddsmatcher, configurable sports &amp; similar-odds mapping (BYOK or manual)</li>
+              <li><span class="mark ok">✓</span> Live qualifying &amp; free-bet lay calculator with direct bookie &amp; Smarkets match links</li>
+              <li><span class="mark ok">✓</span> Single/multi-bet to-dos, bet log, settlements, auto-log profit &amp; history retention</li>
+              <li><span class="mark ok">✓</span> Locally hostable in Docker for your own personal use — no paywalled features</li>
             </ul>
             <div class="license-actions">
               <a class="btn btn-dark" href="https://github.com/DockOdds/DockOdds">Get DockOdds on GitHub</a>
@@ -370,7 +371,7 @@ docker compose up -d</pre>
             <img src="./dockodds.png" width="28" height="28" alt="">
             <span>DockOdds</span>
           </a>
-          <p class="footer-tag">Low-cost, private, self-hosted matched betting in Rust &amp; Docker.</p>
+          <p class="footer-tag">Straightforward odds maths and personal bet logging, locally hostable in Rust &amp; Docker.</p>
         </div>
         <div class="footer-links">
           <a href="#why-cheap">Why DockOdds</a>

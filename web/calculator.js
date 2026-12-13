@@ -60,7 +60,6 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
     requestId = newRequestId();
     $("calculator-after").hidden = true;
     notice("calculator-status");
-    notice("settings-log-status");
     recalculate();
   }
 
@@ -98,29 +97,7 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
   }
 
   function showExpected() {
-    const valueNode = $("settings-expected-value");
-    const metaNode = $("settings-expected-meta");
-    const noteNode = $("settings-expected-note");
-    const config = logging?.();
-    if (noteNode) {
-      noteNode.textContent = config?.auto_log_profit
-        ? "Auto-log profit is on (" + strategyName(config.profit_strategy) + "): logging a bet settles this amount immediately in Bet log."
-        : "The lower of Back wins and Lay wins is saved as expected value in Bet log.";
-    }
-    if (calculation) {
-      const { value } = strategyOutcome(calculation, config);
-      const event = $("event").value.trim();
-      const selection = $("selection").value.trim();
-      metaNode.textContent = [event, selection].filter(Boolean).join(" · ");
-      valueNode.textContent = signedMoney(value);
-      valueNode.className = "expected-callout " + amountClass(value);
-    } else {
-      metaNode.textContent = "";
-      valueNode.textContent = "Enter back and lay odds in Mini-Oddsmatcher to see the expected value here.";
-      valueNode.className = "amount expected-callout";
-    }
     const ready = Boolean(calculation && settings()?.exchange && !saving);
-    $("settings-log-bet").disabled = !ready;
     $("log-bet").disabled = !ready;
   }
 
@@ -171,7 +148,6 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
     requestId = newRequestId();
     $("calculator-after").hidden = true;
     notice("calculator-status");
-    notice("settings-log-status");
     if (["event", "selection"].includes(event.target.id)) {
       fixture = null;
       matchLinks = null;
@@ -225,9 +201,6 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
 
   $("log-bet").addEventListener("click", () => run(null, "calculator-status", () =>
     logBet("calculator-status", "Bet logged.")
-  ));
-  $("settings-log-bet").addEventListener("click", () => run(null, "settings-log-status", () =>
-    logBet("settings-log-status", "Expected value logged in Bet log.")
   ));
 
   showCalculation(null, null);

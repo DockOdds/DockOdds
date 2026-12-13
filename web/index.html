@@ -468,153 +468,188 @@
         <header class="page-title">
           <div>
             <h1>Settings</h1>
-            <p class="subtitle">Provider preferences, exchange defaults, and API keys.</p>
+            <p class="subtitle">Matching rules, API keys &amp; quotas, sports, bet log, and appearance.</p>
           </div>
         </header>
-        <div class="columns settings-columns">
-          <div class="stack">
-            <section class="panel">
-              <h2>Expected value</h2>
-              <p id="settings-expected-meta" class="muted small"></p>
-              <p id="settings-expected-value" class="amount expected-callout">Calculate a bet in Mini-Oddsmatcher to see its expected value here.</p>
-              <p class="notice" id="settings-expected-note">The lower of Back wins and Lay wins is saved in Bet log.</p>
-              <div class="log">
-                <button id="settings-log-bet" class="primary" type="button" disabled>Log expected value</button>
-              </div>
-              <p class="notice" id="settings-log-status" role="status"></p>
-            </section>
-            <section class="panel">
-              <h2>Bet history &amp; auto-log</h2>
-              <form id="maintenance-form" method="post">
-                <label>Keep bet history (days)
-                  <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
-                </label>
-                <small>Settled bets older than this are rolled into carried-forward totals automatically.</small>
-                <label class="check">
-                  <input id="auto-log-profit" type="checkbox">
-                  Auto-log profit using strategy
-                </label>
-                <label>Auto-log profit strategy
-                  <select id="profit-strategy">
-                    <option value="lesser">Lesser (lower of Back / Lay wins)</option>
-                    <option value="greater">Greater (higher of Back / Lay wins)</option>
-                    <option value="fifty_fifty">50-50 (midpoint of Back &amp; Lay wins)</option>
+        <div class="bookie-tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
+          <button type="button" role="tab" data-settings-tab="matching" aria-pressed="true" aria-selected="true">Matching</button>
+          <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
+          <button type="button" role="tab" data-settings-tab="sports" aria-pressed="false" aria-selected="false">Sports</button>
+          <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log</button>
+          <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="matching">
+          <section class="panel settings-narrow">
+            <h2>Odds &amp; matching</h2>
+            <form id="settings-form" method="post">
+              <label>Odds provider
+                <select id="provider">
+                  <option value="the_odds_api">The Odds API</option>
+                  <option value="oddspapi">OddsPapi (Premier League)</option>
+                  <option value="manual">Manual entry</option>
+                </select>
+              </label>
+              <div class="fields">
+                <label>Lay exchange
+                  <select id="exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
                   </select>
                 </label>
-                <small>When ticked, logging a bet settles its profit automatically using this strategy instead of leaving it open.</small>
-                <div class="actions">
-                  <button type="submit" class="primary">Save preferences</button>
-                </div>
-              </form>
-              <p class="notice" id="maintenance-status" role="status"></p>
-            </section>
-            <section class="panel">
-              <div class="panel-head">
-                <h2>Appearance &amp; colour gradients</h2>
-                <button type="button" id="reset-theme" class="small">Reset defaults</button>
+                <label>Commission (%) <input id="commission" type="number" min="0" max="99.99" step="any" required></label>
               </div>
-              <div class="presets" id="theme-presets" role="group" aria-label="Theme presets">
-                <span class="presets-label">Presets</span>
-                <button type="button" class="chip" data-preset="forest">Forest</button>
-                <button type="button" class="chip" data-preset="ocean">Ocean</button>
-                <button type="button" class="chip" data-preset="slate">Slate</button>
-                <button type="button" class="chip" data-preset="plum">Plum</button>
-                <button type="button" class="chip" data-preset="sunset">Sunset</button>
-              </div>
-              <form id="theme-form" method="post">
-                <div class="color-grid">
-                  <label class="color-field">Banner start <input id="theme-banner-start" type="color"></label>
-                  <label class="color-field">Banner end <input id="theme-banner-end" type="color"></label>
-                  <label class="color-field">Accent <input id="theme-accent" type="color"></label>
-                  <label class="color-field">Background <input id="theme-background" type="color"></label>
-                </div>
-                <div class="fields">
-                  <label>Banner gradient angle (°) <input id="theme-banner-angle" type="number" min="0" max="360" step="1" required></label>
-                  <label>Usage warning threshold (%) <input id="theme-usage-warn-pct" type="number" min="1" max="99" step="1" required></label>
-                </div>
-                <div class="color-grid color-grid-3">
-                  <label class="color-field">Usage normal <input id="theme-usage-high" type="color"></label>
-                  <label class="color-field">Usage warning <input id="theme-usage-mid" type="color"></label>
-                  <label class="color-field">Usage limit <input id="theme-usage-low" type="color"></label>
-                </div>
-                <label class="check"><input id="theme-usage-smooth" type="checkbox"> Smooth colour gradient on usage rings</label>
-                <div class="actions">
-                  <button type="submit" class="primary">Save colours</button>
-                </div>
-              </form>
-              <p class="notice" id="theme-status" role="status"></p>
-            </section>
-          </div>
-          <div class="stack">
-            <section class="panel">
-              <h2>Odds and calculator</h2>
-              <form id="settings-form" method="post">
-                <label>Odds provider
-                  <select id="provider">
-                    <option value="the_odds_api">The Odds API</option>
-                    <option value="oddspapi">OddsPapi (Premier League)</option>
-                    <option value="manual">Manual entry</option>
-                  </select>
+              <div class="fields">
+                <label>Match window (days ahead)
+                  <input id="match-days" type="number" min="1" max="14" step="1" required>
                 </label>
-                <div class="fields">
-                  <label>Lay exchange
-                    <select id="exchange">
-                      <option value="smarkets">Smarkets</option>
-                      <option value="betfair_ex_uk">Betfair Exchange</option>
-                      <option value="matchbook">Matchbook</option>
-                    </select>
-                  </label>
-                  <label>Commission (%) <input id="commission" type="number" min="0" max="99.99" step="any" required></label>
-                </div>
-                <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
+                <label>Max matches shown
+                  <input id="max-matches" type="number" min="5" max="100" step="1" required>
+                </label>
+              </div>
+              <small>Match window controls how many days ahead "All sport" searches and API pulls look (default 3 days).</small>
+              <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
+              <div class="actions">
                 <button class="primary">Save settings</button>
-              </form>
-              <p class="notice" id="settings-status" role="status"></p>
-            </section>
-            <section class="panel">
-              <div class="panel-head">
-                <h2>Provider keys</h2>
-                <span id="key-badge"></span>
               </div>
-              <form id="key-form" method="post">
-                <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option></select></label>
-                <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
-                <div class="actions">
-                  <button type="submit" class="primary">Save key</button>
-                  <button type="button" id="remove-key" class="danger-ghost">Remove key</button>
+            </form>
+            <p class="notice" id="settings-status" role="status"></p>
+          </section>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="apis" hidden>
+          <div class="columns settings-columns">
+            <div class="stack">
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>Provider keys</h2>
+                  <span id="key-badge"></span>
                 </div>
-              </form>
-              <p class="notice" id="key-status" role="status"></p>
-            </section>
+                <form id="key-form" method="post">
+                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option></select></label>
+                  <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save key</button>
+                    <button type="button" id="remove-key" class="danger-ghost">Remove key</button>
+                  </div>
+                </form>
+                <p class="notice" id="key-status" role="status"></p>
+              </section>
+              <section class="panel">
+                <h2>Monthly API caps</h2>
+                <form id="api-limits-form" method="post">
+                  <div class="fields">
+                    <label>The Odds API cap <input id="limit-odds-api" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>OddsPapi cap <input id="limit-oddspapi" type="number" min="0" max="1000000" step="1" required></label>
+                  </div>
+                  <small>Hard monthly safety limits enforced before any paid refresh (defaults come from environment variables).</small>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save caps</button>
+                  </div>
+                </form>
+                <p class="notice" id="api-limits-status" role="status"></p>
+              </section>
+            </div>
             <section class="panel">
               <h2>API usage &amp; refresh dates</h2>
               <p class="muted small">Monthly app limits reset on the 1st of each month (UTC). Balances update automatically on each confirmed fetch.</p>
               <ul class="rows api-usage-list" id="settings-api-usage"></ul>
             </section>
-            <section class="panel">
-              <div class="panel-head">
-                <h2>Sports</h2>
-                <button type="button" id="reset-sports" class="small">Reset defaults</button>
-              </div>
-              <p class="muted small">Choose which sports appear in Mini-Oddsmatcher and manage their provider league keys.</p>
-              <ul class="rows sports-list" id="sports-list"></ul>
-              <form id="sport-add-form" method="post" class="subpanel">
-                <h3>Add sport or league</h3>
-                <label>Sport name
-                  <input id="sport-name" list="sport-names" maxlength="80" placeholder="e.g. Football or Darts" required>
-                  <datalist id="sport-names"></datalist>
-                </label>
-                <div class="fields">
-                  <label>League label <input id="sport-league-name" maxlength="100" placeholder="e.g. Serie A" required></label>
-                  <label>Provider key <input id="sport-league-key" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. soccer_italy_serie_a" required></label>
-                </div>
-                <div class="actions">
-                  <button type="submit" class="primary small">Add to sports list</button>
-                </div>
-              </form>
-              <p class="notice" id="sports-status" role="status"></p>
-            </section>
           </div>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="sports" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Sports &amp; leagues</h2>
+              <button type="button" id="reset-sports" class="small">Reset defaults</button>
+            </div>
+            <p class="muted small">Choose which sports appear in Mini-Oddsmatcher and manage their provider league keys.</p>
+            <ul class="rows sports-list" id="sports-list"></ul>
+            <form id="sport-add-form" method="post" class="subpanel">
+              <h3>Add sport or league</h3>
+              <label>Sport name
+                <input id="sport-name" list="sport-names" maxlength="80" placeholder="e.g. Football or Darts" required>
+                <datalist id="sport-names"></datalist>
+              </label>
+              <div class="fields">
+                <label>League label <input id="sport-league-name" maxlength="100" placeholder="e.g. Serie A" required></label>
+                <label>Provider key <input id="sport-league-key" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. soccer_italy_serie_a" required></label>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary small">Add to sports list</button>
+              </div>
+            </form>
+            <p class="notice" id="sports-status" role="status"></p>
+          </section>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="ledger" hidden>
+          <section class="panel settings-narrow">
+            <h2>Bet history &amp; auto-log</h2>
+            <form id="maintenance-form" method="post">
+              <label>Keep bet history (days)
+                <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
+              </label>
+              <small>Settled bets older than this are rolled into carried-forward totals automatically.</small>
+              <label class="check">
+                <input id="auto-log-profit" type="checkbox">
+                Auto-log profit using strategy
+              </label>
+              <label>Auto-log profit strategy
+                <select id="profit-strategy">
+                  <option value="lesser">Lesser (lower of Back / Lay wins)</option>
+                  <option value="greater">Greater (higher of Back / Lay wins)</option>
+                  <option value="fifty_fifty">50-50 (midpoint of Back &amp; Lay wins)</option>
+                </select>
+              </label>
+              <small>When ticked, logging a bet settles its profit automatically using this strategy instead of leaving it open.</small>
+              <div class="actions">
+                <button type="submit" class="primary">Save preferences</button>
+              </div>
+            </form>
+            <p class="notice" id="maintenance-status" role="status"></p>
+          </section>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="appearance" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Appearance &amp; colour gradients</h2>
+              <button type="button" id="reset-theme" class="small">Reset defaults</button>
+            </div>
+            <div class="presets" id="theme-presets" role="group" aria-label="Theme presets">
+              <span class="presets-label">Presets</span>
+              <button type="button" class="chip" data-preset="forest">Forest</button>
+              <button type="button" class="chip" data-preset="ocean">Ocean</button>
+              <button type="button" class="chip" data-preset="slate">Slate</button>
+              <button type="button" class="chip" data-preset="plum">Plum</button>
+              <button type="button" class="chip" data-preset="sunset">Sunset</button>
+            </div>
+            <form id="theme-form" method="post">
+              <div class="color-grid">
+                <label class="color-field">Banner start <input id="theme-banner-start" type="color"></label>
+                <label class="color-field">Banner end <input id="theme-banner-end" type="color"></label>
+                <label class="color-field">Accent <input id="theme-accent" type="color"></label>
+                <label class="color-field">Background <input id="theme-background" type="color"></label>
+              </div>
+              <div class="fields">
+                <label>Banner gradient angle (°) <input id="theme-banner-angle" type="number" min="0" max="360" step="1" required></label>
+                <label>Usage warning threshold (%) <input id="theme-usage-warn-pct" type="number" min="1" max="99" step="1" required></label>
+              </div>
+              <div class="color-grid color-grid-3">
+                <label class="color-field">Usage normal <input id="theme-usage-high" type="color"></label>
+                <label class="color-field">Usage warning <input id="theme-usage-mid" type="color"></label>
+                <label class="color-field">Usage limit <input id="theme-usage-low" type="color"></label>
+              </div>
+              <label class="check"><input id="theme-usage-smooth" type="checkbox"> Smooth colour gradient on usage rings</label>
+              <div class="actions">
+                <button type="submit" class="primary">Save colours</button>
+              </div>
+            </form>
+            <p class="notice" id="theme-status" role="status"></p>
+          </section>
         </div>
       </section>
     </div>

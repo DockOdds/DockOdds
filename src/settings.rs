@@ -88,6 +88,29 @@ impl Exchange {
     }
 }
 
+/// Default lookahead horizon in days for all-sport matcher searches.
+pub const DEFAULT_MATCH_DAYS: u8 = 3;
+/// Minimum lookahead horizon in days.
+pub const MIN_MATCH_DAYS: u8 = 1;
+/// Maximum lookahead horizon in days.
+pub const MAX_MATCH_DAYS: u8 = 14;
+/// Default maximum number of ranked matches returned per search.
+pub const DEFAULT_MAX_MATCHES: u16 = 40;
+/// Minimum ranked matches limit configurable in Settings.
+pub const MIN_MAX_MATCHES: u16 = 5;
+/// Maximum ranked matches limit configurable in Settings.
+pub const MAX_MAX_MATCHES: u16 = 100;
+/// Maximum configurable monthly API request/credit cap.
+pub const MAX_MONTHLY_LIMIT: u32 = 1_000_000;
+
+fn default_match_days() -> u8 {
+    DEFAULT_MATCH_DAYS
+}
+
+fn default_max_matches() -> u16 {
+    DEFAULT_MAX_MATCHES
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Settings {
     pub exchange: Exchange,
@@ -97,6 +120,14 @@ pub struct Settings {
     pub share_linked_blocks: bool,
     #[serde(default)]
     pub matched_exchange: Option<Exchange>,
+    #[serde(default = "default_match_days")]
+    pub match_days: u8,
+    #[serde(default = "default_max_matches")]
+    pub max_matches: u16,
+    #[serde(default)]
+    pub odds_monthly_limit: Option<u32>,
+    #[serde(default)]
+    pub oddspapi_monthly_limit: Option<u32>,
 }
 
 impl Settings {
@@ -119,6 +150,10 @@ impl Default for Settings {
             stake: 10.0,
             share_linked_blocks: false,
             matched_exchange: None,
+            match_days: DEFAULT_MATCH_DAYS,
+            max_matches: DEFAULT_MAX_MATCHES,
+            odds_monthly_limit: None,
+            oddspapi_monthly_limit: None,
         }
     }
 }
@@ -309,8 +344,8 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         },
         "quota_resets_on": crate::odds::refresh::next_quota_reset(),
         "api_limits": {
-            "the_odds_api": app.refresh.limit_for(Source::TheOddsApi),
-            "oddspapi": app.refresh.limit_for(Source::Oddspapi),
+            "the_odds_api": app.refresh.effective_limit(&db, Source::TheOddsApi)?,
+            "oddspapi": app.refresh.effective_limit(&db, Source::Oddspapi)?,
         },
         "api_usage": api_usage
     })))
@@ -392,6 +427,23 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
             "Enter a positive stake and an exchange commission below 100%.",
         ));
     }
+    if !(MIN_MATCH_DAYS..=MAX_MATCH_DAYS).contains(&value.match_days) {
+        return Err(Error::bad("Match window must be between 1 and 14 days."));
+    }
+    if !(MIN_MAX_MATCHES..=MAX_MAX_MATCHES).contains(&value.max_matches) {
+        return Err(Error::bad("Max matches shown must be between 5 and 100."));
+    }
+    if value
+        .odds_monthly_limit
+        .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
+        || value
+            .oddspapi_monthly_limit
+            .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
+    {
+        return Err(Error::bad(
+            "Monthly API limits must be between 0 and 1,000,000.",
+        ));
+    }
     let _guard = app.refresh.guard.lock().await;
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -416,6 +468,34 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
 #[derive(Deserialize)]
 pub struct MatchedExchangeInput {
     matched_exchange: Option<Exchange>,
+}
+
+/// Input payload for `PUT /api/settings/api-limits`.
+#[derive(Deserialize)]
+pub struct ApiLimitsInput {
+    the_odds_api: u32,
+    oddspapi: u32,
+}
+
+/// HTTP handler for `PUT /api/settings/api-limits`; updates monthly app quota caps in SQLite.
+pub async fn save_api_limits(
+    State(app): State<Shared>,
+    Json(input): Json<ApiLimitsInput>,
+) -> Result<StatusCode> {
+    if input.the_odds_api > MAX_MONTHLY_LIMIT || input.oddspapi > MAX_MONTHLY_LIMIT {
+        return Err(Error::bad(
+            "Monthly API limits must be between 0 and 1,000,000.",
+        ));
+    }
+    let _guard = app.refresh.guard.lock().await;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut value = read(&tx)?;
+    value.odds_monthly_limit = Some(input.the_odds_api);
+    value.oddspapi_monthly_limit = Some(input.oddspapi);
+    store::put(&tx, "settings", "default", &value)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// HTTP handler for `PUT /api/settings/matched-exchange`; updates the fallback lay exchange.

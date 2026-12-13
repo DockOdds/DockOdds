@@ -110,6 +110,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/settings/sports/reset", post(settings::reset_sports))
         .route("/api/settings/theme", put(settings::save_theme))
         .route("/api/settings/theme/reset", post(settings::reset_theme))
+        .route("/api/settings/api-limits", put(settings::save_api_limits))
         .route(
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
@@ -1398,5 +1399,70 @@ mod tests {
         assert_eq!(listed.as_array().unwrap().len(), 5);
         assert_eq!(listed[0]["value"]["title"], "Bet £10 get £30 — Qualifying 1/2");
         assert_eq!(listed[4]["value"]["title"], "Bet £10 get £30 — Free bet 3/3");
+    }
+
+    #[tokio::test]
+    async fn settings_configures_match_days_max_matches_and_api_limits() {
+        let password = "match-days-settings-test-pw";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        let initial: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial["value"]["match_days"], 3);
+        assert_eq!(initial["value"]["max_matches"], 40);
+
+        let save = client
+            .put(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "provider": "the_odds_api",
+                "value": {
+                    "exchange": "smarkets",
+                    "commission": 2.0,
+                    "stake": 10.0,
+                    "share_linked_blocks": false,
+                    "matched_exchange": null,
+                    "match_days": 5,
+                    "max_matches": 25
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save.status(), StatusCode::NO_CONTENT);
+
+        let limits = client
+            .put(format!("{}/api/settings/api-limits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "the_odds_api": 750, "oddspapi": 300 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(limits.status(), StatusCode::NO_CONTENT);
+
+        let after: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["value"]["match_days"], 5);
+        assert_eq!(after["value"]["max_matches"], 25);
+        assert_eq!(after["api_limits"]["the_odds_api"], 750);
+        assert_eq!(after["api_limits"]["oddspapi"], 300);
     }
 }

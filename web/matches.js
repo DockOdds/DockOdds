@@ -60,7 +60,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (selectedLeague && !choices.some(([key]) => key === selectedLeague)) {
       choices.push([selectedLeague, leagueLabel(selectedLeague)]);
     }
-    const label = sport ? "Next 3 days (all " + sport.name + ")" : "Next 3 days (all events)";
+    const days = workspace?.settings.value.match_days ?? 3;
+    const unit = days === 1 ? "day" : "days";
+    const label = sport
+      ? "Next " + days + " " + unit + " (all " + sport.name + ")"
+      : "Next " + days + " " + unit + " (all events)";
     options("match-league", choices, label, selectedLeague);
   }
 

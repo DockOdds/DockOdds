@@ -100,7 +100,18 @@ impl Refresh {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns the configured monthly request/credit cap for `source`.
+    /// Returns the effective monthly request/credit cap for `source`, honouring saved UI overrides.
+    pub fn effective_limit(&self, db: &rusqlite::Connection, source: Source) -> Result<u32> {
+        let saved = settings::read(db)?;
+        let override_limit = match source {
+            Source::TheOddsApi => saved.odds_monthly_limit,
+            Source::Oddspapi => saved.oddspapi_monthly_limit,
+            Source::Manual => None,
+        };
+        Ok(override_limit.unwrap_or_else(|| self.limit_for(source)))
+    }
+
+    /// Returns the environment-configured fallback monthly request/credit cap for `source`.
     pub fn limit_for(&self, source: Source) -> u32 {
         if source == Source::Oddspapi {
             self.papi_limit
@@ -109,8 +120,8 @@ impl Refresh {
         }
     }
 
-    fn budget<'a>(&self, app: &'a App, source: Source, key: &str) -> Budget<'a> {
-        Budget::new(&app.store, source, key, self.limit_for(source))
+    fn budget<'a>(&self, app: &'a App, source: Source, key: &str, limit: u32) -> Budget<'a> {
+        Budget::new(&app.store, source, key, limit)
     }
 
     /// Reports monthly app usage, remaining provider balance, and reset dates for configured APIs.
@@ -126,7 +137,8 @@ impl Refresh {
             let Some(key) = settings::provider_key(app, source)? else {
                 continue;
             };
-            let budget = self.budget(app, source, &key);
+            let cap = self.effective_limit(db, source)?;
+            let budget = self.budget(app, source, &key, cap);
             let quota = budget.read()?;
             let fetched = latest_fetch(db, source)?;
             let last_refreshed_at = match (fetched, quota.checked_at) {
@@ -236,7 +248,10 @@ pub async fn prepare(
     let target = target(&app, &scope)?;
     let (unit_cost, units) = providers::estimate(target.search.source)?;
     let cost = unit_cost.saturating_mul(u32::try_from(target.targets.len()).unwrap_or(1));
-    let budget = app.refresh.budget(&app, target.search.source, &target.key);
+    let cap = app
+        .refresh
+        .effective_limit(&app.store.open()?, target.search.source)?;
+    let budget = app.refresh.budget(&app, target.search.source, &target.key, cap);
     let usage = budget.read()?;
     let mut pending = app.refresh.lock_pending();
     let now = Instant::now();
@@ -296,7 +311,10 @@ pub async fn confirm(
         return Err(Error::bad("This estimate expired. Ask for a new one."));
     }
     let target = target(&app, &pending.scope)?;
-    let budget = app.refresh.budget(&app, target.search.source, &target.key);
+    let cap = app
+        .refresh
+        .effective_limit(&app.store.open()?, target.search.source)?;
+    let budget = app.refresh.budget(&app, target.search.source, &target.key, cap);
     if target.search != pending.search || budget.id != pending.key_id {
         return Err(Error(
             StatusCode::CONFLICT,

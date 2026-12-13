@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds::links
+//! Purpose:     Safe HTTPS deep-link resolution for bookmakers and exchanges.
+//! Details:     Validates provider URLs against strict HTTPS domain allowlists,
+//!              blocks Betfair sportsbook/back URLs for lay links, and caches
+//!              direct Smarkets event links resolved from Smarkets' public catalog.
+//! ============================================================================
+
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -90,6 +98,7 @@ fn exchange_entry(exchange: Exchange) -> (&'static [&'static str], &'static str)
     }
 }
 
+/// Validates that `value` is a safe HTTPS URL on `allowed_domains` with no secret query keys.
 pub fn safe_url(value: &str, allowed_domains: &[&str]) -> Option<String> {
     if value.is_empty() || value.len() > 2048 || value.bytes().any(|b| b <= b' ') {
         return None;
@@ -121,6 +130,7 @@ pub fn safe_url(value: &str, allowed_domains: &[&str]) -> Option<String> {
     Some(parsed.into())
 }
 
+/// Resolves the best safe HTTPS back-bet link for a bookmaker without borrowing mapped links.
 pub fn resolve_back(
     book_id: &str,
     book_name: &str,
@@ -148,6 +158,7 @@ pub fn resolve_back(
     })
 }
 
+/// Resolves the best safe HTTPS lay-bet link for an exchange, blocking back-only URLs.
 pub fn resolve_lay(
     exchange: Exchange,
     mapped_exchange: bool,
@@ -214,6 +225,7 @@ struct SmarketsEvent {
     start_datetime: Option<DateTime<Utc>>,
 }
 
+/// Resolves and caches a direct Smarkets event page URL via Smarkets' free public catalog API.
 pub async fn enrich_smarkets_link(
     client: &reqwest::Client,
     store: &Store,
@@ -223,17 +235,15 @@ pub async fn enrich_smarkets_link(
     starts_at: DateTime<Utc>,
 ) -> Option<BettingLink> {
     let now = Utc::now();
-    if let Ok(db) = store.open() {
-        if let Ok(Some(cached)) = store::get::<CachedSmarketsLink>(&db, "smarkets_link", event_id) {
-            if cached.expires_at > now {
-                if let Some(url) = safe_url(&cached.url, &["smarkets.com"]) {
-                    return Some(BettingLink {
-                        url,
-                        kind: LinkKind::Event,
-                    });
-                }
-            }
-        }
+    if let Ok(db) = store.open()
+        && let Ok(Some(cached)) = store::get::<CachedSmarketsLink>(&db, "smarkets_link", event_id)
+        && cached.expires_at > now
+        && let Some(url) = safe_url(&cached.url, &["smarkets.com"])
+    {
+        return Some(BettingLink {
+            url,
+            kind: LinkKind::Event,
+        });
     }
 
     if cfg!(test) {

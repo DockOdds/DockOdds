@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds
+//! Purpose:     Saved odds board construction, match selection, and search scope.
+//! Details:     Compares cached bookmaker/exchange snapshots for zero credits,
+//!              resolves fallback bookmaker/exchange mappings, and enriches
+//!              selected matches with direct Smarkets event links.
+//! ============================================================================
+
 pub mod availability;
 pub mod cache;
 pub mod links;
@@ -403,6 +411,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
     })
 }
 
+/// HTTP handler for `POST /api/matches`; ranks saved matches for the requested scope.
 pub async fn list(State(app): State<Shared>, Json(input): Json<Scope>) -> Result<Json<Board>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
@@ -417,6 +426,7 @@ pub struct Selection {
     selection: String,
 }
 
+/// HTTP handler for `POST /api/matches/select`; validates and loads a single match into the calculator.
 pub async fn select(
     State(app): State<Shared>,
     Json(input): Json<Selection>,
@@ -437,8 +447,8 @@ pub async fn select(
             .lay
             .as_ref()
             .is_none_or(|link| link.kind == links::LinkKind::Homepage);
-    if needs_smarkets_match {
-        if let Some(link) = links::enrich_smarkets_link(
+    if needs_smarkets_match
+        && let Some(link) = links::enrich_smarkets_link(
             app.refresh.client(),
             &app.store,
             &selected.fixture.id,
@@ -447,9 +457,8 @@ pub async fn select(
             selected.fixture.starts_at,
         )
         .await
-        {
-            selected.links.lay = Some(link);
-        }
+    {
+        selected.links.lay = Some(link);
     }
     Ok(Json(selected))
 }

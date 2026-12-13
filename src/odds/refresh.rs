@@ -1,6 +1,14 @@
+//! ============================================================================
+//! Module:      crate::odds::refresh
+//! Purpose:     Confirmed paid odds refresh, quota reporting, and replay guard.
+//! Details:     Prepares bounded cost estimates before any provider request,
+//!              consumes single-use confirmation IDs atomically, and reports
+//!              local SQLite API usage without network calls.
+//! ============================================================================
+
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -82,10 +90,17 @@ impl Refresh {
         })
     }
 
+    /// Returns the shared outbound HTTP client configured with timeouts and no redirects.
     pub fn client(&self) -> &reqwest::Client {
         &self.client
     }
 
+    /// Acquires the pending confirmation map mutex, recovering gracefully if poisoned.
+    fn lock_pending(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the configured monthly request/credit cap for `source`.
     pub fn limit_for(&self, source: Source) -> u32 {
         if source == Source::Oddspapi {
             self.papi_limit
@@ -98,6 +113,7 @@ impl Refresh {
         Budget::new(&app.store, source, key, self.limit_for(source))
     }
 
+    /// Reports monthly app usage, remaining provider balance, and reset dates for configured APIs.
     pub fn usage(
         &self,
         app: &App,
@@ -212,6 +228,7 @@ pub struct Estimate {
     limit: u32,
 }
 
+/// HTTP handler for `POST /api/matches/refresh`; prepares a single-use cost estimate.
 pub async fn prepare(
     State(app): State<Shared>,
     Json(scope): Json<Scope>,
@@ -221,7 +238,7 @@ pub async fn prepare(
     let cost = unit_cost.saturating_mul(u32::try_from(target.targets.len()).unwrap_or(1));
     let budget = app.refresh.budget(&app, target.search.source, &target.key);
     let usage = budget.read()?;
-    let mut pending = app.refresh.pending.lock().unwrap();
+    let mut pending = app.refresh.lock_pending();
     let now = Instant::now();
     pending.retain(|_, request| request.expires > now);
     if pending.len() >= 32 {
@@ -262,15 +279,14 @@ pub struct Confirmation {
     id: String,
 }
 
+/// HTTP handler for `POST /api/matches/refresh/confirm`; executes one confirmed paid refresh.
 pub async fn confirm(
     State(app): State<Shared>,
     Json(confirmation): Json<Confirmation>,
 ) -> Result<Json<Board>> {
     let pending = app
         .refresh
-        .pending
-        .lock()
-        .unwrap()
+        .lock_pending()
         .remove(&confirmation.id)
         .ok_or_else(|| {
             Error::bad("This estimate expired or was already used. Ask for a new one.")

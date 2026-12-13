@@ -23,3 +23,16 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net
 [profile.release]
 strip = true
 lto = "thin"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+dead_code = "warn"
+unreachable_code = "warn"
+
+[lints.clippy]
+await_holding_lock = "deny"
+dbg_macro = "deny"
+exit = "deny"
+todo = "deny"
+unimplemented = "deny"

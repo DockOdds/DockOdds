@@ -1,9 +1,17 @@
+//! ============================================================================
+//! Module:      crate::server
+//! Purpose:     Axum router composition, error mapping, and HTTP security headers.
+//! Details:     Assembles public and authenticated API routes, enforces a 32 KiB
+//!              JSON body limit, and attaches strict CSP and no-store headers to
+//!              every response.
+//! ============================================================================
+
 use std::sync::Arc;
 
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Request},
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -14,6 +22,12 @@ use crate::{
     auth::Auth, books, calculator, ledger, maintenance, odds, secrets::Secrets,
     settings, store::Store, tasks,
 };
+
+/// Maximum request body size accepted by the HTTP API (32 KiB).
+const MAX_BODY_BYTES: usize = 32 * 1024;
+
+/// Strict Content Security Policy disallowing inline scripts, inline styles, and external hosts.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 pub struct App {
     pub store: Store,
@@ -30,10 +44,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Error(pub StatusCode, pub &'static str);
 
 impl Error {
+    /// Creates an HTTP 400 Bad Request error with a static user-facing message.
     pub fn bad(message: &'static str) -> Self {
         Self(StatusCode::BAD_REQUEST, message)
     }
 
+    /// Creates a generic HTTP 500 error without exposing internal SQLite or JSON details.
     fn storage() -> Self {
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -60,6 +76,7 @@ impl IntoResponse for Error {
     }
 }
 
+/// Constructs the complete Axum router with auth middleware, body caps, and security headers.
 pub fn routes(app: Shared) -> Router {
     let private = Router::new()
         .route("/api/session", get(crate::auth::session))
@@ -112,20 +129,27 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/login", post(crate::auth::login))
         .merge(crate::web::routes())
         .merge(private)
-        .layer(DefaultBodyLimit::max(32 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(response_headers))
         .with_state(app)
 }
 
+/// Middleware attaching strict security and `Cache-Control: no-store` headers to every response.
 async fn response_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'".parse().unwrap(),
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     response
 }

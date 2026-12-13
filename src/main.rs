@@ -1,3 +1,25 @@
+//! ============================================================================
+//! Module:      crate::main
+//! Purpose:     Application entry point, CLI dispatch, and HTTP server startup.
+//! Details:     Initialises SQLite storage, private
+//!              secrets vault, authentication, background retention timer, and
+//!              loopback HTTP listeners with graceful OS signal shutdown.
+//! ============================================================================
+
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::dbg_macro,
+        clippy::await_holding_lock,
+    )
+)]
+
 mod auth;
 mod books;
 mod calculator;
@@ -17,6 +39,11 @@ use std::{path::PathBuf, sync::Arc};
 
 type StartupResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// Application entry point.
+///
+/// Handles `secret` CLI subcommands directly; otherwise validates runtime
+/// configuration, opens storage and secrets, starts the retention task, and
+/// serves the web API until SIGTERM or Ctrl-C.
 #[tokio::main]
 async fn main() -> StartupResult<()> {
     let data_dir = std::env::var_os("APP_DATA_DIR")
@@ -76,16 +103,22 @@ async fn main() -> StartupResult<()> {
     Ok(())
 }
 
+/// Waits for a graceful shutdown signal (SIGTERM or Ctrl-C on Unix, Ctrl-C elsewhere).
 async fn shutdown() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate()).expect("listen for SIGTERM");
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        } else {
+            let _ = tokio::signal::ctrl_c().await;
         }
     }
     #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

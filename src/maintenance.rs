@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::maintenance
+//! Purpose:     Bet history retention compaction and auto-log profit settings.
+//! Details:     Manages the daily background retention task that rolls old
+//!              settled bets into carried-forward totals and exposes settings
+//!              handlers for `GET`/`PUT /api/maintenance`.
+//! ============================================================================
+
 use std::time::Duration;
 
 use axum::{Json, extract::State, http::StatusCode};
@@ -53,6 +61,7 @@ pub struct Maintenance {
 }
 
 impl Maintenance {
+    /// Loads default retention settings from environment variables and validates bounds.
     pub fn from_env() -> StartupResult<Self> {
         let defaults = Config {
             bet_retention_days: env_u16("BET_RETENTION_DAYS", DEFAULT_BET_RETENTION_DAYS)?,
@@ -66,19 +75,23 @@ impl Maintenance {
         })
     }
 
+    /// Reads persisted maintenance config from SQLite, falling back to env defaults.
     pub fn config(&self, db: &Connection) -> Result<Config> {
         Ok(store::get(db, "settings", "maintenance")?.unwrap_or(self.defaults))
     }
 
+    /// Wakes the background retention worker after a settings update.
     pub fn notify_updated(&self) {
         self.wake.notify_one();
     }
 }
 
+/// Reads persisted bet-history and auto-log configuration inside an open connection.
 pub fn read_config(db: &Connection) -> Result<Config> {
     Ok(store::get(db, "settings", "maintenance")?.unwrap_or_default())
 }
 
+/// Validates that `bet_retention_days` lies within `[1, 3650]`.
 pub fn validate_config(config: Config) -> Result<()> {
     if !(1..=3_650).contains(&config.bet_retention_days) {
         return Err(Error::bad(
@@ -88,6 +101,15 @@ pub fn validate_config(config: Config) -> Result<()> {
     Ok(())
 }
 
+/// Compacts settled bets older than `bet_retention_days` (UK date) into carried totals.
+///
+/// Parameters:
+/// - `store`: Application SQLite store.
+/// - `bet_retention_days`: Number of days of settled history to keep uncompacted.
+/// - `now`: Current UTC timestamp used to compute the UK cutoff date.
+///
+/// Returns:
+/// - Number of settled bets rolled up during this run.
 pub fn compact_history(store: &Store, bet_retention_days: u16, now: DateTime<Utc>) -> Result<usize> {
     let bet_cutoff = now.with_timezone(&London).date_naive()
         - chrono::Days::new(u64::from(bet_retention_days));
@@ -103,6 +125,7 @@ pub fn compact_history(store: &Store, bet_retention_days: u16, now: DateTime<Utc
     Ok(compacted)
 }
 
+/// Spawns the periodic background task that enforces bet-history retention.
 pub fn spawn_retention_task(app: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -124,12 +147,14 @@ pub fn spawn_retention_task(app: Shared) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// HTTP handler for `GET /api/maintenance`.
 pub async fn show(State(app): State<Shared>) -> Result<Json<Status>> {
     let db = app.store.open()?;
     let config = app.maintenance.config(&db)?;
     Ok(Json(Status { config }))
 }
 
+/// HTTP handler for `PUT /api/maintenance`; validates and saves retention/auto-log settings.
 pub async fn save(State(app): State<Shared>, Json(config): Json<Config>) -> Result<StatusCode> {
     validate_config(config)?;
     let mut db = app.store.open()?;

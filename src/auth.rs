@@ -1,7 +1,15 @@
+//! ============================================================================
+//! Module:      crate::auth
+//! Purpose:     Workspace authentication, session management, and CSRF guard.
+//! Details:     Supports Argon2 password sessions with rate limiting, constant-
+//!              time LAN gateway token verification, and host-validated
+//!              password-free loopback access.
+//! ============================================================================
+
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -23,7 +31,12 @@ use crate::{
     server::{Error, Result, Shared},
 };
 
+/// Session cookie lifetime (12 hours).
 const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
+/// Maximum concurrent active browser sessions kept in memory.
+const MAX_ACTIVE_SESSIONS: usize = 128;
+/// Maximum failed sign-in attempts permitted per rolling 60-second window.
+const MAX_LOGIN_ATTEMPTS: usize = 8;
 
 pub struct Auth {
     password_hash: Option<String>,
@@ -34,6 +47,16 @@ pub struct Auth {
 }
 
 impl Auth {
+    /// Loads password and gateway credentials and verifies at least one access path is active.
+    ///
+    /// Parameters:
+    /// - `secrets`: Private secrets store containing `app-password`.
+    /// - `local_settings`: Directory optionally containing `lan-gateway-token`.
+    /// - `secure`: Whether to attach the `Secure` attribute to session cookies.
+    /// - `local_enabled`: Whether password-free loopback listener is configured.
+    ///
+    /// Returns:
+    /// - `Ok(Auth)` on valid configuration, or a startup error if locked out.
     pub fn new(
         secrets: &Secrets,
         local_settings: &Path,
@@ -56,6 +79,12 @@ impl Auth {
         })
     }
 
+    /// Acquires the session table mutex, recovering gracefully if previously poisoned.
+    fn lock_sessions(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Checks whether the request carries a valid constant-time LAN gateway token.
     fn gateway(&self, headers: &HeaderMap) -> bool {
         let Some(expected) = self.gateway_hash else {
             return false;
@@ -68,16 +97,16 @@ impl Auth {
             })
     }
 
+    /// Checks whether the request carries a live session cookie.
     fn signed_in(&self, headers: &HeaderMap) -> bool {
         session_cookie(headers).is_some_and(|token| {
-            self.sessions
-                .lock()
-                .unwrap()
+            self.lock_sessions()
                 .get(token)
                 .is_some_and(|expiry| *expiry > Instant::now())
         })
     }
 
+    /// Enforces login rate limits and verifies the submitted workspace password.
     fn check_password(&self, password: &str) -> Result<()> {
         let mut attempts = self.attempts.try_lock().map_err(|_| {
             Error(
@@ -86,7 +115,7 @@ impl Auth {
             )
         })?;
         attempts.retain(|at| at.elapsed() < Duration::from_secs(60));
-        if attempts.len() >= 8 {
+        if attempts.len() >= MAX_LOGIN_ATTEMPTS {
             return Err(Error(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Wait a minute, then try again.",
@@ -106,11 +135,12 @@ impl Auth {
         Ok(())
     }
 
+    /// Prunes expired sessions, enforces the session cap, and mints a new session cookie.
     fn start_session(&self) -> Result<String> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.lock_sessions();
         let now = Instant::now();
         sessions.retain(|_, expiry| *expiry > now);
-        if sessions.len() >= 128 {
+        if sessions.len() >= MAX_ACTIVE_SESSIONS {
             return Err(Error(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many active sessions.",
@@ -125,6 +155,7 @@ impl Auth {
         Ok(self.cookie(&token, LIFETIME.as_secs()))
     }
 
+    /// Formats a hardened `Set-Cookie` header value for the workspace session.
     fn cookie(&self, token: &str, max_age: u64) -> String {
         let secure = if self.secure { "; Secure" } else { "" };
         format!("mb_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
@@ -159,6 +190,7 @@ fn web_request(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "web")
 }
 
+/// Middleware enforcing authentication and the `x-matched-better: web` CSRF header.
 pub async fn require(State(app): State<Shared>, request: Request, next: Next) -> Response {
     if request.extensions().get::<LocalAccess>().is_none()
         && !app.auth.signed_in(request.headers())
@@ -177,6 +209,7 @@ pub struct Login {
     password: String,
 }
 
+/// Verifies workspace password credentials and sets an `HttpOnly` session cookie.
 pub async fn login(
     State(app): State<Shared>,
     headers: HeaderMap,
@@ -193,6 +226,7 @@ pub async fn login(
     Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
 }
 
+/// Reports whether the caller authenticated via gateway token or local listener.
 pub async fn session(
     State(app): State<Shared>,
     headers: HeaderMap,
@@ -237,6 +271,7 @@ fn is_local_host(host: &str, extras: &[String]) -> bool {
         || extras.iter().any(|allowed| allowed == &lower)
 }
 
+/// Middleware restricting the password-free local listener to loopback and safe host aliases.
 pub async fn local_only(mut request: Request, next: Next) -> Response {
     let host = request
         .headers()
@@ -252,9 +287,10 @@ pub async fn local_only(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// Invalidates the caller's session token and clears the session cookie.
 pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
     if let Some(token) = session_cookie(&headers) {
-        app.auth.sessions.lock().unwrap().remove(token);
+        app.auth.lock_sessions().remove(token);
     }
     (
         [(header::SET_COOKIE, app.auth.cookie("", 0))],

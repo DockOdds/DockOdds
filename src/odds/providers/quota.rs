@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds::providers::quota
+//! Purpose:     Per-key monthly quota tracking and balance reconciliation.
+//! Details:     Hashes API keys with SHA-256 for storage keys, resets monthly
+//!              counters automatically on UTC month boundaries, and reserves
+//!              credits before outbound provider requests.
+//! ============================================================================
+
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -26,6 +34,7 @@ pub struct Quota {
 }
 
 impl<'a> Budget<'a> {
+    /// Creates a quota budget scoped to the SHA-256 hash of `key` and monthly `limit`.
     pub fn new(store: &'a Store, source: Source, key: &str, limit: u32) -> Self {
         let hash = format!("{:x}", Sha256::digest(key));
         let id = if source == Source::Oddspapi {
@@ -41,14 +50,17 @@ impl<'a> Budget<'a> {
         }
     }
 
+    /// Reads the current UTC month's persisted quota state without contacting any provider.
     pub fn read(&self) -> Result<Quota> {
         self.load(&self.store.open()?)
     }
 
+    /// Verifies that both the provider balance and monthly app limit can cover `cost`.
     pub fn require(&self, cost: u32) -> Result<()> {
         self.check(&self.read()?, cost)
     }
 
+    /// Atomically reserves `cost` credits in SQLite prior to issuing a paid provider request.
     pub fn reserve(&self, cost: u32) -> Result<()> {
         let mut db = self.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -61,6 +73,7 @@ impl<'a> Budget<'a> {
         Ok(())
     }
 
+    /// Reconciles verified remaining balance and actual request cost returned by the provider.
     pub fn reconcile(&self, remaining: Option<u32>, cost: Option<(u32, u32)>) -> Result<()> {
         let mut db = self.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -111,13 +124,15 @@ impl<'a> Budget<'a> {
         })
     }
 
+    /// Persists quota state, keeping legacy `checked` timestamp naming for OddsPapi records.
     fn save(&self, db: &Connection, usage: &Quota) -> Result<()> {
         if self.source == Source::Oddspapi {
             // Older installs use a different timestamp field for this provider.
             let mut value = serde_json::to_value(usage)?;
-            let checked = value["checked_at"].take();
-            value.as_object_mut().unwrap().remove("checked_at");
-            value["checked"] = checked;
+            if let Some(object) = value.as_object_mut() {
+                let checked = object.remove("checked_at").unwrap_or(serde_json::Value::Null);
+                object.insert("checked".into(), checked);
+            }
             return store::put(db, "quota", &self.id, &value);
         }
         store::put(db, "quota", &self.id, usage)

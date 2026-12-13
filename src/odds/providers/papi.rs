@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds::providers::papi
+//! Purpose:     OddsPapi v4 client with account plan verification and rate pacing.
+//! Details:     Checks active plan coverage (football + both venues) and allowance
+//!              via `/v4/account`, then fetches lay and back feeds separately
+//!              with rate-limit pacing and joins matching fixtures.
+//! ============================================================================
+
 mod parse;
 
 use std::{collections::HashMap, time::Duration};
@@ -15,6 +23,7 @@ use super::{Budget, check_response, unreachable};
 
 const ORIGIN: &str = "https://api.oddspapi.io/v4";
 
+/// Fetches and joins fresh lay and back odds for Premier League fixtures from OddsPapi v4.
 pub async fn fetch(
     client: &Client,
     feed: &Feed,

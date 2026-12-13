@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::ledger
+//! Purpose:     Atomic bet logging, auto-settlement, and idempotent retry handling.
+//! Details:     Records matched bets in integer pence, completes linked to-dos
+//!              inside the same SQLite transaction, and optionally auto-settles
+//!              profit using the user's configured strategy.
+//! ============================================================================
+
 pub mod review;
 mod rounding;
 
@@ -79,6 +87,7 @@ pub struct Logged {
     auto_settled: bool,
 }
 
+/// HTTP handler for `GET /api/bets`; returns up to 100 most recent unarchived bets.
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Bet>>>> {
     let mut bets = store::list::<Bet>(&app.store.open()?, "bet")?;
     bets.retain(|row| !row.value.archived);
@@ -87,10 +96,12 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Bet>>>> {
     Ok(Json(bets))
 }
 
+/// HTTP handler for `POST /api/bets`; logs a bet and completes any linked to-do atomically.
 pub async fn log(State(app): State<Shared>, Json(input): Json<Log>) -> Result<Json<Logged>> {
     Ok(Json(record(&app.store, input)?))
 }
 
+/// Validates and persists a bet record inside an immediate SQLite transaction.
 fn record(store: &store::Store, input: Log) -> Result<Logged> {
     let book = input.book.trim();
     let event = input.event.trim();

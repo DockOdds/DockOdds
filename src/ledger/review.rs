@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::ledger::review
+//! Purpose:     Bet settlement, venue withdrawal tracking, and P&L reporting.
+//! Details:     Aggregates realised settlements, open bet estimates, compacted
+//!              historical roll-ups, 6-month P&L bars, and pending withdrawals
+//!              in signed integer pence.
+//! ============================================================================
+
 use std::collections::HashSet;
 
 use axum::{
@@ -57,6 +65,7 @@ pub struct Settle {
     exchange_withdrawal: Option<f64>,
 }
 
+/// HTTP handler for `PUT /api/bets/{id}/settlement`; records final P&L and pending withdrawals.
 pub async fn settle(
     State(app): State<Shared>,
     Path(id): Path<String>,
@@ -471,8 +480,9 @@ fn summarize_activity(bets: &[Row<Bet>], today: NaiveDate) -> ActivitySummary {
     }
 }
 
+/// Computes rolling 6-month calendar buckets ending at the current UK month.
 fn recent_months(today: NaiveDate) -> Vec<Month> {
-    let month = today.with_day(1).unwrap();
+    let month = today.with_day(1).unwrap_or(today);
     (0..6)
         .rev()
         .filter_map(|back| month.checked_sub_months(Months::new(back)))

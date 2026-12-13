@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::secret_cli
+//! Purpose:     Command-line interface for managing private workspace secrets.
+//! Details:     Supports `status`, `set <name> [--stdin]`, and `unset <name>`
+//!              without ever printing secret values to stdout or stderr.
+//! ============================================================================
+
 use std::{
     io::{self, IsTerminal, Read},
     path::Path,
@@ -10,6 +17,14 @@ use crate::{
 
 const NAMES: &[&str] = &["app-password", "odds-api-key", "oddspapi-api-key"];
 
+/// Dispatches `dockodds secret <subcommand>` operations against `data`.
+///
+/// Parameters:
+/// - `data`: Root application data directory containing the secrets vault.
+/// - `args`: CLI arguments following the `secret` subcommand.
+///
+/// Returns:
+/// - `Ok(())` on success, or a user-facing usage/validation error.
 pub fn run(data: &Path, args: &[String]) -> StartupResult<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -47,6 +62,7 @@ pub fn run(data: &Path, args: &[String]) -> StartupResult<()> {
     Ok(())
 }
 
+/// Reads a secret value from either a non-TTY stdin pipe or a hidden terminal prompt.
 fn read_value(name: &str, from_stdin: bool) -> StartupResult<String> {
     if from_stdin {
         if io::stdin().is_terminal() {

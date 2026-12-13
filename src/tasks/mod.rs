@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::tasks
+//! Purpose:     Offer to-dos, single/multi-bet batch creation, and validation.
+//! Details:     Stores pending qualifying and free-bet tasks, links optional
+//!              saved offer deadlines, and creates batch to-dos atomically.
+//! ============================================================================
+
 mod requirements;
 
 pub use requirements::{Filters, Plan};
@@ -78,10 +85,13 @@ impl Details {
         .min()
     }
 
+    /// Checks single-bet format against the built-in league table (unit tests only).
+    #[cfg(test)]
     pub fn require_single(&self) -> Result<()> {
         self.require_single_with(|id| crate::football::league_name(id).is_some())
     }
 
+    /// Checks single-bet format, linked offer consistency, and league membership in SQLite.
     pub fn require_single_in(&self, db: &Connection) -> Result<()> {
         self.require_single_with(|id| {
             crate::football::find_league(db, id)
@@ -129,6 +139,7 @@ impl Details {
     }
 }
 
+/// Looks up a pending to-do by ID and loads any linked offer record.
 pub fn find(db: &Connection, id: &str) -> Result<Details> {
     let task = store::get(db, "task", id)?.ok_or(Error(
         StatusCode::NOT_FOUND,
@@ -137,6 +148,7 @@ pub fn find(db: &Connection, id: &str) -> Result<Details> {
     Details::load(db, task)
 }
 
+/// HTTP handler for `GET /api/tasks`; lists pending to-dos ordered by deadline, mode, and title.
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Details>>>> {
     let db = app.store.open()?;
     let mut tasks = store::list::<Task>(&db, "task")?
@@ -178,6 +190,7 @@ pub struct Input {
     plan: Plan,
 }
 
+/// HTTP handler for `POST /api/tasks`; creates a single pending to-do.
 pub async fn add(
     State(app): State<Shared>,
     Json(input): Json<Input>,
@@ -249,13 +262,15 @@ fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) ->
         format!(" — {kind} {index}/{mode_count}")
     };
     let max_base = 200usize.saturating_sub(suffix.len());
-    let mut clipped = base;
-    while clipped.len() > max_base {
-        clipped = &clipped[..clipped.floor_char_boundary(clipped.len() - 1)];
+    let mut end = base.len().min(max_base);
+    while end > 0 && !base.is_char_boundary(end) {
+        end -= 1;
     }
+    let clipped = &base[..end];
     format!("{}{suffix}", clipped.trim_end())
 }
 
+/// HTTP handler for `POST /api/tasks/batch`; atomically creates up to 20 qualifying/free bet to-dos.
 pub async fn add_batch(
     State(app): State<Shared>,
     Json(input): Json<BatchInput>,
@@ -328,6 +343,7 @@ pub async fn add_batch(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
+/// HTTP handler for `DELETE /api/tasks/{id}`; deletes a pending to-do.
 pub async fn remove(State(app): State<Shared>, Path(id): Path<String>) -> Result<StatusCode> {
     store::remove(&app.store.open()?, "task", &id)?;
     Ok(StatusCode::NO_CONTENT)

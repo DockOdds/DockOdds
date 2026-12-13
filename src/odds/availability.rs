@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::odds::availability
+//! Purpose:     Bookmaker feed coverage reporting and inline similar-odds linking.
+//! Details:     Inspects unexpired SQLite odds snapshots to list bookmakers with
+//!              current fixtures and updates `related_to` mappings safely.
+//! ============================================================================
+
 use std::collections::HashSet;
 
 use axum::{
@@ -39,6 +46,7 @@ pub struct Coverage {
     books: Vec<Availability>,
 }
 
+/// HTTP handler for `GET /api/books/availability`; counts unexpired fixtures per bookmaker.
 pub async fn list(
     State(app): State<Shared>,
     Query(input): Query<League>,

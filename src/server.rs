@@ -19,7 +19,7 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, ledger, maintenance, odds, secrets::Secrets,
+    auth::Auth, books, calculator, external_api, ledger, maintenance, odds, secrets::Secrets,
     settings, store::Store, tasks,
 };
 
@@ -33,6 +33,7 @@ pub struct App {
     pub store: Store,
     pub secrets: Secrets,
     pub auth: Auth,
+    pub external_api: external_api::ExternalApi,
     pub refresh: odds::refresh::Refresh,
     pub maintenance: maintenance::Maintenance,
 }
@@ -112,6 +113,14 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/settings/theme/reset", post(settings::reset_theme))
         .route("/api/settings/api-limits", put(settings::save_api_limits))
         .route(
+            "/api/settings/external-api",
+            put(external_api::set_enabled),
+        )
+        .route(
+            "/api/settings/external-api/token",
+            post(external_api::generate_token).delete(external_api::revoke_token),
+        )
+        .route(
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
         )
@@ -124,12 +133,24 @@ pub fn routes(app: Shared) -> Router {
             crate::auth::require,
         ));
 
+    let external = Router::new()
+        .route(
+            "/api/v1/free-bets",
+            get(external_api::list_free_bets).post(external_api::submit_free_bets),
+        )
+        .route("/api/v1/bookmakers", get(external_api::list_bookmakers))
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            external_api::require_bearer,
+        ));
+
     Router::new()
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/theme.css", get(settings::theme_css))
         .route("/api/login", post(crate::auth::login))
         .merge(crate::web::routes())
         .merge(private)
+        .merge(external)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(response_headers))
         .with_state(app)
@@ -191,6 +212,7 @@ mod tests {
             store: store.clone(),
             secrets,
             auth,
+            external_api: external_api::ExternalApi::default(),
             refresh,
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -1464,5 +1486,181 @@ mod tests {
         assert_eq!(after["value"]["max_matches"], 25);
         assert_eq!(after["api_limits"]["the_odds_api"], 750);
         assert_eq!(after["api_limits"]["oddspapi"], 300);
+    }
+
+    #[tokio::test]
+    async fn external_free_bet_rest_api_enforces_toggle_bearer_auth_and_idempotency() {
+        let password = "integration-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Paddy Power", "feed": "paddypower", "status": "known" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Disabled by default -> 403 Forbidden.
+        let disabled = client
+            .post(format!("{}/api/v1/free-bets", server.base))
+            .json(&json!({ "book": "bet365", "stake": 10.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disabled.status(), StatusCode::FORBIDDEN);
+
+        // Enable API in Settings without a token -> 503 Service Unavailable.
+        let enable = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(enable.status(), StatusCode::OK);
+
+        let no_token = client
+            .get(format!("{}/api/v1/bookmakers", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_token.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        // Generate bearer token.
+        let token_res = client
+            .post(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(token_res.status(), StatusCode::CREATED);
+        let token_json: Value = token_res.json().await.unwrap();
+        let token = token_json["token"].as_str().unwrap().to_owned();
+        assert!(token.starts_with("dockodds_fb_"));
+
+        // Wrong token -> 401 Unauthorized with WWW-Authenticate: Bearer.
+        let bad_auth = client
+            .get(format!("{}/api/v1/bookmakers", server.base))
+            .header(header::AUTHORIZATION, "Bearer wrong-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_auth.status(), StatusCode::UNAUTHORIZED);
+        assert!(bad_auth.headers().get(header::WWW_AUTHENTICATE).is_some());
+
+        // List bookmakers with valid token.
+        let bookies: Value = client
+            .get(format!("{}/api/v1/bookmakers", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bookies["count"].as_u64().unwrap(), 1);
+
+        // Submit 2 free bets by display name ("Paddy Power") with idempotency key.
+        let payload = json!({
+            "book": "Paddy Power",
+            "stake": 5.0,
+            "count": 2,
+            "title": "Weekend promo",
+            "stake_returned": false,
+            "due": "2026-12-25",
+            "league": "soccer_epl",
+            "min_odds": 4.0,
+            "max_odds": 10.0,
+            "note": "Submitted via webhook",
+            "idempotency_key": "webhook-req-001"
+        });
+        let created_res = client
+            .post(format!("{}/api/v1/free-bets", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created_res.status(), StatusCode::CREATED);
+        let created: Value = created_res.json().await.unwrap();
+        assert_eq!(created["duplicate"], false);
+        assert_eq!(created["count"], 2);
+        assert_eq!(created["free_bets"][0]["book"], "paddypower");
+        assert_eq!(created["free_bets"][0]["title"], "Weekend promo — Free bet 1/2");
+        assert_eq!(created["free_bets"][1]["title"], "Weekend promo — Free bet 2/2");
+
+        // Replay with same idempotency key -> 200 OK with duplicate: true and identical IDs.
+        let replay_res = client
+            .post(format!("{}/api/v1/free-bets", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay_res.status(), StatusCode::OK);
+        let replay: Value = replay_res.json().await.unwrap();
+        assert_eq!(replay["duplicate"], true);
+        assert_eq!(replay["free_bets"][0]["id"], created["free_bets"][0]["id"]);
+
+        // List pending free bets confirms exactly 2 created (no duplicates).
+        let listed: Value = client
+            .get(format!("{}/api/v1/free-bets", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed["count"], 2);
+
+        // Disable in Settings -> immediately blocks even with valid token.
+        let disable = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disable.status(), StatusCode::OK);
+        let blocked = client
+            .get(format!("{}/api/v1/free-bets", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+
+        // Re-enable and revoke token -> 503 Service Unavailable.
+        client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        let revoke = client
+            .delete(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoke.status(), StatusCode::NO_CONTENT);
+        let after_revoke = client
+            .get(format!("{}/api/v1/free-bets", server.base))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after_revoke.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

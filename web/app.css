@@ -838,6 +838,32 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.token-reveal {
+  margin-top: .85rem;
+  padding: .75rem .85rem;
+  border: 1px solid var(--line-strong);
+  border-radius: .65rem;
+  background: var(--surface-subtle);
+}
+.token-reveal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .45rem;
+  font-size: .85rem;
+}
+.token-code {
+  display: block;
+  padding: .5rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--surface);
+  font-size: .78rem;
+  word-break: break-all;
+  user-select: all;
+  margin-bottom: .45rem;
+}
 .expected-callout { font-size: 1.4rem; font-weight: 740; margin: .45rem 0 .2rem; }
 .color-grid {
   display: grid;

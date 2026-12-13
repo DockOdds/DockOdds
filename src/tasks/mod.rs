@@ -67,7 +67,7 @@ pub struct Details {
 }
 
 impl Details {
-    fn load(db: &Connection, task: Task) -> Result<Self> {
+    pub(crate) fn load(db: &Connection, task: Task) -> Result<Self> {
         let offer = match &task.plan.offer_id {
             Some(id) => store::get(db, "offer", id)?,
             None => None,
@@ -247,7 +247,7 @@ pub struct BatchInput {
     plan: Plan,
 }
 
-fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) -> String {
+pub(crate) fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) -> String {
     if total == 1 {
         return base.to_owned();
     }

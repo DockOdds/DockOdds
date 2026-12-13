@@ -568,11 +568,41 @@
                 <p class="notice" id="api-limits-status" role="status"></p>
               </section>
             </div>
-            <section class="panel">
-              <h2>API usage &amp; refresh dates</h2>
-              <p class="muted small">Monthly app limits reset on the 1st of each month (UTC). Balances update automatically on each confirmed fetch.</p>
-              <ul class="rows api-usage-list" id="settings-api-usage"></ul>
-            </section>
+            <div class="stack">
+              <section class="panel">
+                <h2>API usage &amp; refresh dates</h2>
+                <p class="muted small">Monthly app limits reset on the 1st of each month (UTC). Balances update automatically on each confirmed fetch.</p>
+                <ul class="rows api-usage-list" id="settings-api-usage"></ul>
+              </section>
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>External Free-Bet REST API</h2>
+                  <span id="external-api-badge"></span>
+                </div>
+                <p class="muted small">Allow external scripts, webhooks, or shortcuts to submit free bets directly into your To-dos via <code>POST /api/v1/free-bets</code>.</p>
+                <form id="external-api-form" method="post">
+                  <label class="check">
+                    <input id="external-api-enabled" type="checkbox">
+                    Enable External Free-Bet REST API
+                  </label>
+                  <small>Disabled by default. Requests require a Bearer token whose SHA-256 hash is stored privately in your vault.</small>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save API toggle</button>
+                    <button type="button" id="generate-external-token">Generate token</button>
+                    <button type="button" id="revoke-external-token" class="danger-ghost" hidden>Revoke token</button>
+                  </div>
+                </form>
+                <div id="external-token-box" class="token-reveal" hidden>
+                  <div class="token-reveal-head">
+                    <strong>New Bearer token (shown once)</strong>
+                    <button type="button" id="copy-external-token" class="small">Copy token</button>
+                  </div>
+                  <code id="external-token-value" class="token-code"></code>
+                  <small>Store this safely now — it will not be shown again. See <code>docs/rest-api.md</code> for full endpoint documentation and examples.</small>
+                </div>
+                <p class="notice" id="external-api-status" role="status"></p>
+              </section>
+            </div>
           </div>
         </div>
 

@@ -23,6 +23,7 @@
 mod auth;
 mod books;
 mod calculator;
+mod external_api;
 mod football;
 mod ledger;
 mod maintenance;
@@ -69,6 +70,7 @@ async fn main() -> StartupResult<()> {
         store,
         secrets,
         auth,
+        external_api: external_api::ExternalApi::default(),
         refresh: odds::refresh::Refresh::new()?,
         maintenance: maintenance::Maintenance::from_env()?,
     });

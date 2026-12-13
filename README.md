@@ -1,8 +1,8 @@
 <div align="center">
   <img src="web/dockodds.png" width="96" height="96" alt="DockOdds logo">
   <h1>DockOdds</h1>
-  <p><strong>Low-cost, self-hosted matched betting in Rust &amp; Docker.</strong></p>
-  <p>Close-enough football matching and reliable bet logging — private on your own machine, without a monthly fee.</p>
+  <p><strong>Straightforward odds maths and personal bet logging, locally hostable in Rust &amp; Docker.</strong></p>
+  <p>Nothing fancy and nothing outwith a mathematical application to odds gained through an API (or entered manually) — running locally on your own machine, without a monthly fee.</p>
   <p>
     <a href="https://dockodds.co.uk"><strong>Website</strong></a> ·
     <a href="https://dockodds.co.uk/#guides"><strong>Setup Guides</strong></a> ·
@@ -19,7 +19,7 @@
 
 ## What DockOdds does
 
-DockOdds focuses on the two essentials of everyday matched betting on football—**close-enough odds matching** and **clean bet logging**—running locally inside one hardened Docker container backed by SQLite:
+DockOdds does nothing fancy—just straightforward lay-bet maths applied to odds pulled from an API (or entered manually), paired with a **Odds Search**, offer to-dos, and a **local bet log** inside one hardened Docker container backed by SQLite:
 
 - **Full app free for personal use (no repo paywalling):** every feature in the repository—odds matching, the live lay calculator with clickable bookie/exchange links, offer to-dos, atomic bet logging, settlements, withdrawals, and monthly P&amp;L summaries—is free for personal non-commercial use.
 - **Bring your own API key (BYOK):** provider API keys are limited, so DockOdds never polls blindly. When focusing on **football alone**, pre-match odds usually stay close enough to get by with **one saved fetch per day**—well within free-tier provider limits (or run with **no API key at all** in Manual entry mode).

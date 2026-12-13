@@ -70,18 +70,65 @@ export function dueBadge(isoDate) {
   return { text: "Due " + shortDate.format(new Date(isoDate + "T00:00:00Z")), tone: "neutral" };
 }
 
-export async function copyText(text, control, label = "Copy") {
-  if (!navigator.clipboard?.writeText) return false;
+function fallbackCopyText(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "0";
+  area.style.left = "0";
+  area.style.width = "1px";
+  area.style.height = "1px";
+  area.style.padding = "0";
+  area.style.border = "0";
+  area.style.opacity = "0";
+  area.style.fontSize = "16px";
+  document.body.append(area);
+
+  const active = document.activeElement;
+  const selection = document.getSelection();
+  const previousRange = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+
+  let copied = false;
   try {
-    await navigator.clipboard.writeText(text);
-    if (control) {
-      control.textContent = "Copied";
-      window.setTimeout(() => { control.textContent = label; }, 1400);
-    }
-    return true;
+    area.focus({ preventScroll: true });
+    area.select();
+    area.setSelectionRange(0, text.length);
+    copied = document.execCommand("copy");
   } catch {
-    return false;
+    copied = false;
   }
+
+  area.remove();
+  if (selection) {
+    selection.removeAllRanges();
+    if (previousRange) selection.addRange(previousRange);
+  }
+  if (active && typeof active.focus === "function") {
+    try { active.focus({ preventScroll: true }); } catch {}
+  }
+  return copied;
+}
+
+export async function copyText(text, control, label = "Copy") {
+  const value = String(text ?? "");
+  let copied = false;
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch {
+      copied = fallbackCopyText(value);
+    }
+  } else {
+    copied = fallbackCopyText(value);
+  }
+  if (control) {
+    control.textContent = copied ? "Copied" : "Copy failed";
+    window.clearTimeout(control._copyTimer);
+    control._copyTimer = window.setTimeout(() => { control.textContent = label; }, 1400);
+  }
+  return copied;
 }
 
 export function options(id, choices, label, selected = "") {

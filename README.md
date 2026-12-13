@@ -53,6 +53,16 @@ docker compose up -d
 
 ---
 
+## Support DockOdds
+
+DockOdds is independently built and maintained so personal users can run straightforward odds maths and bet tracking without a monthly software fee or locked features. Keeping the project healthy—maintaining bookmaker and exchange integrations, staying on top of security updates, testing odds APIs, and funding development time and hosting work—carries real ongoing costs.
+
+If DockOdds is useful to you, please consider supporting the project through **[GitHub Sponsors](https://github.com/sponsors/DockOdds)**. **Even a small monthly contribution** goes a long way towards covering ongoing development costs and ensuring DockOdds remains reliable, up to date, and free for personal use.
+
+[![Sponsor DockOdds on GitHub](https://img.shields.io/badge/Sponsor_DockOdds-GitHub_Sponsors-b45309?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/DockOdds)
+
+---
+
 ## What DockOdds helps you do
 
 DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, a **Odds Search**, a **To-do list**, and a **personal bet log**:
@@ -62,7 +72,7 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 - **Built-in live lay calculator:** Click **Use match** (or type odds manually) to see your exact lay stake, lay liability, and outcome on both sides, with a one-click **Copy** button and direct links to open your bookmaker and Smarkets match.
 - **Track offers, bets & profit in one place:** Add single or multi-bet offers in **To-dos** (e.g. 1 qualifying bet + 4 × £5 free bets), log bets in one click (with optional auto-log profit), settle results after full time, track withdrawals, and check monthly profit/loss in **Summaries**.
 - **Configurable odds rules & look:** Set your own minimum/maximum odds for qualifying bets and free bets, choose your match window (1–14 days), pick your active sports (Football & Horse Racing by default), and even customise the colour theme in **Settings**.
-- **Full app free for personal use:** No locked features and no paywalls. If DockOdds saves you money, optional [GitHub Sponsorship](https://github.com/sponsors/DockOdds) helps support ongoing updates.
+- **Full app free for personal use:** No locked features and no paywalls. If DockOdds saves you time or money, please consider a small monthly contribution via [GitHub Sponsors](https://github.com/sponsors/DockOdds) to help cover ongoing development costs.
 
 ---
 
@@ -109,5 +119,5 @@ bash tests/container-smoke.sh dockodds-test
 DockOdds is licensed under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)) with **no feature locking or repository paywalling**.
 
 - **Personal non-commercial use:** Free for personal use under [LICENSE](LICENSE).
-- **Optional GitHub Sponsors:** Voluntary support via [GitHub Sponsors](https://github.com/sponsors/DockOdds) helps fund ongoing development and maintenance.
+- **Support development via GitHub Sponsors:** DockOdds is funded entirely by its community. Even a small monthly sponsorship on [GitHub Sponsors](https://github.com/sponsors/DockOdds) directly helps cover development time, API testing, security maintenance, and hosting costs—keeping the software sustainable without introducing paywalls.
 - **Business or commercial use:** Requires a separate commercial licence from DockOdds.

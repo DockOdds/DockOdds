@@ -293,6 +293,49 @@ code, pre {
 .roadmap-card p { color: var(--ink-soft); font-size: .92rem; }
 .roadmap-note { display: block; margin-top: .35rem; color: var(--muted); font-size: .84rem; font-style: italic; }
 
+/* Screenshots gallery */
+.shot-card {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  transition: transform .15s ease, border-color .15s ease;
+}
+.shot-card:hover { transform: translateY(-2px); border-color: var(--green); }
+.shot-card a { display: block; line-height: 0; background: #edf3ef; }
+.shot-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-bottom: 1px solid var(--line);
+}
+.shot-card figcaption {
+  padding: .95rem 1.1rem 1.05rem;
+}
+.shot-card figcaption strong {
+  display: block;
+  font-size: .98rem;
+  color: var(--ink);
+  margin-bottom: .22rem;
+}
+.shot-card figcaption span {
+  display: block;
+  font-size: .88rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.shot-featured { margin-bottom: 1.35rem; }
+.shots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.2rem;
+}
+@media (max-width: 900px) {
+  .shots-grid { grid-template-columns: 1fr; }
+}
+
 .hero-points {
   display: flex;
   flex-wrap: wrap;

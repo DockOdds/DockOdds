@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds::providers::odds_api
+//! Purpose:     The Odds API v4 client with quota reservation and reconciliation.
+//! Details:     Verifies remaining credits before fetching, requests `h2h`,
+//!              bet limits, and deep links, and reconciles actual credit cost
+//!              from `x-requests-remaining` and `x-requests-last` headers.
+//! ============================================================================
+
 use chrono::{Duration, Utc};
 use reqwest::{Client, Response};
 
@@ -8,6 +16,7 @@ use super::{Budget, check_response, unreachable};
 
 const ORIGIN: &str = "https://api.the-odds-api.com/v4";
 
+/// Fetches fresh back/lay decimal odds for `(league, feed)` from The Odds API v4.
 pub async fn fetch(
     client: &Client,
     league: &str,

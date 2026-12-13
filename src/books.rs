@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::books
+//! Purpose:     Bookmaker catalog, account curation, and sister-firm links.
+//! Details:     Seeds the 10 major UK bookmakers into Prospective on first run,
+//!              propagates gubbed blocks across linked sister firms when enabled,
+//!              and prevents cyclic `related_to` price-mapping chains.
+//! ============================================================================
+
 use std::collections::{BTreeMap, HashSet};
 
 use axum::{
@@ -31,6 +39,7 @@ pub const DEFAULT_BOOKS: &[(&str, &str, &str)] = &[
     ("williamhill", "William Hill", "williamhill"),
 ];
 
+/// Seeds the default UK bookmakers once on a fresh installation without overwriting existing rows.
 pub fn seed_defaults(store: &Store) -> StartupResult<()> {
     let mut db = store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -115,6 +124,7 @@ pub struct DirectoryEntry {
     category: Category,
 }
 
+/// HTTP handler for `GET /api/books/directory`; returns all bookies with effective categories.
 pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<DirectoryEntry>>>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
@@ -147,6 +157,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
     Ok(Json(rows))
 }
 
+/// Loads a saved bookmaker and rejects it if directly or transitively gubbed.
 pub fn active(db: &Connection, id: &str) -> Result<Book> {
     if settings::read(db)?.share_linked_blocks {
         let books = store::list::<Book>(db, "book")?;
@@ -162,6 +173,7 @@ pub fn active(db: &Connection, id: &str) -> Result<Book> {
     Ok(book)
 }
 
+/// Computes the set of blocked bookmaker IDs, traversing linked firms when `include_linked` is set.
 fn blocked(books: &[Row<Book>], include_linked: bool) -> HashSet<&str> {
     let mut result: HashSet<_> = books
         .iter()
@@ -192,6 +204,7 @@ fn blocked(books: &[Row<Book>], include_linked: bool) -> HashSet<&str> {
     result
 }
 
+/// HTTP handler for `GET /api/books`; returns all non-gubbed bookmakers.
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Summary>>>> {
     let db = app.store.open()?;
     Ok(Json(
@@ -210,6 +223,7 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Summary>>>> 
     ))
 }
 
+/// Returns all non-blocked bookmakers sorted alphabetically by display name.
 pub fn visible(db: &Connection) -> Result<Vec<Row<Book>>> {
     let books = store::list::<Book>(db, "book")?;
     let blocked = blocked(&books, settings::read(db)?.share_linked_blocks);
@@ -225,6 +239,7 @@ pub fn visible(db: &Connection) -> Result<Vec<Row<Book>>> {
     Ok(visible)
 }
 
+/// Updates a bookmaker's `related_to` similar-prices link after checking for cycles.
 pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result<()> {
     let mut book = active(db, id)?;
     check_link_cycle(db, id, related_to.as_deref())?;
@@ -232,6 +247,7 @@ pub fn set_link(db: &Connection, id: &str, related_to: Option<String>) -> Result
     store::put(db, "book", id, &book)
 }
 
+/// Walks the `related_to` chain from `related_to` and fails if it loops back to `id`.
 pub fn check_link_cycle(db: &Connection, id: &str, related_to: Option<&str>) -> Result<()> {
     let mut next = related_to.map(str::to_owned);
     let mut visited = HashSet::from([id.to_owned()]);
@@ -264,11 +280,13 @@ where
     Ok(Some(cleaned))
 }
 
+/// HTTP handler for `POST /api/books`; adds a new bookmaker record.
 pub async fn add(State(app): State<Shared>, Json(input): Json<Input>) -> Result<StatusCode> {
     save(&app.store, None, input)?;
     Ok(StatusCode::CREATED)
 }
 
+/// HTTP handler for `PUT /api/books/{id}`; edits an existing bookmaker record.
 pub async fn edit(
     State(app): State<Shared>,
     Path(id): Path<String>,
@@ -278,6 +296,7 @@ pub async fn edit(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Validates bookmaker fields, checks uniqueness and link acyclicity, and writes to SQLite.
 fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
     let name = input.name.trim();
     let feed = input.feed.trim().to_ascii_lowercase();
@@ -333,6 +352,7 @@ fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
     Ok(())
 }
 
+/// Checks that an optional provider feed key is at most 64 ASCII alphanumeric/`_`/`-` characters.
 pub fn valid_feed(feed: &str) -> bool {
     feed.len() <= 64
         && feed
@@ -340,6 +360,7 @@ pub fn valid_feed(feed: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
+/// Normalises a bookmaker display name into a lowercase alphanumeric brand identifier.
 pub fn identity(name: &str) -> String {
     let lower = name.trim().to_ascii_lowercase();
     let brand = [

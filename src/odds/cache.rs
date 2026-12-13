@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::odds::cache
+//! Purpose:     Cached odds snapshot schema, feed mapping, and expiry windows.
+//! Details:     Maps bookmaker/exchange keys per provider, follows `related_to`
+//!              similar-price chains, and enforces 6-hour / 04:00 UK cache expiry.
+//! ============================================================================
+
 use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
@@ -66,6 +73,7 @@ pub struct Feed {
 }
 
 impl Feed {
+    /// Resolves a direct provider feed descriptor for `(source, league, book, exchange)`.
     pub fn for_book(source: Source, league: &str, book: &Book, exchange: Exchange) -> Option<Self> {
         if book.status == Status::Placeholder {
             return None;

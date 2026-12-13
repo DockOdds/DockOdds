@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::odds::rank
+//! Purpose:     Fixture eligibility filtering, quote freshness checks, and ranking.
+//! Details:     Evaluates cached back/lay selections against stake, odds, and
+//!              liquidity constraints, flags quote issues, and ranks ready
+//!              matches by highest expected pence first.
+//! ============================================================================
+
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Europe::London;
 use serde::Serialize;
@@ -34,6 +42,10 @@ pub struct Match {
     pub links: MatchLinks,
 }
 
+/// Maximum number of ranked matches returned to the browser per query.
+const MAX_RANKED_MATCHES: usize = 40;
+
+/// Ranks eligible selections from a saved league snapshot against `search` filters.
 pub fn rank_for_league(
     saved: &Saved,
     search: &Search,
@@ -52,6 +64,7 @@ pub fn rank_for_league(
     matches
 }
 
+/// Sorts candidate matches best expected value first (then earliest kickoff) and caps at 40.
 pub fn sort_and_limit(matches: &mut Vec<Match>) {
     matches.sort_by(|a, b| {
         let value = |item: &Match| item.result.as_ref().map(|result| result.expected_pence);
@@ -61,9 +74,10 @@ pub fn sort_and_limit(matches: &mut Vec<Match>) {
             .then(a.fixture.id.cmp(&b.fixture.id))
             .then(a.selection.cmp(&b.selection))
     });
-    matches.truncate(40);
+    matches.truncate(MAX_RANKED_MATCHES);
 }
 
+/// Counts upcoming fixtures in `saved` that carry a fresh, valid back-odds quote for `feed`.
 pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Utc>) -> usize {
     saved
         .snapshot

@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::ledger::rounding
+//! Purpose:     One-time startup migration repairing legacy open-bet rounding.
+//! Details:     Updates open bet estimates that used legacy floor rounding to
+//!              half-penny-compensated integer pence once per database.
+//! ============================================================================
+
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::{
@@ -10,6 +17,7 @@ use super::Bet;
 
 const MIGRATION: &str = "open-estimate-rounding-v1";
 
+/// Runs the one-time open-bet estimate rounding repair migration if not already applied.
 pub fn repair_open_estimates(store: &Store) -> StartupResult<()> {
     let mut db = store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::odds::providers::papi::parse
+//! Purpose:     OddsPapi v4 fixture and lay-ladder JSON parser.
+//! Details:     Filters active pre-match Premier League 1X2 fixtures, extracts
+//!              best back/lay prices and lay limits, and rejects malformed payloads.
+//! ============================================================================
+
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -6,6 +13,7 @@ use crate::{
     server::{Error, Result},
 };
 
+/// Parses an OddsPapi v4 `/odds-by-tournaments` payload into normalised `Event` records.
 pub fn events(body: &Value, venue: &str, mapped: &str, lay: bool) -> Result<Vec<Event>> {
     let rows = if let Some(rows) = body.as_array() {
         rows.as_slice()

@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::secrets
+//! Purpose:     Private SQLite vault for workspace passwords and API keys.
+//! Details:     Enforces restrictive Unix file permissions (`0700` dir / `0600`
+//!              file), SQLite `secure_delete=ON`, Argon2 password hashing, and
+//!              bounded provider-key validation.
+//! ============================================================================
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -9,9 +17,23 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::StartupResult;
 
+/// Maximum byte length permitted for workspace passwords.
+const MAX_PASSWORD_BYTES: usize = 256;
+/// Minimum byte length required for workspace passwords.
+const MIN_PASSWORD_BYTES: usize = 16;
+/// Maximum byte length permitted for third-party API keys.
+const MAX_PROVIDER_KEY_BYTES: usize = 4096;
+
 pub struct Secrets(PathBuf);
 
 impl Secrets {
+    /// Opens or initialises the private secrets database under `data/private/secrets.sqlite`.
+    ///
+    /// Parameters:
+    /// - `data`: Root application data directory.
+    ///
+    /// Returns:
+    /// - `Ok(Secrets)` after verifying restrictive permissions and table creation.
     pub fn open(data: &Path) -> StartupResult<Self> {
         fs::create_dir_all(data)?;
         let directory = data.join("private");
@@ -25,6 +47,7 @@ impl Secrets {
         Ok(store)
     }
 
+    /// Opens a connection to the private secrets database with `secure_delete=ON`.
     fn connect(&self) -> rusqlite::Result<Connection> {
         let db = Connection::open(&self.0)?;
         db.busy_timeout(Duration::from_secs(5))?;
@@ -32,6 +55,7 @@ impl Secrets {
         Ok(db)
     }
 
+    /// Retrieves a named secret value if stored.
     pub fn get(&self, name: &str) -> rusqlite::Result<Option<String>> {
         self.connect()?
             .query_row("SELECT value FROM secrets WHERE name=?1", [name], |row| {
@@ -40,6 +64,7 @@ impl Secrets {
             .optional()
     }
 
+    /// Inserts, updates, or deletes (`value == None`) a named secret.
     pub fn save(&self, name: &str, value: Option<&str>) -> rusqlite::Result<()> {
         let db = self.connect()?;
         if let Some(value) = value {
@@ -103,8 +128,15 @@ fn is_private(_: &fs::Metadata) -> bool {
     true
 }
 
+/// Hashes a workspace password with Argon2 and a random 128-bit salt.
+///
+/// Parameters:
+/// - `password`: Candidate plaintext password (16–256 bytes).
+///
+/// Returns:
+/// - `Ok(String)` PHC-encoded Argon2 hash, or an error if bounds fail.
 pub fn hash_password(password: &str) -> StartupResult<String> {
-    if !(16..=256).contains(&password.len()) {
+    if !(MIN_PASSWORD_BYTES..=MAX_PASSWORD_BYTES).contains(&password.len()) {
         return Err("Use a workspace password of 16–256 bytes.".into());
     }
     let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>())
@@ -115,17 +147,21 @@ pub fn hash_password(password: &str) -> StartupResult<String> {
         .map_err(|_| "Could not hash the password.".into())
 }
 
+/// Verifies a plaintext password against a stored PHC-encoded Argon2 hash.
 pub fn verify_password(hash: &str, password: &str) -> bool {
-    password.len() <= 256
-        && PasswordHash::new(hash).is_ok_and(|hash| {
+    password.len() <= MAX_PASSWORD_BYTES
+        && PasswordHash::new(hash).is_ok_and(|parsed| {
             Argon2::default()
-                .verify_password(password.as_bytes(), &hash)
+                .verify_password(password.as_bytes(), &parsed)
                 .is_ok()
         })
 }
 
+/// Validates that a provider API key is non-empty, ASCII graphic, and within 4096 bytes.
 pub fn valid_provider_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
+    !key.is_empty()
+        && key.len() <= MAX_PROVIDER_KEY_BYTES
+        && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 #[cfg(test)]

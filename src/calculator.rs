@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::calculator
+//! Purpose:     Matched-betting lay stake, liability, and profit-strategy maths.
+//! Details:     Computes qualifying and free-bet (SNR/SR) hedge figures with
+//!              deterministic integer-pence rounding and explicit bounds checks.
+//! ============================================================================
+
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
@@ -45,13 +52,33 @@ pub struct Calculation {
     pub expected_pence: i64,
 }
 
+/// Maximum decimal odds accepted by the matched-betting calculator.
+const MAX_DECIMAL_ODDS: f64 = 10_000.0;
+
+/// Converts a pound amount in floating-point to signed integer pence.
+///
+/// Parameters:
+/// - `value`: Finite pound amount (bounded by validated stake and odds limits).
+///
+/// Returns:
+/// - Nearest whole pence value (`i64`), compensating for binary float drift at `.5p`.
 pub fn pence(value: f64) -> i64 {
     let scaled = value.abs() * 100.0;
     // Allow for binary floating-point drift at a half-penny boundary.
     let adjusted = scaled + scaled.max(1.0) * f64::EPSILON;
+    // MISRA-DEVIATION(DOCK-04): caller inputs are finite and bounded well within i64 range.
     adjusted.round().copysign(value) as i64
 }
 
+/// Selects the auto-logged profit in pence according to the configured strategy.
+///
+/// Parameters:
+/// - `win`: Back-bet-wins outcome in pence.
+/// - `lose`: Lay-bet-wins outcome in pence.
+/// - `strategy`: Configured strategy (`Lesser`, `Greater`, or `FiftyFifty`).
+///
+/// Returns:
+/// - Chosen outcome in signed integer pence.
 pub fn profit_pence(win: i64, lose: i64, strategy: ProfitStrategy) -> i64 {
     match strategy {
         ProfitStrategy::Lesser => win.min(lose),
@@ -61,11 +88,19 @@ pub fn profit_pence(win: i64, lose: i64, strategy: ProfitStrategy) -> i64 {
 }
 
 impl Calculation {
+    /// Evaluates the configured profit strategy against this calculation's outcomes.
     pub fn profit_for(&self, strategy: ProfitStrategy) -> i64 {
         profit_pence(pence(self.win), pence(self.lose), strategy)
     }
 }
 
+/// Computes lay stake, liability, required cash, and rounded back/lay outcomes.
+///
+/// Parameters:
+/// - `prices`: Validated decimal odds, stake, commission, and bet mode.
+///
+/// Returns:
+/// - `Ok(Calculation)` on valid inputs, or HTTP 400 `Error` if bounds fail.
 pub fn calculate(prices: Prices) -> Result<Calculation> {
     let hedge = hedge(prices)?;
     let win = pence(hedge.win);
@@ -80,8 +115,10 @@ pub fn calculate(prices: Prices) -> Result<Calculation> {
     })
 }
 
+/// Computes the legacy floor-rounded expected pence used only for open-bet repair migration.
 pub(crate) fn previous_expected_pence(prices: Prices) -> Result<i64> {
     let hedge = hedge(prices)?;
+    // MISRA-DEVIATION(DOCK-04): hedge outcomes are finite and bounded well within i64 range.
     Ok((hedge.win.min(hedge.lose) * 100.0 + 0.5).floor() as i64)
 }
 
@@ -93,6 +130,7 @@ struct Hedge {
     lose: f64,
 }
 
+/// Validates calculator inputs and computes raw unrounded hedge figures.
 fn hedge(prices: Prices) -> Result<Hedge> {
     let Prices {
         back,
@@ -131,10 +169,12 @@ fn hedge(prices: Prices) -> Result<Hedge> {
     })
 }
 
+/// Checks that decimal odds lie strictly above 1.0 and within `MAX_DECIMAL_ODDS`.
 fn valid_odds(value: f64) -> bool {
-    value > 1.0 && value <= 10_000.0
+    value > 1.0 && value <= MAX_DECIMAL_ODDS
 }
 
+/// HTTP handler for `POST /api/calculate`.
 pub async fn run(Json(prices): Json<Prices>) -> Result<Json<Calculation>> {
     Ok(Json(calculate(prices)?))
 }

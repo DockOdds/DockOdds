@@ -1,3 +1,10 @@
+//! ============================================================================
+//! Module:      crate::web
+//! Purpose:     Embedded static asset routes for the browser workspace.
+//! Details:     Serves HTML, CSS, icons, and ES module JavaScript compiled into
+//!              the binary via `include_str!` / `include_bytes!`.
+//! ============================================================================
+
 use axum::{
     Router,
     extract::Path,
@@ -8,6 +15,7 @@ use axum::{
 
 use crate::server::Shared;
 
+/// Builds the Axum router serving embedded static web assets.
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route(
@@ -44,6 +52,7 @@ pub fn routes() -> Router<Shared> {
         .route("/{module}", get(script))
 }
 
+/// Serves an allowlisted ES module script or HTTP 404 for unknown paths.
 async fn script(Path(file): Path<String>) -> Response {
     let body = match file.as_str() {
         "app.js" => include_str!("../web/app.js"),

@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::football
+//! Purpose:     Configurable sports catalog and provider league key registry.
+//! Details:     Defines the default sports list (Football and Horse Racing
+//!              enabled first alongside other sports), validates custom edits,
+//!              and resolves sport/league lookups for matching and to-dos.
+//! ============================================================================
+
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -20,7 +28,12 @@ pub const LEAGUES: &[(&str, &str)] = &[
     ("soccer_germany_bundesliga", "Bundesliga"),
 ];
 
-const DEFAULT_SPORTS: &[(&str, &str, bool, &[(&str, &str)])] = &[
+/// Static `(league_key, display_name)` descriptor used for default sport tables.
+type DefaultLeague = (&'static str, &'static str);
+/// Static `(sport_id, display_name, enabled, leagues)` descriptor for default sports.
+type DefaultSport = (&'static str, &'static str, bool, &'static [DefaultLeague]);
+
+const DEFAULT_SPORTS: &[DefaultSport] = &[
     ("football", "Football", true, LEAGUES),
     (
         "horse_racing",
@@ -116,6 +129,7 @@ pub struct Sport {
     pub leagues: Vec<League>,
 }
 
+/// Builds the default sports and leagues catalog.
 pub fn defaults() -> Vec<Sport> {
     DEFAULT_SPORTS
         .iter()
@@ -134,6 +148,7 @@ pub fn defaults() -> Vec<Sport> {
         .collect()
 }
 
+/// Checks that a sport or league key is 1–64 ASCII alphanumeric/`_`/`-` characters.
 pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 64
@@ -142,6 +157,7 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
+/// Converts a display sport name into a lowercase underscore-separated identifier.
 pub fn sport_slug(name: &str) -> String {
     let mut slug = String::new();
     let mut prev_sep = false;
@@ -157,6 +173,8 @@ pub fn sport_slug(name: &str) -> String {
     slug.trim_end_matches('_').to_owned()
 }
 
+/// Looks up a default league display label by key (used by unit tests).
+#[cfg(test)]
 pub fn league_name(key: &str) -> Option<&'static str> {
     DEFAULT_SPORTS
         .iter()
@@ -164,6 +182,7 @@ pub fn league_name(key: &str) -> Option<&'static str> {
         .find_map(|&(id, label)| (id == key).then_some(label))
 }
 
+/// Loads the configured sports list from SQLite, falling back to `defaults()`.
 pub fn list(db: &Connection) -> Result<Vec<Sport>> {
     match store::get::<Vec<Sport>>(db, "settings", "sports")? {
         Some(sports) if !sports.is_empty() => Ok(sports),
@@ -171,6 +190,7 @@ pub fn list(db: &Connection) -> Result<Vec<Sport>> {
     }
 }
 
+/// Validates and normalises a user-submitted sports catalog, rejecting duplicates or all-disabled lists.
 pub fn validate_and_clean(input: Vec<Sport>) -> Result<Vec<Sport>> {
     if input.is_empty() || input.len() > 50 {
         return Err(Error::bad("Keep between 1 and 50 configured sports."));
@@ -228,12 +248,14 @@ pub fn validate_and_clean(input: Vec<Sport>) -> Result<Vec<Sport>> {
     Ok(cleaned)
 }
 
+/// Validates and persists the configured sports catalog in SQLite.
 pub fn save(db: &Connection, input: Vec<Sport>) -> Result<Vec<Sport>> {
     let cleaned = validate_and_clean(input)?;
     store::put(db, "settings", "sports", &cleaned)?;
     Ok(cleaned)
 }
 
+/// Returns `(league_key, league_name)` pairs across all currently enabled sports.
 pub fn enabled_leagues(db: &Connection) -> Result<Vec<(String, String)>> {
     Ok(list(db)?
         .into_iter()
@@ -247,10 +269,12 @@ pub fn enabled_leagues(db: &Connection) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
+/// Looks up a configured sport by its identifier.
 pub fn find_sport(db: &Connection, id: &str) -> Result<Option<Sport>> {
     Ok(list(db)?.into_iter().find(|sport| sport.id == id))
 }
 
+/// Looks up the owning sport and league entry for a given provider league key.
 pub fn find_league(db: &Connection, key: &str) -> Result<Option<(Sport, League)>> {
     for sport in list(db)? {
         if let Some(league) = sport.leagues.iter().find(|league| league.key == key).cloned() {
@@ -260,6 +284,7 @@ pub fn find_league(db: &Connection, key: &str) -> Result<Option<(Sport, League)>
     Ok(None)
 }
 
+/// Resolves the default sport for the matcher (preferring enabled Football, then first enabled sport).
 pub fn default_sport(db: &Connection) -> Result<Sport> {
     let sports = list(db)?;
     sports

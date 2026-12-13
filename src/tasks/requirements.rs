@@ -1,9 +1,17 @@
+//! ============================================================================
+//! Module:      crate::tasks::requirements
+//! Purpose:     Offer eligibility filters and task plan validation.
+//! Details:     Enforces decimal odds, liability, and lay liquidity bounds when
+//!              evaluating candidate matches against a to-do's requirements.
+//! ============================================================================
+
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use crate::football::league_name;
 use crate::{
     calculator::{Calculation, Prices, pence},
-    football::league_name,
     server::{Error, Result},
 };
 
@@ -16,6 +24,7 @@ pub struct Filters {
 }
 
 impl Filters {
+    /// Validates optional odds, liability, and liquidity bounds.
     pub fn validate(self) -> Result<()> {
         if [self.min_back, self.max_back]
             .into_iter()
@@ -40,6 +49,7 @@ impl Filters {
         Ok(())
     }
 
+    /// Checks whether a candidate price and hedge result satisfy all configured filters.
     pub fn allows_prices(self, prices: Prices, result: &Calculation) -> bool {
         self.min_back.is_none_or(|min| prices.back >= min)
             && self.max_back.is_none_or(|max| prices.back <= max)
@@ -48,6 +58,7 @@ impl Filters {
                 .is_none_or(|max| pence(result.liability) <= pence(max))
     }
 
+    /// Returns the minimum required exchange lay liquidity in pounds.
     pub fn required_size(self, result: &Calculation) -> f64 {
         result.lay_stake.max(self.min_liquidity.unwrap_or_default())
     }
@@ -65,10 +76,13 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Validates the plan against the built-in default league table (unit tests only).
+    #[cfg(test)]
     pub fn validate(&self) -> Result<()> {
         self.validate_with(|id| league_name(id).is_some())
     }
 
+    /// Validates the plan's optional league using `allowed` and checks all numeric filters.
     pub fn validate_with(&self, allowed: impl Fn(&str) -> bool) -> Result<()> {
         if self.league.as_deref().is_some_and(|id| !allowed(id)) {
             return Err(Error::bad("Choose a supported sport league."));

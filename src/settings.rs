@@ -1,3 +1,11 @@
+//! ============================================================================
+//! Module:      crate::settings
+//! Purpose:     Workspace preferences, provider keys, sports config, and theme CSS.
+//! Details:     Stores exchange/commission defaults, matched-exchange mappings,
+//!              configurable appearance gradients served via `/theme.css`, and
+//!              strictly validated API keys inside the private secrets vault.
+//! ============================================================================
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -147,6 +155,7 @@ impl Default for Theme {
     }
 }
 
+/// Validates and normalises a `#RRGGBB` 6-digit hexadecimal colour string.
 fn normalize_hex(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();
@@ -160,10 +169,12 @@ fn normalize_hex(raw: &str) -> Result<String> {
     }
 }
 
+/// Scales each RGB channel of a validated `#RRGGBB` hex colour by `factor`.
 fn darken_hex(hex: &str, factor: f64) -> String {
     let parse = |range: std::ops::Range<usize>| {
         u8::from_str_radix(&hex[range], 16).unwrap_or(0)
     };
+    // MISRA-DEVIATION(DOCK-04): value is finite and clamped to [0.0, 255.0] before u8 cast.
     let scale = |channel: u8| ((f64::from(channel) * factor).round().clamp(0.0, 255.0)) as u8;
     format!(
         "#{:02x}{:02x}{:02x}",
@@ -174,6 +185,7 @@ fn darken_hex(hex: &str, factor: f64) -> String {
 }
 
 impl Theme {
+    /// Validates all hex colours, gradient angle (`0..=360`), and warning threshold (`1..=99`).
     pub fn validated(self) -> Result<Self> {
         if self.banner_angle > 360 {
             return Err(Error::bad("Gradient angle must be between 0 and 360 degrees."));
@@ -195,6 +207,7 @@ impl Theme {
         })
     }
 
+    /// Serialises validated theme fields as a CSP-safe `:root { ... }` stylesheet.
     pub fn to_css(&self) -> String {
         let accent_hover = darken_hex(&self.accent, 0.8);
         format!(
@@ -222,19 +235,23 @@ impl Theme {
     }
 }
 
+/// Reads persisted theme settings from SQLite, falling back to `Theme::default()`.
 pub fn read_theme(db: &Connection) -> Result<Theme> {
     let saved = store::get::<Theme>(db, "settings", "theme")?.unwrap_or_default();
     Ok(saved.validated().unwrap_or_default())
 }
 
+/// Checks whether a stake amount is strictly positive and at most £10,000.
 pub fn valid_stake(stake: f64) -> bool {
     0.0 < stake && stake <= 10_000.0
 }
 
+/// Reads core workspace settings (`exchange`, `commission`, `stake`, linked blocks) from SQLite.
 pub fn read(db: &Connection) -> Result<Settings> {
     Ok(store::get(db, "settings", "default")?.unwrap_or_default())
 }
 
+/// Resolves the active odds provider from saved preferences or configured API keys.
 pub fn source(app: &App, db: &Connection) -> Result<Source> {
     #[derive(Deserialize)]
     struct Preferences {
@@ -251,6 +268,7 @@ pub fn source(app: &App, db: &Connection) -> Result<Source> {
     Ok(Source::TheOddsApi)
 }
 
+/// Retrieves the private API key configured for `provider`, if present.
 pub fn provider_key(app: &App, provider: Source) -> Result<Option<String>> {
     match provider.key_name() {
         Some(name) => Ok(app.secrets.get(name)?),
@@ -265,6 +283,7 @@ fn commission(db: &Connection, value: Settings, exchange: Exchange) -> Result<f6
     Ok(store::get(db, "commission", exchange.key())?.unwrap_or(exchange.default_commission()))
 }
 
+/// HTTP handler for `GET /api/settings`; returns preferences, theme, sports, keys, and API usage.
 pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
     let value = read(&db)?;
@@ -302,6 +321,7 @@ pub struct SportsUpdate {
     sports: Vec<crate::football::Sport>,
 }
 
+/// HTTP handler for `PUT /api/settings/sports`; validates and persists the sports catalog.
 pub async fn save_sports(
     State(app): State<Shared>,
     Json(input): Json<SportsUpdate>,
@@ -313,6 +333,7 @@ pub async fn save_sports(
     Ok(Json(saved))
 }
 
+/// HTTP handler for `POST /api/settings/sports/reset`; restores default sports and leagues.
 pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::football::Sport>>> {
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -322,6 +343,7 @@ pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::f
     Ok(Json(saved))
 }
 
+/// HTTP handler for `PUT /api/settings/theme`; validates and saves theme colours and gradients.
 pub async fn save_theme(State(app): State<Shared>, Json(input): Json<Theme>) -> Result<Json<Theme>> {
     let theme = input.validated()?;
     let mut db = app.store.open()?;
@@ -331,6 +353,7 @@ pub async fn save_theme(State(app): State<Shared>, Json(input): Json<Theme>) -> 
     Ok(Json(theme))
 }
 
+/// HTTP handler for `POST /api/settings/theme/reset`; restores default Forest theme colours.
 pub async fn reset_theme(State(app): State<Shared>) -> Result<Json<Theme>> {
     let theme = Theme::default();
     let mut db = app.store.open()?;
@@ -340,6 +363,7 @@ pub async fn reset_theme(State(app): State<Shared>) -> Result<Json<Theme>> {
     Ok(Json(theme))
 }
 
+/// HTTP handler for `GET /theme.css`; serves dynamic CSS custom properties under `style-src 'self'`.
 pub async fn theme_css(State(app): State<Shared>) -> impl IntoResponse {
     let css = app
         .store
@@ -357,6 +381,7 @@ pub struct Update {
     provider: Source,
 }
 
+/// HTTP handler for `PUT /api/settings`; saves provider, exchange, commission, and block sharing.
 pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Result<StatusCode> {
     let mut value = update.value;
     if value.matched_exchange == Some(value.exchange) {
@@ -393,6 +418,7 @@ pub struct MatchedExchangeInput {
     matched_exchange: Option<Exchange>,
 }
 
+/// HTTP handler for `PUT /api/settings/matched-exchange`; updates the fallback lay exchange.
 pub async fn save_matched_exchange(
     State(app): State<Shared>,
     Json(input): Json<MatchedExchangeInput>,
@@ -414,6 +440,7 @@ pub struct KeyInput {
     key: String,
 }
 
+/// HTTP handler for `PUT /api/settings/keys/{source}`; validates and stores a provider API key.
 pub async fn save_key(
     State(app): State<Shared>,
     Path(source): Path<Source>,
@@ -433,6 +460,7 @@ pub async fn save_key(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// HTTP handler for `DELETE /api/settings/keys/{source}`; removes a stored provider API key.
 pub async fn remove_key(
     State(app): State<Shared>,
     Path(source): Path<Source>,

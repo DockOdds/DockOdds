@@ -25,6 +25,7 @@ DockOdds does nothing fancy—just straightforward lay-bet maths applied to odds
 - **Bring your own API key (BYOK):** provider API keys are limited, so DockOdds never polls blindly. When focusing on **football alone**, pre-match odds usually stay close enough to get by with **one saved fetch per day**—well within free-tier provider limits (or run with **no API key at all** in Manual entry mode).
 - **Cost &amp; quota guardrails:** every paid refresh estimates credit cost, checks your remaining balance, enforces monthly limits (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`), and waits for confirmation.
 - **Compact local storage:** bets, settings, and cached odds live in `/data/matchedbetter.sqlite`, with a configurable bet-history retention period (`Keep bet history for N days`) and optional auto-log profit strategy (`lesser`, `greater`, or `50-50`).
+- **Optional External Free-Bet REST API:** disabled by default in **Settings → APIs & Quota**; enable with a SHA-256-hashed Bearer token to submit free bets from external scripts, webhooks, or automations (`POST /api/v1/free-bets`). See [docs/rest-api.md](docs/rest-api.md) for full documentation.
 - **Voluntary GitHub Sponsors:** no locked features or paywalled repos—if DockOdds saves you money, optional [GitHub Sponsorship](https://github.com/sponsors/DockOdds) helps fund ongoing development and maintenance.
 
 ## Start with Docker
@@ -61,7 +62,8 @@ The rebuild focuses on football singles. Existing records for accumulator and ra
 ## Code map
 
 - [src/odds](src/odds) reads snapshots, ranks eligible selections and handles confirmed refreshes.
-- [src/settings.rs](src/settings.rs) stores the exchange, sports catalog, and odds provider settings.
+- [src/settings.rs](src/settings.rs) stores the exchange, sports catalog, odds limits, and odds provider settings.
+- [src/external_api.rs](src/external_api.rs) implements the optional Bearer-authenticated Free-Bet REST API documented in [docs/rest-api.md](docs/rest-api.md).
 - [src/tasks](src/tasks) holds to-do details and offer requirements. [src/ledger.rs](src/ledger.rs) records completed bets and auto-logged profit.
 - [src/maintenance.rs](src/maintenance.rs) manages bet-history retention and rolls up older settled bets.
 - [web](web) connects the forms to the Rust API.

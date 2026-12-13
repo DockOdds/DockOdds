@@ -140,6 +140,8 @@ pub struct Settings {
     pub freebet_min_odds: Option<f64>,
     #[serde(default)]
     pub freebet_max_odds: Option<f64>,
+    #[serde(default)]
+    pub external_api_enabled: bool,
 }
 
 impl Settings {
@@ -181,6 +183,7 @@ impl Default for Settings {
             qualifying_max_odds: None,
             freebet_min_odds: None,
             freebet_max_odds: None,
+            external_api_enabled: false,
         }
     }
 }
@@ -374,7 +377,11 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
             "the_odds_api": app.refresh.effective_limit(&db, Source::TheOddsApi)?,
             "oddspapi": app.refresh.effective_limit(&db, Source::Oddspapi)?,
         },
-        "api_usage": api_usage
+        "api_usage": api_usage,
+        "external_api": {
+            "enabled": value.external_api_enabled,
+            "token_configured": crate::external_api::has_token(&app)?,
+        }
     })))
 }
 
@@ -500,6 +507,7 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read(&tx)?;
+    value.external_api_enabled = previous.external_api_enabled;
     store::put(
         &tx,
         "commission",

@@ -1,4 +1,4 @@
-import { $, api, badge, button, dateTime, element, notice, number, providerName, run, submit } from "./ui.js";
+import { $, api, badge, button, copyText, dateTime, element, notice, number, providerName, run, submit } from "./ui.js";
 
 const apiProviders = ["the_odds_api", "oddspapi"];
 const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -97,6 +97,59 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await reload({ resetMatcher: false });
     notice("api-limits-status", "Monthly API caps saved.", "success");
   });
+
+  function showExternalApi(info) {
+    const enabled = Boolean(info?.enabled);
+    const hasToken = Boolean(info?.token_configured);
+    $("external-api-enabled").checked = enabled;
+    $("revoke-external-token").hidden = !hasToken;
+    $("generate-external-token").textContent = hasToken ? "Rotate token" : "Generate token";
+    const [label, tone] = !enabled
+      ? ["Disabled", "neutral"]
+      : hasToken
+        ? ["Enabled · Token active", "good"]
+        : ["Enabled · No token", "warn"];
+    $("external-api-badge").replaceChildren(badge(label, tone));
+  }
+
+  submit("external-api-form", "external-api-status", async () => {
+    const enabled = $("external-api-enabled").checked;
+    await api("/api/settings/external-api", "PUT", { enabled });
+    await reload({ resetMatcher: false });
+    notice(
+      "external-api-status",
+      enabled ? "External Free-Bet REST API enabled." : "External Free-Bet REST API disabled.",
+      "success",
+    );
+  });
+
+  $("generate-external-token").addEventListener("click", () => run($("generate-external-token"), "external-api-status", async () => {
+    const hasToken = Boolean(workspace?.settings.external_api?.token_configured);
+    if (hasToken && !window.confirm("Rotate the External API token? Any existing scripts using the old token will stop working immediately.")) {
+      return;
+    }
+    const created = await api("/api/settings/external-api/token", "POST");
+    $("external-token-value").textContent = created.token;
+    $("external-token-box").hidden = false;
+    await reload({ resetMatcher: false });
+    notice("external-api-status", "New Bearer token generated — copy it now.", "success");
+  }));
+
+  $("copy-external-token").addEventListener("click", () => {
+    const token = $("external-token-value").textContent;
+    if (token) copyText(token, $("copy-external-token"), "Copy token");
+  });
+
+  $("revoke-external-token").addEventListener("click", () => run($("revoke-external-token"), "external-api-status", async () => {
+    if (!window.confirm("Revoke the External API token? External submissions will be rejected until a new token is generated.")) {
+      return;
+    }
+    await api("/api/settings/external-api/token", "DELETE");
+    $("external-token-value").textContent = "";
+    $("external-token-box").hidden = true;
+    await reload({ resetMatcher: false });
+    notice("external-api-status", "External API token revoked.", "success");
+  }));
 
   function keyPath() {
     return "/api/settings/keys/" + $("key-provider").value;
@@ -373,6 +426,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;
       showTab(activeTab);
       showKey();
+      showExternalApi(data.settings.external_api);
       showTheme(data.settings.theme);
       showApiUsage(data.settings);
       showMaintenance(data.maintenance);

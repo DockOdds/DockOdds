@@ -111,6 +111,7 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 - **One daily pull is usually enough:** Pre-match football odds rarely move drastically overnight, so saving odds once a day usually keeps you comfortably inside free API tiers. Every refresh shows the estimated credit cost and asks you to confirm before spending anything.
 - **Built-in live lay calculator:** Click **Use match** (or type odds manually) to see your exact lay stake, lay liability, and outcome on both sides, with a one-click **Copy** button and direct links to open your bookmaker and Smarkets match.
 - **Track offers, bets & profit in one place:** Add single or multi-bet offers in **To-dos** (e.g. 1 qualifying bet + 4 × £5 free bets), log bets in one click (with optional auto-log profit), settle results after full time, track withdrawals, and check monthly profit/loss in **Summaries**.
+- **Weekly bet clubs (automatic Monday 01:00 UK queueing):** Set up recurring weekly bet clubs (such as *Bet £25 get £5 free* or *5 × £5 qualifying + 1 × £5 free bet*) in the **Bet clubs** tab using the exact same bet form as **To-dos**. Every **Monday at 01:00 UK time**, DockOdds automatically adds each active club's weekly bets to your **To-dos** list with Sunday's deadline and tracks your Mon–Sun progress as you log each bet.
 - **Configurable odds rules & look:** Set your own minimum/maximum odds for qualifying bets and free bets, choose your match window (1–14 days), pick your active sports (Football & Horse Racing by default), and even customise the colour theme in **Settings**.
 - **Full app free for personal use:** No locked features and no paywalls. If DockOdds saves you time or money, please consider a small monthly contribution via [GitHub Sponsors](https://github.com/sponsors/DockOdds) to help cover ongoing development costs.
 
@@ -120,7 +121,7 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 
 1. **Add your bookies:** Open **Bookies** and add the bookmaker accounts you actually use (organising them into **Good**, **Prospective**, or **Gubbed** as you go).
 2. **Choose your exchange & settings:** In **Settings**, pick your lay exchange (Smarkets, Betfair Exchange, or Matchbook), commission %, optional min/max odds for qualifying and free bets, and your odds provider (or **Manual entry**).
-3. **Add your offers to To-dos:** Add a qualifying bet, free bet, or multi-bet offer bundle, then click **Open** to jump straight into **Odds Search**.
+3. **Add your offers to To-dos (or Weekly bet clubs):** Add a one-off qualifying bet, free bet, or multi-bet bundle in **To-dos**, or configure recurring weekly clubs in **Bet clubs** so DockOdds adds them to **To-dos** automatically every Monday at 01:00 UK and tracks your weekly progress. Then click **Open** to jump straight into **Odds Search**.
 4. **Match, check live odds & log:** Click **Get fresh matches** once a day (or **Search matches** to reuse saved odds for 0 credits), click **Use match**, verify live prices on the bookie and exchange, copy the lay stake, place both bets, and hit **Log bet**.
 5. **Settle & review:** After full time, settle open bets in **Bet log** (two clicks with **Back won / Lay won**), mark withdrawals once received, and view monthly P&amp;L in **Summaries**.
 
@@ -151,7 +152,7 @@ Development is focused on making DockOdds easier to deploy, more accurate, and m
 - [src/odds](src/odds) — cached snapshots, closest-odds ranking, and confirmed provider refreshes.
 - [src/settings.rs](src/settings.rs) — exchange, sports catalog, qualifying/free-bet odds bounds, theme CSS, and provider settings.
 - [src/external_api.rs](src/external_api.rs) — optional Bearer-authenticated Free-Bet REST API ([docs/rest-api.md](docs/rest-api.md)).
-- [src/tasks](src/tasks) & [src/ledger.rs](src/ledger.rs) — offer to-dos, atomic bet logging, settlements, and auto-logged profit.
+- [src/tasks](src/tasks), [src/clubs.rs](src/clubs.rs) & [src/ledger.rs](src/ledger.rs) — offer to-dos, weekly bet clubs & Monday 01:00 UK scheduler, atomic bet logging, settlements, and auto-logged profit.
 - [src/maintenance.rs](src/maintenance.rs) — configurable bet-history retention and rollup.
 - [web](web) — browser UI modules.
 - [docs](docs) — [dockodds.co.uk](https://dockodds.co.uk) website and REST API documentation.

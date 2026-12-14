@@ -82,6 +82,11 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsS "$base/") != *'id="settings-log-bet"'* ]]
 [[ $(curl -fsS "$base/") == *'id="task-qual-count"'* ]]
 [[ $(curl -fsS "$base/") == *'id="task-free-count"'* ]]
+[[ $(curl -fsS "$base/") == *'>Bet clubs</a>'* ]]
+[[ $(curl -fsS "$base/") == *'id="club-form"'* ]]
+[[ $(curl -fsS "$base/") == *'id="club-list"'* ]]
+[[ $(curl -fsS "$base/") == *'id="club-qual-count"'* ]]
+[[ $(curl -fsS "$base/") == *'id="club-free-count"'* ]]
 [[ $(curl -fsS "$base/theme.css") == *'--banner-start:#16392e;'* ]]
 [[ $(curl -fsS "$base/") == *'<button class="primary" id="compare">Search matches</button>'* ]]
 [[ $(curl -fsS "$base/") == *'<button id="refresh" type="button">Get fresh matches</button>'* ]]
@@ -104,6 +109,7 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
+[[ $(curl -fsS "$base/clubs.js") == *'setupClubs'* ]]
 [[ $(curl -fsS "$base/ui.js") == *'signedMoney'* ]]
 [[ $(curl -fsS "$base/ledger.js") == *'applyQuickFill'* ]]
 login
@@ -254,6 +260,12 @@ jq -e 'length == 3 and .[0].value.mode == "qualifying" and .[1].value.mode == "f
 for tid in $(jq -r '.[].id' <<< "$batch_tasks"); do
     request -X DELETE "$base/api/tasks/$tid" >/dev/null
 done
+club=$(request -d '{"book":"coral","title":"Coral Club","qualifying":2,"qualifying_stake":5,"free":1,"free_stake":5}' "$base/api/clubs")
+club_id=$(jq -er '.id' <<< "$club")
+request -X POST "$base/api/clubs/$club_id/run" | jq -e '.added == 3 and .already_queued == false' >/dev/null
+request -X POST "$base/api/clubs/$club_id/run" | jq -e '.added == 0 and .already_queued == true' >/dev/null
+request "$base/api/clubs" | jq -e --arg id "$club_id" 'any(.clubs[]; .id == $id and .queued_this_week == true and .open_qualifying == 2 and .open_free == 1)' >/dev/null
+request -X DELETE "$base/api/clubs/$club_id" >/dev/null
 docker exec "$name" /usr/local/bin/dockodds secret unset app-password >/dev/null
 docker restart "$name" >/dev/null
 wait_for_app

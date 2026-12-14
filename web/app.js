@@ -1,4 +1,5 @@
 import { setupBookies } from "./bookies.js";
+import { setupClubs } from "./clubs.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
@@ -6,7 +7,7 @@ import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, badge, dateTime, element, notice, providerName, run, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "tasks", "history", "settings"];
+const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
@@ -297,6 +298,13 @@ const renderTasks = setupTasks({
     window.scrollTo(0, 0);
   },
 });
+const renderClubs = setupClubs({
+  reload,
+  openTasks: () => {
+    location.hash = "tasks";
+    window.scrollTo(0, 0);
+  },
+});
 const settingsView = setupSettings(reload, {
   onThemePreview(theme) {
     applyTheme(theme);
@@ -308,15 +316,16 @@ const settingsView = setupSettings(reload, {
 });
 
 async function reload({ resetMatcher = false } = {}) {
-  const [books, tasks, settings, maintenance] = await Promise.all([
-    api("/api/books"), api("/api/tasks"), api("/api/settings"), api("/api/maintenance"),
+  const [books, tasks, clubs, settings, maintenance] = await Promise.all([
+    api("/api/books"), api("/api/tasks"), api("/api/clubs"), api("/api/settings"), api("/api/maintenance"),
   ]);
   const first = !workspace;
-  workspace = { books, tasks, settings, maintenance };
+  workspace = { books, tasks, clubs, settings, maintenance };
   applyTheme(settings.theme);
   renderApiUsage(settings);
   bookies.configure(workspace);
   renderTasks(workspace);
+  renderClubs(workspace);
   settingsView.render(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }

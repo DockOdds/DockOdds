@@ -794,7 +794,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sport_selector_filters_next_three_days_and_supports_configurable_sports() {
+    async fn sport_selector_filters_next_seven_days_and_supports_configurable_sports() {
         let password = "integration-test-password-sports";
         let server = spawn_test_server(password).await;
         let client = reqwest::Client::new();
@@ -847,7 +847,7 @@ mod tests {
             "soccer_epl/coral/smarkets",
             &json!({
                 "fetched_at": now,
-                "events": [make_event("epl-soon", 24), make_event("epl-far", 96)]
+                "events": [make_event("epl-soon", 24), make_event("epl-week", 167), make_event("epl-far", 169)]
             }),
         )
         .unwrap();
@@ -872,7 +872,7 @@ mod tests {
         )
         .unwrap();
 
-        let football_3d: Value = client
+        let football_week: Value = client
             .post(format!("{}/api/matches", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
@@ -883,18 +883,18 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(football_3d["sport"], "football");
-        assert_eq!(football_3d["next_3_days"], true);
-        let mut fb_ids: Vec<&str> = football_3d["matches"]
+        assert_eq!(football_week["sport"], "football");
+        assert_eq!(football_week["next_3_days"], true);
+        let mut fb_ids: Vec<&str> = football_week["matches"]
             .as_array()
             .unwrap()
             .iter()
             .map(|m| m["fixture"]["id"].as_str().unwrap())
             .collect();
         fb_ids.sort();
-        assert_eq!(fb_ids, vec!["champ-soon", "epl-soon"]);
+        assert_eq!(fb_ids, vec!["champ-soon", "epl-soon", "epl-week"]);
 
-        let nba_3d: Value = client
+        let nba_week: Value = client
             .post(format!("{}/api/matches", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
@@ -905,9 +905,9 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(nba_3d["sport"], "basketball");
-        assert_eq!(nba_3d["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(nba_3d["matches"][0]["fixture"]["id"], "nba-soon");
+        assert_eq!(nba_week["sport"], "basketball");
+        assert_eq!(nba_week["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(nba_week["matches"][0]["fixture"]["id"], "nba-soon");
 
         let mut settings_data: Value = client
             .get(format!("{}/api/settings", server.base))
@@ -1442,7 +1442,7 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(initial["value"]["match_days"], 3);
+        assert_eq!(initial["value"]["match_days"], 7);
         assert_eq!(initial["value"]["max_matches"], 40);
 
         let save = client

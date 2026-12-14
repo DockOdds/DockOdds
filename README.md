@@ -107,7 +107,7 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 | :---: | :---: | :---: |
 | ![To-dos](docs/screenshots/todos.png) | ![Summaries](docs/screenshots/summaries.png) | ![Settings](docs/screenshots/settings.png) |
 
-- **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 3 days**) in **Odds Search**. Qualifying bets are sorted from **closest odds to furthest away**, showing the exact bet to place, back/lay prices, and spread on every row.
+- **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 7 days by default**) in **Odds Search**. Qualifying bets are sorted from **closest odds to furthest away**, showing the exact bet to place, back/lay prices, and spread on every row.
 - **One daily pull is usually enough:** Pre-match football odds rarely move drastically overnight, so saving odds once a day usually keeps you comfortably inside free API tiers. Every refresh shows the estimated credit cost and asks you to confirm before spending anything.
 - **Built-in live lay calculator:** Click **Use match** (or type odds manually) to see your exact lay stake, lay liability, and outcome on both sides, with a one-click **Copy** button and direct links to open your bookmaker and Smarkets match.
 - **Track offers, bets & profit in one place:** Add single or multi-bet offers in **To-dos** (e.g. 1 qualifying bet + 4 × £5 free bets), log bets in one click (with optional auto-log profit), settle results after full time, track withdrawals, and check monthly profit/loss in **Summaries**.

@@ -75,7 +75,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         stake: prev.stake,
         share_linked_blocks: $("linked-blocks").checked,
         matched_exchange: prev.matched_exchange === exchange ? null : (prev.matched_exchange ?? null),
-        match_days: Math.trunc(number("match-days") ?? 3),
+        match_days: Math.trunc(number("match-days") ?? 7),
         max_matches: Math.trunc(number("max-matches") ?? 40),
         odds_monthly_limit: prev.odds_monthly_limit ?? null,
         oddspapi_monthly_limit: prev.oddspapi_monthly_limit ?? null,
@@ -415,7 +415,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("provider").value = provider;
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
-      $("match-days").value = value.match_days ?? 3;
+      $("match-days").value = value.match_days ?? 7;
       $("max-matches").value = value.max_matches ?? 40;
       $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";
       $("qualifying-max-odds").value = value.qualifying_max_odds ?? "";

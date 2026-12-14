@@ -60,7 +60,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (selectedLeague && !choices.some(([key]) => key === selectedLeague)) {
       choices.push([selectedLeague, leagueLabel(selectedLeague)]);
     }
-    const days = workspace?.settings.value.match_days ?? 3;
+    const days = workspace?.settings.value.match_days ?? 7;
     const unit = days === 1 ? "day" : "days";
     const label = sport
       ? "Next " + days + " " + unit + " (all " + sport.name + ")"

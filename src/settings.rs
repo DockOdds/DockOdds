@@ -89,7 +89,7 @@ impl Exchange {
 }
 
 /// Default lookahead horizon in days for all-sport matcher searches.
-pub const DEFAULT_MATCH_DAYS: u8 = 3;
+pub const DEFAULT_MATCH_DAYS: u8 = 7;
 /// Minimum lookahead horizon in days.
 pub const MIN_MATCH_DAYS: u8 = 1;
 /// Maximum lookahead horizon in days.

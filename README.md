@@ -74,7 +74,7 @@ DockOdds separates **searching saved odds** from **fetching fresh odds** so you 
 - **`Search matches` (0 credits — instant & unlimited):** Searches odds already saved in DockOdds. Use it freely when changing stakes, switching bookmakers, swapping between **Qualifying** and **Free bet**, or adjusting your odds limits.
 - **`Get fresh matches` (uses API credits — always asks first):** Pulls live prices from your provider for the selected league(s). DockOdds always shows the credit estimate and remaining balance and waits for you to confirm.
 - **How matches are sorted:**
-  - **Qualifying bets** sort from **closest back & lay odds to furthest away** (smallest `Diff` badge first, then lowest qualifying loss), showing the exact bet to place and odds right on each row.
+  - **Qualifying bets** sort by **best net result** across both outcomes after commission and lay-stake rounding (ties favour verified liquidity, then the smallest `Diff`), showing the exact bet to place and odds right on each row.
   - **Free bets** sort by **highest guaranteed return** first, then closest odds.
 
 ### Tips for cleaner matches & lower API usage
@@ -107,7 +107,7 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 | :---: | :---: | :---: |
 | ![To-dos](docs/screenshots/todos.png) | ![Summaries](docs/screenshots/summaries.png) | ![Settings](docs/screenshots/settings.png) |
 
-- **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 7 days by default**) in **Odds Search**. Qualifying bets are sorted from **closest odds to furthest away**, showing the exact bet to place, back/lay prices, and spread on every row.
+- **Find close matches without wasting API credits:** Pick your bookmaker, sport, and league (or **Next 7 days by default**) in **Odds Search**. Qualifying bets are sorted by **lowest qualifying loss first**, showing the exact bet to place, back/lay prices, and spread on every row.
 - **One daily pull is usually enough:** Pre-match football odds rarely move drastically overnight, so saving odds once a day usually keeps you comfortably inside free API tiers. Every refresh shows the estimated credit cost and asks you to confirm before spending anything.
 - **Built-in live lay calculator:** Click **Use match** (or type odds manually) to see your exact lay stake, lay liability, and outcome on both sides, with a one-click **Copy** button and direct links to open your bookmaker and Smarkets match.
 - **Track offers, bets & profit in one place:** Add single or multi-bet offers in **To-dos** (e.g. 1 qualifying bet + 4 × £5 free bets), log bets in one click (with optional auto-log profit), settle results after full time, track withdrawals, and check monthly profit/loss in **Summaries**.

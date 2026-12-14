@@ -329,11 +329,7 @@ fn rank_targets(
             ));
         }
     }
-    rank::sort_and_limit(
-        &mut matches,
-        search.mode,
-        usize::from(search.settings.max_matches),
-    );
+    rank::sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
     Ok(matches)
 }
 

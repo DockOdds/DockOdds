@@ -52,7 +52,7 @@
           "priceCurrency": "GBP"
         },
         "featureList": [
-          "Cached Odds Search sorting qualifying bets from closest to furthest back/lay odds",
+          "Cached Odds Search sorting qualifying bets by lowest qualifying loss",
           "Live qualifying, SNR free-bet, and SR free-bet lay calculator",
           "Bring-your-own free-tier API key support (The Odds API, OddsPapi) or offline Manual entry",
           "Single and multi-bet offer to-dos and atomic SQLite bet logging",
@@ -299,7 +299,7 @@
           </a>
           <figcaption>
             <strong>Odds Search &amp; Live Calculator</strong>
-            <span>Qualifying bets sort from closest back/lay odds to furthest away with exact bet instructions, spread badges, one-click Lay stake copy, and direct exchange links.</span>
+            <span>Qualifying bets sort by lowest loss after commission with exact bet instructions, spread badges, one-click Lay stake copy, and direct exchange links.</span>
           </figcaption>
         </figure>
 
@@ -446,9 +446,9 @@ docker compose up -d</pre>
             </p>
             <ol class="steps">
               <li><strong>Know the two buttons:</strong> <strong>Search matches</strong> reads odds already saved inside DockOdds for <strong>0 credits</strong>—use it as often as you like when changing stakes, bookies, or bet type. <strong>Get fresh matches</strong> calls your API provider and always asks you to confirm the credit cost first.</li>
-              <li><strong>How results are sorted:</strong> <strong>Qualifying bets</strong> sort from <strong>closest back &amp; lay odds to furthest away</strong> (smallest <code class="inline">Diff</code> badge first, breaking ties by lowest qualifying loss), showing the exact bet and prices on every row. <strong>Free bets</strong> sort by <strong>highest guaranteed return</strong> first.</li>
+              <li><strong>How results are sorted:</strong> <strong>Qualifying bets</strong> sort by <strong>lowest loss after commission</strong> (ties favour verified liquidity, then the smallest odds gap), showing the exact bet and prices on every row. <strong>Free bets</strong> sort by <strong>highest guaranteed return</strong> first.</li>
               <li><strong>Pick a single league when refreshing:</strong> Pulling one league (e.g. <em>Premier League</em>) costs just 1 credit, whereas pulling <em>All Football</em> costs 1 credit per enabled league. Turn off leagues you don't bet on in <strong>Settings → Sports</strong>.</li>
-              <li><strong>Set default Min &amp; Max odds once:</strong> Under <strong>Settings → Matching</strong>, set separate minimum and maximum odds for <strong>Qualifying</strong> (e.g. <code class="inline">1.50</code>–<code class="inline">5.00</code>) and <strong>Free bets</strong> (e.g. <code class="inline">4.00</code>–<code class="inline">10.00</code>), plus a tight <strong>Match window</strong> (e.g. 2–3 days) for better exchange liquidity.</li>
+              <li><strong>Set default Min &amp; Max odds once:</strong> Under <strong>Settings → Matching</strong>, set separate minimum and maximum odds for <strong>Qualifying</strong> (e.g. <code class="inline">1.50</code>–<code class="inline">5.00</code>) and <strong>Free bets</strong> (e.g. <code class="inline">4.00</code>–<code class="inline">10.00</code>), and adjust the <strong>Match window</strong> (7 days by default).</li>
               <li><strong>Reuse saved odds with "Similar odds to":</strong> If a bookmaker isn't directly in your API feed, pick another bookmaker with saved odds right inside <strong>Odds Search</strong> to reuse already-fetched fixtures for 0 credits—then click <strong>Use match</strong>, check live prices on the bookmaker and exchange, copy the lay stake, and place both bets.</li>
             </ol>
           </article>

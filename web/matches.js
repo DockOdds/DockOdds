@@ -341,7 +341,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
 
     const badges = element("div", null, "badge-row");
     if (isBest) {
-      badges.append(badge($("match-mode").value === "freebet" ? "Best match" : "Closest match", "good"));
+      badges.append(badge("Best return", "good"));
     }
     const [statusLabel, statusTone] = statusMeta[match.status] ?? [match.status, "neutral"];
     badges.append(badge(statusLabel, statusTone));

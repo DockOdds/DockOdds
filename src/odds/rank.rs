@@ -11,7 +11,7 @@ use chrono_tz::Europe::London;
 use serde::Serialize;
 
 use crate::{
-    calculator::{Calculation, Mode, Prices, calculate},
+    calculator::{Calculation, Prices, calculate},
     ledger::Fixture,
 };
 
@@ -58,7 +58,7 @@ pub fn rank_for_league(
         .filter(|event| eligible(event, search, now))
         .flat_map(|event| matches_for_event(event, league, feed, search, saved, now))
         .collect();
-    sort_and_limit(&mut matches, search.mode, usize::from(search.settings.max_matches));
+    sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
     matches
 }
 
@@ -67,37 +67,17 @@ fn is_fresh(status: Status) -> bool {
     matches!(status, Status::Ready | Status::CheckLiquidity)
 }
 
-/// Converts the absolute back-vs-lay decimal odds difference into deterministic integer units (1e-4).
-fn odds_gap_units(item: &Match) -> u64 {
-    let Some(prices) = item.prices else {
-        return u64::MAX;
-    };
-    let diff = (prices.lay - prices.back).abs();
-    if !diff.is_finite() {
-        return u64::MAX;
-    }
-    // MISRA-DEVIATION(DOCK-04): value is finite and clamped to [0.0, 1e12] before u64 cast.
-    ((diff * 10_000.0).round().clamp(0.0, 1_000_000_000_000.0)) as u64
-}
-
-/// Sorts candidate matches by closeness (qualifying) or expected value (free bet) and caps at `limit`.
-pub fn sort_and_limit(matches: &mut Vec<Match>, mode: Mode, limit: usize) {
+/// Rank by the worse outcome after commission and lay-stake rounding.
+/// For equal returns prefer confirmed depth, then the tighter displayed spread.
+pub fn sort_and_limit(matches: &mut Vec<Match>, limit: usize) {
     matches.sort_by(|a, b| {
-        let fresh_rank = |item: &Match| u8::from(!is_fresh(item.status));
-        let ready_rank = |item: &Match| u8::from(item.status != Status::Ready);
         let value = |item: &Match| item.result.as_ref().map(|result| result.expected_pence);
-        let gap_a = odds_gap_units(a);
-        let gap_b = odds_gap_units(b);
+        let gap = |item: &Match| item.odds_diff.unwrap_or(f64::INFINITY);
 
-        let primary = match mode {
-            Mode::Freebet => value(b).cmp(&value(a)).then(gap_a.cmp(&gap_b)),
-            Mode::Qualifying | Mode::Manual => gap_a.cmp(&gap_b).then(value(b).cmp(&value(a))),
-        };
-
-        fresh_rank(a)
-            .cmp(&fresh_rank(b))
-            .then(primary)
-            .then(ready_rank(a).cmp(&ready_rank(b)))
+        value(b)
+            .cmp(&value(a))
+            .then_with(|| (b.status == Status::Ready).cmp(&(a.status == Status::Ready)))
+            .then_with(|| gap(a).total_cmp(&gap(b)))
             .then(a.fixture.starts_at.cmp(&b.fixture.starts_at))
             .then(a.fixture.id.cmp(&b.fixture.id))
             .then(a.selection.cmp(&b.selection))
@@ -428,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn qualifying_mode_sorts_closest_odds_first_to_furthest() {
+    fn qualifying_prefers_lower_loss_even_with_a_wider_gap() {
         let now = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).unwrap();
         let fresh = Some(now - Duration::minutes(5));
         let saved = Saved {
@@ -436,9 +416,9 @@ mod tests {
                 fetched_at: now - Duration::minutes(5),
                 events: vec![
                     event_with("far", now + Duration::hours(1), 5.0, 5.8, fresh, None),
-                    event_with("medium", now + Duration::hours(2), 4.0, 4.2, fresh, None),
+                    event_with("medium", now + Duration::hours(2), 4.0, 4.06, fresh, None),
                     event_with("closest", now + Duration::hours(4), 2.0, 2.02, fresh, None),
-                    event_with("close", now + Duration::hours(3), 3.0, 3.05, fresh, Some(50.0)),
+                    event_with("close", now + Duration::hours(3), 1.5, 1.55, fresh, Some(50.0)),
                 ],
             },
             hours: 6,
@@ -453,10 +433,10 @@ mod tests {
             now,
         );
         let ordered: Vec<&str> = results.iter().map(|row| row.fixture.id.as_str()).collect();
-        assert_eq!(ordered, vec!["closest", "close", "medium", "far"]);
+        assert_eq!(ordered, vec!["closest", "medium", "close", "far"]);
         assert_eq!(results[0].odds_diff, Some(0.02));
-        assert_eq!(results[1].odds_diff, Some(0.05));
-        assert_eq!(results[2].odds_diff, Some(0.2));
+        assert_eq!(results[1].odds_diff, Some(0.06));
+        assert_eq!(results[2].odds_diff, Some(0.05));
         assert_eq!(results[3].odds_diff, Some(0.8));
     }
 }

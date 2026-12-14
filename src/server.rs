@@ -19,8 +19,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, external_api, ledger, maintenance, odds, secrets::Secrets,
-    settings, store::Store, tasks,
+    auth::Auth, books, calculator, clubs, external_api, ledger, maintenance, odds,
+    secrets::Secrets, settings, store::Store, tasks,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -91,6 +91,9 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))
         .route("/api/tasks/{id}", delete(tasks::remove))
+        .route("/api/clubs", get(clubs::list).post(clubs::add))
+        .route("/api/clubs/{id}", delete(clubs::remove))
+        .route("/api/clubs/{id}/run", post(clubs::run_now))
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/ledger", get(ledger::review::report))
         .route("/api/bets/{id}/settlement", put(ledger::review::settle))
@@ -1662,5 +1665,151 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after_revoke.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn weekly_bet_clubs_queue_track_progress_and_delete() {
+        let password = "integration-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Paddy Power", "feed": "paddypower", "status": "known" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let created_res = client
+            .post(format!("{}/api/clubs", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "paddypower",
+                "title": "Paddy Power Club",
+                "qualifying": 2,
+                "qualifying_stake": 5.0,
+                "free": 1,
+                "free_stake": 5.0,
+                "note": "Min odds 2.0",
+                "plan": {
+                    "league": "soccer_epl",
+                    "due": null,
+                    "free_stake_returned": false,
+                    "filters": { "min_back": 2.0 }
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created_res.status(), StatusCode::CREATED);
+        let created: Value = created_res.json().await.unwrap();
+        let club_id = created["id"].as_str().unwrap().to_owned();
+
+        let run_first: Value = client
+            .post(format!("{}/api/clubs/{club_id}/run", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(run_first["added"], 3);
+        assert_eq!(run_first["already_queued"], false);
+
+        let run_second: Value = client
+            .post(format!("{}/api/clubs/{club_id}/run", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(run_second["added"], 0);
+        assert_eq!(run_second["already_queued"], true);
+
+        let tasks: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let qual_task_id = tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["value"]["club_id"].as_str() == Some(club_id.as_str())
+                    && row["value"]["mode"].as_str() == Some("qualifying")
+            })
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let log_res = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": "0000000000000000000000000000c10b",
+                "book": "paddypower",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "task_id": qual_task_id,
+                "prices": {
+                    "back": 2.5,
+                    "lay": 2.55,
+                    "stake": 5.0,
+                    "commission": 2.0,
+                    "mode": "qualifying",
+                    "stake_returned": false
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(log_res.status(), StatusCode::OK);
+
+        let report: Value = client
+            .get(format!("{}/api/clubs", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let club_entry = report["clubs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"].as_str() == Some(club_id.as_str()))
+            .unwrap();
+        assert_eq!(club_entry["queued_this_week"], true);
+        assert_eq!(club_entry["open_qualifying"], 1);
+        assert_eq!(club_entry["open_free"], 1);
+        assert_eq!(club_entry["done_qualifying"], 1);
+        assert_eq!(club_entry["done_free"], 0);
+
+        let del_res = client
+            .delete(format!("{}/api/clubs/{club_id}", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
     }
 }

@@ -39,18 +39,20 @@ pub struct Fixture {
 
 #[derive(Deserialize, Serialize)]
 pub struct Bet {
-    book: String,
+    pub(crate) book: String,
     event: String,
     selection: String,
-    mode: Mode,
-    logged_at: DateTime<Utc>,
+    pub(crate) mode: Mode,
+    pub(crate) logged_at: DateTime<Utc>,
     expected_pence: Option<i64>,
     prices: Option<Prices>,
     exchange: Option<String>,
     #[serde(default)]
     task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) club_id: Option<String>,
     #[serde(default)]
-    archived: bool,
+    pub(crate) archived: bool,
     #[serde(default)]
     fixture: Option<Fixture>,
     #[serde(default)]
@@ -156,6 +158,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
         prices: Some(input.prices),
         exchange: Some(input.exchange.key().into()),
         task_id: input.task_id,
+        club_id: task.as_ref().and_then(|task| task.club_id.clone()),
         archived: false,
         fixture: input.fixture.filter(valid_fixture),
         offer_id: task.as_ref().and_then(|task| task.plan.offer_id.clone()),

@@ -27,7 +27,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     StartupResult,
-    secrets::{Secrets, verify_password},
+    secrets::{Secrets, hash_password, verify_password},
     server::{Error, Result, Shared},
 };
 
@@ -63,11 +63,13 @@ impl Auth {
         secure: bool,
         local_enabled: bool,
     ) -> StartupResult<Self> {
-        let password_hash = secrets.get("app-password")?;
+        let env_password = std::env::var("APP_PASSWORD").ok();
+        let password_hash = bootstrap_password(secrets, env_password.as_deref())?;
         let gateway_hash = gateway_hash(local_settings)?;
         if password_hash.is_none() && gateway_hash.is_none() && !local_enabled {
             return Err(
-                "Set a workspace password or enable local access before starting DockOdds.".into(),
+                "Set a workspace password (APP_PASSWORD or `dockodds secret set app-password`) or enable local access before starting DockOdds."
+                    .into(),
             );
         }
         Ok(Self {
@@ -160,6 +162,24 @@ impl Auth {
         let secure = if self.secure { "; Secure" } else { "" };
         format!("mb_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
     }
+}
+
+fn bootstrap_password(
+    secrets: &Secrets,
+    env_password: Option<&str>,
+) -> StartupResult<Option<String>> {
+    let existing = secrets.get("app-password")?;
+    let Some(raw) = env_password.filter(|value| !value.is_empty()) else {
+        return Ok(existing);
+    };
+    if let Some(ref hash) = existing
+        && verify_password(hash, raw)
+    {
+        return Ok(existing);
+    }
+    let hash = hash_password(raw)?;
+    secrets.save("app-password", Some(&hash))?;
+    Ok(Some(hash))
 }
 
 fn gateway_hash(directory: &Path) -> StartupResult<Option<[u8; 32]>> {
@@ -353,5 +373,33 @@ mod tests {
         assert!(is_local_host("MY-APP.local", &extras));
         assert!(!is_local_host("evil.example.com", &extras));
         assert!(!is_local_host("other", &extras));
+    }
+
+    #[test]
+    fn bootstraps_and_rotates_workspace_password_from_env() {
+        let dir = std::env::temp_dir().join(format!("dockodds-auth-env-{}", crate::store::id()));
+        let secrets = Secrets::open(&dir).unwrap();
+
+        assert!(bootstrap_password(&secrets, Some("too-short")).is_err());
+
+        let first = "first-railway-password-1234";
+        let hash1 = bootstrap_password(&secrets, Some(first)).unwrap().unwrap();
+        assert!(verify_password(&hash1, first));
+
+        // Same password reuses existing hash without re-hashing.
+        let hash_same = bootstrap_password(&secrets, Some(first)).unwrap().unwrap();
+        assert_eq!(hash_same, hash1);
+
+        // Removing env var preserves the stored hash.
+        let hash_kept = bootstrap_password(&secrets, None).unwrap().unwrap();
+        assert_eq!(hash_kept, hash1);
+
+        // Changing env var rotates the stored hash.
+        let second = "second-railway-password-5678";
+        let hash2 = bootstrap_password(&secrets, Some(second)).unwrap().unwrap();
+        assert!(verify_password(&hash2, second));
+        assert!(!verify_password(&hash2, first));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

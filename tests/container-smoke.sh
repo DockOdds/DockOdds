@@ -8,10 +8,10 @@ cookie="$scratch/session"
 password='Synthetic smoke test password'
 
 cleanup() {
-    docker rm -f "$name" >/dev/null 2>&1 || true
+    docker rm -f "$name" "${name}-paas" >/dev/null 2>&1 || true
     docker network rm "$name" >/dev/null 2>&1 || true
-    docker volume rm "$name" >/dev/null 2>&1 || true
-    rm -f "$cookie"
+    docker volume rm "$name" "${name}-paas-vol" >/dev/null 2>&1 || true
+    rm -f "$cookie" "$scratch/paas-session"
     rmdir "$scratch"
 }
 trap cleanup EXIT
@@ -323,4 +323,35 @@ docker restart "$name" >/dev/null
 wait_for_app
 test "$(status "$base/api/settings")" = 401
 curl -fsS -H 'Host: localhost' "$local_base/api/settings" | jq -e '.value' >/dev/null
+
+# Verify one-click PaaS bootstrap via APP_PASSWORD + PORT without prior CLI secret setup.
+paas_name="${name}-paas"
+paas_vol="${name}-paas-vol"
+paas_cookie="$scratch/paas-session"
+paas_password='Synthetic PaaS bootstrap password'
+docker volume create "$paas_vol" >/dev/null
+docker run -d --name "$paas_name" --network "$name" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    -e PORT=9090 -e APP_PASSWORD="$paas_password" -e APP_SECURE_COOKIE=false \
+    -v "$paas_vol:/data" "$image" >/dev/null
+paas_addr=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$paas_name")
+paas_base="http://$paas_addr:9090"
+export NO_PROXY="$address,$paas_addr"
+paas_ready=0
+for _ in {1..30}; do
+    if curl -fs "$paas_base/healthz" >/dev/null; then
+        paas_ready=1
+        break
+    fi
+    sleep 1
+done
+test "$paas_ready" = 1
+paas_login=$(jq -n --arg password "$paas_password" '{password: $password}')
+curl -fsS -c "$paas_cookie" -H 'x-matched-better: web' -H 'content-type: application/json' \
+    -d "$paas_login" "$paas_base/api/login" >/dev/null
+curl -fsS -b "$paas_cookie" "$paas_base/api/settings" | jq -e '.value' >/dev/null
+docker rm -f "$paas_name" >/dev/null
+docker volume rm "$paas_vol" >/dev/null
+rm -f "$paas_cookie"
+
 echo 'Container smoke test passed.'

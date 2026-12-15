@@ -5,7 +5,12 @@ use std::{
 };
 
 fn main() -> io::Result<()> {
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 8080));
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(8080);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let timeout = Duration::from_secs(1);
     let mut stream = TcpStream::connect_timeout(&address, timeout)?;
     stream.set_read_timeout(Some(timeout))?;

@@ -77,7 +77,10 @@ async fn main() -> StartupResult<()> {
     });
     let _timer = maintenance::spawn_retention_task(app.clone());
     let _clubs_timer = clubs::spawn_weekly_task(app.clone());
-    let address = std::env::var("APP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    let address = bind_address(
+        std::env::var("PORT").ok().as_deref(),
+        std::env::var("APP_BIND").ok().as_deref(),
+    )?;
     let listener = tokio::net::TcpListener::bind(address).await?;
 
     let routes = server::routes(app);
@@ -107,6 +110,24 @@ async fn main() -> StartupResult<()> {
     Ok(())
 }
 
+/// Resolves the primary HTTP listener bind address, preferring PaaS `PORT` when present.
+fn bind_address(port: Option<&str>, app_bind: Option<&str>) -> StartupResult<String> {
+    if let Some(raw) = port.map(str::trim).filter(|value| !value.is_empty()) {
+        let port: u16 = raw
+            .parse()
+            .map_err(|_| "PORT must be a valid TCP port number (1-65535).")?;
+        if port == 0 {
+            return Err("PORT must be a valid TCP port number (1-65535).".into());
+        }
+        return Ok(format!("0.0.0.0:{port}"));
+    }
+    Ok(app_bind
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("127.0.0.1:8080")
+        .to_owned())
+}
+
 /// Waits for a graceful shutdown signal (SIGTERM or Ctrl-C on Unix, Ctrl-C elsewhere).
 async fn shutdown() {
     #[cfg(unix)]
@@ -124,5 +145,19 @@ async fn shutdown() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_address;
+
+    #[test]
+    fn resolves_bind_address_with_paas_port_precedence() {
+        assert_eq!(bind_address(Some("3000"), Some("0.0.0.0:8080")).unwrap(), "0.0.0.0:3000");
+        assert_eq!(bind_address(None, Some("0.0.0.0:8080")).unwrap(), "0.0.0.0:8080");
+        assert_eq!(bind_address(None, None).unwrap(), "127.0.0.1:8080");
+        assert!(bind_address(Some("0"), None).is_err());
+        assert!(bind_address(Some("not-a-port"), None).is_err());
     }
 }

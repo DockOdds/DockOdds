@@ -7,7 +7,7 @@
 
 mod requirements;
 
-pub use requirements::{Filters, Plan};
+pub use requirements::{AccaRules, Filters, Plan};
 
 use axum::{
     Json,
@@ -42,6 +42,11 @@ pub struct Task {
     pub stake: Option<f64>,
     #[serde(default)]
     pub format: Format,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acca: Option<AccaRules>,
+    // A shared batch title may mention the qualifying acca even on a single reward.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_formats: bool,
     #[serde(default)]
     pub note: String,
     #[serde(default)]
@@ -66,6 +71,17 @@ pub struct Details {
     pub offer: Option<Offer>,
 }
 
+impl Format {
+    /// An omitted accumulator configuration preserves the original single-bet input.
+    fn for_rules(rules: Option<AccaRules>) -> Self {
+        if rules.is_some() {
+            Self::Accumulator
+        } else {
+            Self::Single
+        }
+    }
+}
+
 impl Details {
     pub(crate) fn load(db: &Connection, task: Task) -> Result<Self> {
         let offer = match &task.plan.offer_id {
@@ -88,12 +104,19 @@ impl Details {
     /// Checks single-bet format against the built-in league table (unit tests only).
     #[cfg(test)]
     pub fn require_single(&self) -> Result<()> {
-        self.require_single_with(|id| crate::football::league_name(id).is_some())
+        self.require_with(Format::Single, |id| {
+            crate::football::league_name(id).is_some()
+        })
     }
 
     /// Checks single-bet format, linked offer consistency, and league membership in SQLite.
     pub fn require_single_in(&self, db: &Connection) -> Result<()> {
-        self.require_single_with(|id| {
+        self.require_format_in(db, Format::Single)
+    }
+
+    /// Check the requested format, linked offer, league and all stored price limits.
+    pub fn require_format_in(&self, db: &Connection, format: Format) -> Result<()> {
+        self.require_with(format, |id| {
             crate::football::find_league(db, id)
                 .ok()
                 .flatten()
@@ -101,9 +124,16 @@ impl Details {
         })
     }
 
-    fn require_single_with(&self, allowed: impl Fn(&str) -> bool) -> Result<()> {
-        if self.task.format != Format::Single || self.task.mode == Mode::Manual {
+    /// Validate common task terms before allowing either matcher to use them.
+    fn require_with(&self, format: Format, allowed: impl Fn(&str) -> bool) -> Result<()> {
+        if self.task.format != format || self.task.mode == Mode::Manual {
             return Err(Error::bad("This to-do requires a different bet format."));
+        }
+        if let Some(rules) = self.task.acca {
+            if format != Format::Accumulator {
+                return Err(Error::bad("Choose Acca to set accumulator requirements."));
+            }
+            rules.validate()?;
         }
         if self.task.plan.offer_id.is_some()
             && self
@@ -118,6 +148,7 @@ impl Details {
         self.task.plan.validate_with(allowed)
     }
 
+    /// Restrict unsupported offer markets while allowing explicit accumulator terms.
     pub fn can_match_football(&self) -> bool {
         let text = match &self.offer {
             Some(offer) => format!(
@@ -128,11 +159,12 @@ impl Details {
         }
         .to_lowercase()
         .replace('-', " ");
+        let single_only = self.task.format == Format::Single
+            && (!self.task.mixed_formats || self.offer.is_some());
         !text.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
-            matches!(
-                word,
-                "acca" | "accas" | "accumulator" | "accumulators" | "betbuilder"
-            )
+            word == "betbuilder"
+                || (single_only
+                    && matches!(word, "acca" | "accas" | "accumulator" | "accumulators"))
         }) && !["bet builder", "each way", "horse racing"]
             .iter()
             .any(|term| text.contains(term))
@@ -184,6 +216,8 @@ pub struct Input {
     title: String,
     mode: Mode,
     stake: Option<f64>,
+    format: Option<Format>,
+    acca: Option<AccaRules>,
     #[serde(default)]
     note: String,
     #[serde(default)]
@@ -211,14 +245,16 @@ pub async fn add(
         stake: input.stake,
         plan: input.plan,
         note: input.note,
-        format: Format::Single,
+        format: input.format.unwrap_or_else(|| Format::for_rules(input.acca)),
+        acca: input.acca,
+        mixed_formats: false,
         club_id: None,
     };
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     books::active(&tx, &task.book)?;
     let details = Details::load(&tx, task)?;
-    details.require_single_in(&tx)?;
+    details.require_format_in(&tx, details.task.format)?;
     let id = store::id();
     store::put(&tx, "task", &id, &details.task)?;
     tx.commit()?;
@@ -238,9 +274,11 @@ pub struct BatchInput {
     #[serde(default)]
     qualifying_count: u8,
     qualifying_stake: Option<f64>,
+    qualifying_acca: Option<AccaRules>,
     #[serde(default)]
     free_count: u8,
     free_stake: Option<f64>,
+    free_acca: Option<AccaRules>,
     #[serde(default)]
     note: String,
     #[serde(default)]
@@ -297,6 +335,9 @@ pub async fn add_batch(
         return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
     }
 
+    let mixed_formats = input.qualifying_count > 0
+        && input.free_count > 0
+        && input.qualifying_acca.is_some() != input.free_acca.is_some();
     let mut planned = Vec::with_capacity(usize::from(total));
     for i in 1..=input.qualifying_count {
         let mut plan = input.plan.clone();
@@ -308,7 +349,9 @@ pub async fn add_batch(
             stake: input.qualifying_stake,
             plan,
             note: input.note.clone(),
-            format: Format::Single,
+            format: Format::for_rules(input.qualifying_acca),
+            acca: input.qualifying_acca,
+            mixed_formats,
             club_id: None,
         });
     }
@@ -320,7 +363,9 @@ pub async fn add_batch(
             stake: input.free_stake,
             plan: input.plan.clone(),
             note: input.note.clone(),
-            format: Format::Single,
+            format: Format::for_rules(input.free_acca),
+            acca: input.free_acca,
+            mixed_formats,
             club_id: None,
         });
     }
@@ -331,7 +376,7 @@ pub async fn add_batch(
     let mut created = Vec::with_capacity(planned.len());
     for task in planned {
         let details = Details::load(&tx, task)?;
-        details.require_single_in(&tx)?;
+        details.require_format_in(&tx, details.task.format)?;
         let id = store::id();
         store::put(&tx, "task", &id, &details.task)?;
         created.push(Row {
@@ -361,6 +406,8 @@ mod tests {
                 mode: Mode::Qualifying,
                 stake: Some(10.0),
                 format: Format::Single,
+                acca: None,
+                mixed_formats: false,
                 note: note.into(),
                 plan: Plan {
                     due: NaiveDate::from_ymd_opt(2026, 12, 20),
@@ -392,6 +439,19 @@ mod tests {
         assert!(!sample_details("Weekend acca", "", None).can_match_football());
         assert!(!sample_details("Offer", "Use a Bet-Builder on football", None).can_match_football());
         assert!(!sample_details("Cheltenham", "Horse racing each-way", None).can_match_football());
+    }
+
+    #[test]
+    fn accumulator_format_allows_acca_terms_but_not_bet_builders() {
+        let mut details = sample_details("Weekend acca", "Accumulator", None);
+        assert!(!details.can_match_football());
+        details.task.mixed_formats = true;
+        assert!(details.can_match_football());
+        details.task.mixed_formats = false;
+        details.task.format = Format::Accumulator;
+        assert!(details.can_match_football());
+        details.task.note = "Bet-builder required".into();
+        assert!(!details.can_match_football());
     }
 
     #[test]

@@ -270,6 +270,32 @@ jq -e 'length == 3 and .[0].value.mode == "qualifying" and .[1].value.mode == "f
 for tid in $(jq -r '.[].id' <<< "$batch_tasks"); do
     request -X DELETE "$base/api/tasks/$tid" >/dev/null
 done
+
+# A qualifying double and a single free bet can share an offer. Both the
+# search and the log must enforce the saved double, even on a forged request.
+acca_batch='{"book":"coral","title":"Weekend offer","qualifying_count":1,"qualifying_stake":10,"free_count":1,"free_stake":5,"qualifying_acca":{"legs":2,"max_gap":2.49,"min_combined":7.75,"verified_only":true},"plan":{"league":"soccer_epl"}}'
+test "$(status -d "$(jq '.free_acca = {legs:7}' <<< "$acca_batch")" "$base/api/tasks/batch")" = 400
+request "$base/api/tasks" | jq -e 'length == 0' >/dev/null
+mixed=$(request -d "$acca_batch" "$base/api/tasks/batch")
+jq -e '.[0].value.format == "accumulator" and .[1].value.format == "single"' <<< "$mixed" >/dev/null
+acca_scope=$(jq '.[0] | .value.acca + {task_id:.id,book:.value.book,stake:.value.stake}' <<< "$mixed")
+test "$(status -d "$acca_scope" "$base/api/matches")" = 400
+test "$(status -d "$(jq '.max_gap = null' <<< "$acca_scope")" "$base/api/accas")" = 400
+test "$(status -d "$(jq '.book = "other"' <<< "$acca_scope")" "$base/api/accas")" = 400
+test "$(status -d "$(jq '.stake = 1' <<< "$acca_scope")" "$base/api/accas")" = 400
+acca=$(request -d "$acca_scope" "$base/api/accas" | jq -e '.accas[0]')
+acca_log=$(jq --argjson scope "$acca_scope" '{id:"00000000000000000000000000000005",scope:$scope,legs:.legs,exchange:"smarkets"}' <<< "$acca")
+test "$(status -d "$(jq '.legs[0].back = 4' <<< "$acca_log")" "$base/api/bets/acca")" = 409
+request "$base/api/tasks" | jq -e 'length == 2' >/dev/null
+request -d "$acca_log" "$base/api/bets/acca" |
+    jq -e '.already_logged == false and .expected_pence == null and .auto_settled == false' >/dev/null
+request -d "$acca_log" "$base/api/bets/acca" | jq -e '.already_logged == true' >/dev/null
+request "$base/api/tasks" | jq -e 'length == 1 and .[0].value.mode == "freebet"' >/dev/null
+request "$base/api/ledger" | jq -e '(.open | length) == 1 and .open[0].value.acca.stake_pence == 1000
+    and .open[0].value.acca.back == 7.75 and (.open[0].value.acca.legs | length) == 2' >/dev/null
+request -X PUT -d '{"net":-0.50}' "$base/api/bets/00000000000000000000000000000005/settlement" >/dev/null
+request -X DELETE "$base/api/tasks/$(jq -r '.[1].id' <<< "$mixed")" >/dev/null
+
 club=$(request -d '{"book":"coral","title":"Coral Club","qualifying":2,"qualifying_stake":5,"free":1,"free_stake":5}' "$base/api/clubs")
 club_id=$(jq -er '.id' <<< "$club")
 request -X POST "$base/api/clubs/$club_id/run" | jq -e '.added == 3 and .already_queued == false' >/dev/null

@@ -102,7 +102,20 @@ impl Default for Placement {
     }
 }
 
+/// Resolve the singles scope for comparisons and paid refresh confirmation.
 fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
+    let (search, _) = search_for_format(app, db, input, tasks::Format::Single)?;
+    Ok(search)
+}
+
+/// Resolve one saved task and the search it permits in the current read transaction.
+/// Returns the original task alongside its scope for format-specific validation.
+fn search_for_format(
+    app: &App,
+    db: &Connection,
+    input: &Scope,
+    format: tasks::Format,
+) -> Result<(Search, Option<tasks::Details>)> {
     let settings = settings::read(db)?;
     let source = settings::source(app, db)?;
     let task = input
@@ -111,7 +124,7 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
         .map(|id| tasks::find(db, id))
         .transpose()?;
     if let Some(task) = &task {
-        validate_task_scope(db, task, input)?;
+        validate_task_scope(db, task, input, format)?;
     }
     let task_info = task.as_ref().map(|details| &details.task);
     let book_id = task_info
@@ -219,7 +232,7 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
     };
 
     let has_task_filters = task_info.is_some();
-    Ok(Search {
+    let resolved = Search {
         book_id: book_id.clone(),
         bookmaker: book.name,
         sport: sport_id,
@@ -242,11 +255,18 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
             apply_placement(task.plan.filters, preferred)
         }),
         hours,
-    })
+    };
+    Ok((resolved, task))
 }
 
-fn validate_task_scope(db: &Connection, task: &tasks::Details, input: &Scope) -> Result<()> {
-    task.require_single_in(db)?;
+/// Reject requests that would use another bet format, bookmaker or required league.
+fn validate_task_scope(
+    db: &Connection,
+    task: &tasks::Details,
+    input: &Scope,
+    format: tasks::Format,
+) -> Result<()> {
+    task.require_format_in(db, format)?;
     if !task.can_match_football() {
         return Err(Error::bad(
             "Use manual entry after checking the offer's market requirements.",

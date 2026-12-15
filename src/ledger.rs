@@ -6,6 +6,7 @@
 //!              profit using the user's configured strategy.
 //! ============================================================================
 
+pub mod accas;
 pub mod review;
 mod rounding;
 
@@ -117,7 +118,7 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     }
     let mut db = store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(logged) = previously_logged(&tx, &input, book)? {
+    if let Some(logged) = previously_logged(&tx, &input.id, input.task_id.as_deref(), book)? {
         return Ok(logged);
     }
     if !book.is_empty() {
@@ -175,9 +176,15 @@ fn record(store: &store::Store, input: Log) -> Result<Logged> {
     })
 }
 
-fn previously_logged(db: &Connection, input: &Log, book: &str) -> Result<Option<Logged>> {
-    if let Some(bet) = store::get::<Bet>(db, "bet", &input.id)? {
-        if bet.book != book || bet.task_id != input.task_id {
+/// Resolve retries before reading a to-do that a successful request already completed.
+fn previously_logged(
+    db: &Connection,
+    id: &str,
+    task_id: Option<&str>,
+    book: &str,
+) -> Result<Option<Logged>> {
+    if let Some(bet) = store::get::<Bet>(db, "bet", id)? {
+        if bet.book != book || bet.task_id.as_deref() != task_id {
             return Err(Error(
                 StatusCode::CONFLICT,
                 "That request ID is already used by another bet.",
@@ -191,7 +198,7 @@ fn previously_logged(db: &Connection, input: &Log, book: &str) -> Result<Option<
     }
     let compacted: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM compacted_bets WHERE id=?1)",
-        [&input.id],
+        [id],
         |row| row.get(0),
     )?;
     Ok(compacted.then_some(Logged {
@@ -271,6 +278,8 @@ mod tests {
             mode: Mode::Qualifying,
             stake: Some(10.0),
             format: Format::Single,
+            acca: None,
+            mixed_formats: false,
             note: String::new(),
             plan: Plan {
                 league: Some("soccer_epl".into()),

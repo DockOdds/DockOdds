@@ -13,7 +13,25 @@ use crate::football::league_name;
 use crate::{
     calculator::{Calculation, Prices, pence},
     server::{Error, Result},
+    settings::MAX_ODDS_BOUND,
 };
+
+const MIN_LEGS: usize = 2;
+const MAX_LEGS: usize = 6;
+const MIN_ODDS: f64 = 1.0;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AccaRules {
+    pub legs: usize,
+    #[serde(default = "minimum")]
+    pub min_leg: f64,
+    #[serde(default = "minimum")]
+    pub min_combined: f64,
+    pub max_leg_gap: Option<f64>,
+    pub max_gap: Option<f64>,
+    #[serde(default)]
+    pub verified_only: bool,
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Filters {
@@ -21,6 +39,46 @@ pub struct Filters {
     pub max_back: Option<f64>,
     pub max_liability: Option<f64>,
     pub min_liquidity: Option<f64>,
+}
+
+/// Default to the lowest permitted filter value for either back-odds minimum.
+fn minimum() -> f64 {
+    MIN_ODDS
+}
+
+impl AccaRules {
+    /// Validate both saved offer requirements and standalone search limits.
+    /// Returns HTTP 400 for unbounded leg counts, minimum odds or spreads.
+    pub fn validate(self) -> Result<()> {
+        if !(MIN_LEGS..=MAX_LEGS).contains(&self.legs) {
+            return Err(Error::bad("Choose between 2 and 6 legs."));
+        }
+        if !(MIN_ODDS..=MAX_ODDS_BOUND).contains(&self.min_leg)
+            || !(MIN_ODDS..=MAX_ODDS_BOUND).contains(&self.min_combined)
+        {
+            return Err(Error::bad("Minimum odds must be between 1 and 10,000."));
+        }
+        for gap in [self.max_leg_gap, self.max_gap].into_iter().flatten() {
+            if !(0.0..=MAX_ODDS_BOUND).contains(&gap) {
+                return Err(Error::bad("Maximum gaps must be between 0 and 10,000."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Allow a narrower search while keeping every saved accumulator requirement.
+    pub fn permits(self, requested: Self) -> bool {
+        self.legs == requested.legs
+            && requested.min_leg >= self.min_leg
+            && requested.min_combined >= self.min_combined
+            && self
+                .max_leg_gap
+                .is_none_or(|limit| requested.max_leg_gap.is_some_and(|gap| gap <= limit))
+            && self
+                .max_gap
+                .is_none_or(|limit| requested.max_gap.is_some_and(|gap| gap <= limit))
+            && (!self.verified_only || requested.verified_only)
+    }
 }
 
 impl Filters {
@@ -95,6 +153,36 @@ impl Plan {
 mod tests {
     use super::*;
     use crate::calculator::{Mode, calculate};
+
+    #[test]
+    fn saved_acca_rules_allow_only_tighter_filters() {
+        let rules = AccaRules {
+            legs: 3,
+            min_leg: 1.0,
+            min_combined: 4.0,
+            max_leg_gap: Some(0.05),
+            max_gap: Some(0.25),
+            verified_only: true,
+        };
+        assert!(rules.validate().is_ok());
+        assert!(rules.permits(AccaRules {
+            max_gap: Some(0.0),
+            ..rules
+        }));
+        assert!(!rules.permits(AccaRules { legs: 2, ..rules }));
+        assert!(!rules.permits(AccaRules {
+            min_combined: 3.0,
+            ..rules
+        }));
+        assert!(!rules.permits(AccaRules {
+            max_leg_gap: None,
+            ..rules
+        }));
+        assert!(!rules.permits(AccaRules {
+            verified_only: false,
+            ..rules
+        }));
+    }
 
     #[test]
     fn validates_filter_ranges_and_bounds() {

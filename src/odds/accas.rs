@@ -15,37 +15,33 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    calculator::pence,
     football,
     ledger::Fixture,
-    server::{Error, Result, Shared},
-    settings::{MAX_MAX_MATCHES, MAX_ODDS_BOUND, MIN_MAX_MATCHES},
+    server::{App, Error, Result, Shared},
+    settings::{Exchange, MAX_MAX_MATCHES, MIN_MAX_MATCHES, valid_stake},
+    tasks::{AccaRules, Details, Format, Task},
 };
 
-use super::{Scope, Search, cache, rank, search};
+use super::{Scope, Search, cache, rank, search_for_format};
 use combinations::Acca;
 
-const MIN_LEGS: usize = 2;
-const MAX_LEGS: usize = 6;
 const MAX_QUOTES: usize = 1_024;
 const MAX_BOOK_ID: usize = 100;
-const MIN_ODDS: f64 = 1.0;
+const MAX_TASK_ID: usize = 128;
+const MAX_FIXTURE_ID: usize = 128;
+const MAX_SELECTION_BYTES: usize = 512;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    book: String,
+    pub(crate) book: String,
+    pub(crate) task_id: Option<String>,
     sport: Option<String>,
     league: Option<String>,
     stake: Option<f64>,
-    legs: usize,
-    #[serde(default = "minimum")]
-    min_leg: f64,
-    #[serde(default = "minimum")]
-    min_combined: f64,
-    max_leg_gap: Option<f64>,
-    max_gap: Option<f64>,
-    #[serde(default)]
-    verified_only: bool,
+    #[serde(flatten)]
+    rules: AccaRules,
 }
 
 #[derive(Serialize)]
@@ -53,6 +49,23 @@ pub struct Board {
     accas: Vec<Acca>,
     fixtures: usize,
     limited: bool,
+    mapped_exchange: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Pick {
+    fixture: Fixture,
+    selection: String,
+    back: f64,
+    lay: f64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RecordedAcca {
+    #[serde(flatten)]
+    comparison: Acca,
+    stake_pence: i64,
+    stake_returned: bool,
     mapped_exchange: Option<&'static str>,
 }
 
@@ -70,7 +83,7 @@ struct Leg {
     mapped_from: Option<String>,
 }
 
-/// Compare saved odds for a standalone accumulator search.
+/// Compare saved odds for a standalone or to-do accumulator search.
 ///
 /// Returns ranked comparisons or a validation, storage or worker error.
 /// A product of single lay prices is never sent to the singles calculator.
@@ -79,16 +92,8 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
     tokio::task::spawn_blocking(move || {
         let mut db = app.store.open()?;
         let tx = db.transaction()?;
-        let mut scope = search(&app, &tx, &input.scope())?;
-        if scope.targets.is_empty() {
-            return Err(Error::bad(
-                "No linked feed for this bookmaker and exchange in this search.",
-            ));
-        }
-        // Accas have their own odds range. Keep the saved liability and depth checks.
-        scope.filters.min_back = Some(input.min_leg);
-        scope.filters.max_back = None;
-        let (quotes, capped) = load_quotes(&tx, &scope, &input)?;
+        let (scope, _) = input.resolve(&app, &tx)?;
+        let (quotes, capped) = load_quotes(&tx, &scope, &input.rules)?;
         drop(tx);
 
         let fixtures = quotes
@@ -100,7 +105,7 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
             .settings
             .max_matches
             .clamp(MIN_MAX_MATCHES, MAX_MAX_MATCHES);
-        let (accas, limited) = combinations::closest(quotes, &input, usize::from(limit));
+        let (accas, limited) = combinations::closest(quotes, &input.rules, usize::from(limit));
         Ok(Json(Board {
             accas,
             fixtures,
@@ -112,15 +117,52 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
     .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Acca search failed."))?
 }
 
-/// Supply the inclusive lower filter bound when omitted from a request.
-fn minimum() -> f64 {
-    MIN_ODDS
-}
-
 impl Request {
+    /// Rebuild just the selected combination in the ledger's write transaction.
+    /// Reject changed prices, missing depth where required and expired or repeated legs.
+    pub(crate) fn recheck(
+        &self,
+        app: &App,
+        db: &Connection,
+        exchange: Exchange,
+        picks: &[Pick],
+    ) -> Result<(Task, RecordedAcca)> {
+        if picks.len() != self.rules.legs || self.stake.is_none() {
+            return Err(Error::bad("Check the acca stake and number of legs."));
+        }
+        let (scope, details) = self.resolve(app, db)?;
+        let task = details
+            .ok_or_else(|| Error::bad("Open an acca to-do first."))?
+            .task;
+        if exchange != scope.settings.exchange {
+            return Err(Error::bad("The exchange changed. Search saved odds again."));
+        }
+        let (mut quotes, _) = load_quotes(db, &scope, &self.rules)?;
+        quotes.retain(|quote| picks.iter().any(|pick| pick.matches(quote)));
+        let (mut matches, _) = combinations::closest(quotes, &self.rules, 1);
+        let comparison = matches.pop().ok_or(Error(
+            StatusCode::CONFLICT,
+            "These legs or prices are no longer available. Search saved odds again.",
+        ))?;
+        let recorded = RecordedAcca {
+            comparison,
+            stake_pence: pence(scope.stake),
+            stake_returned: scope.stake_returned,
+            mapped_exchange: scope.mapped_exchange,
+        };
+        Ok((task, recorded))
+    }
+
     /// Reject invalid identifiers, leg counts and price limits before opening the cache.
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if self.stake.is_some_and(|stake| !valid_stake(stake)) {
+            return Err(Error::bad("Enter a positive stake up to £10,000."));
+        }
         if !(1..=MAX_BOOK_ID).contains(&self.book.len())
+            || self
+                .task_id
+                .as_ref()
+                .is_some_and(|id| !(1..=MAX_TASK_ID).contains(&id.len()))
             || self
                 .sport
                 .as_deref()
@@ -132,40 +174,69 @@ impl Request {
         {
             return Err(Error::bad("Choose a valid bookmaker, sport and league."));
         }
-        if !(MIN_LEGS..=MAX_LEGS).contains(&self.legs) {
-            return Err(Error::bad("Choose between 2 and 6 legs."));
-        }
-        if !(MIN_ODDS..=MAX_ODDS_BOUND).contains(&self.min_leg)
-            || !(MIN_ODDS..=MAX_ODDS_BOUND).contains(&self.min_combined)
-        {
-            return Err(Error::bad("Minimum odds must be between 1 and 10,000."));
-        }
-        for gap in [self.max_leg_gap, self.max_gap].into_iter().flatten() {
-            if !(0.0..=MAX_ODDS_BOUND).contains(&gap) {
-                return Err(Error::bad("Maximum gaps must be between 0 and 10,000."));
-            }
-        }
-        Ok(())
+        self.rules.validate()
     }
 
-    /// Use the saved search window and qualifying stake for individual depth checks.
-    fn scope(&self) -> Scope {
-        Scope {
+    /// Apply the saved bet type, stake, league, deadline and offer filters to every leg.
+    /// Reject weakened acca limits before looking up any selections.
+    fn resolve(&self, app: &App, db: &Connection) -> Result<(Search, Option<Details>)> {
+        let input = Scope {
             book: Some(self.book.clone()),
             sport: self.sport.clone(),
             league: self.league.clone(),
             next_3_days: true,
-            task_id: None,
+            task_id: self.task_id.clone(),
             stake: self.stake,
             mode: None,
             stake_returned: false,
+        };
+        let (mut scope, details) = search_for_format(app, db, &input, Format::Accumulator)?;
+        if scope.targets.is_empty() {
+            return Err(Error::bad(
+                "No linked feed for this bookmaker and exchange in this search.",
+            ));
         }
+        // Accas use their own odds bounds, retaining saved depth and liability checks.
+        scope.filters.min_back = Some(self.rules.min_leg);
+        scope.filters.max_back = None;
+        if let Some(task) = details.as_ref().map(|details| &details.task) {
+            if task.acca.is_some_and(|rules| !rules.permits(self.rules))
+                || self
+                    .stake
+                    .is_some_and(|stake| pence(stake) != pence(scope.stake))
+            {
+                return Err(Error::bad(
+                    "Keep the stake and acca requirements from the to-do.",
+                ));
+            }
+            let offer = task.plan.filters;
+            scope.filters.min_back =
+                Some(self.rules.min_leg.max(offer.min_back.unwrap_or_default()));
+            scope.filters.max_back = offer.max_back;
+        }
+        Ok((scope, details))
+    }
+}
+
+impl Pick {
+    /// Compare submitted identifiers and prices with a fresh, eligible cached quote.
+    /// Event names, feed mappings and reported liquidity always come from SQLite.
+    fn matches(&self, quote: &Leg) -> bool {
+        self.fixture.id.len() <= MAX_FIXTURE_ID
+            && self.selection.len() <= MAX_SELECTION_BYTES
+            && football::valid_key(&self.fixture.league)
+            && self.fixture.id == quote.fixture.id
+            && self.fixture.league == quote.fixture.league
+            && self.fixture.starts_at == quote.fixture.starts_at
+            && self.selection == quote.selection
+            && self.back == quote.back
+            && self.lay == quote.lay
     }
 }
 
 /// Collect distinct fresh selections from the chosen feeds, reporting any input cap.
 /// Missing prices indicate expired or unverified quotes in the shared singles matcher.
-fn load_quotes(db: &Connection, scope: &Search, input: &Request) -> Result<(Vec<Leg>, bool)> {
+fn load_quotes(db: &Connection, scope: &Search, input: &AccaRules) -> Result<(Vec<Leg>, bool)> {
     let now = Utc::now();
     let mut quotes = Vec::new();
     let mut seen = HashSet::new();

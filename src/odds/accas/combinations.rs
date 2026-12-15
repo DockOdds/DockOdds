@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use super::{Leg, Request, gap};
+use super::{AccaRules, Leg, gap};
 
 const MAX_VISITS: usize = 5_000_000;
 
@@ -25,7 +25,7 @@ pub(super) struct Acca {
 }
 
 struct Finder<'a> {
-    input: &'a Request,
+    input: &'a AccaRules,
     limit: usize,
     visits_left: usize,
     monotone: bool,
@@ -34,7 +34,7 @@ struct Finder<'a> {
 
 /// Compare eligible quotes up to the configured result limit.
 /// Returns the closest combinations and whether the search ended early.
-pub(super) fn closest(mut quotes: Vec<Leg>, input: &Request, limit: usize) -> (Vec<Acca>, bool) {
+pub(super) fn closest(mut quotes: Vec<Leg>, input: &AccaRules, limit: usize) -> (Vec<Acca>, bool) {
     quotes.sort_by(|a, b| {
         gap(a.back, a.lay)
             .total_cmp(&gap(b.back, b.lay))
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn crossed_prices_can_cancel_a_spread_outside_the_singles_cutoff() {
         let request = serde_json::from_value(json!({
-            "book": "coral", "legs": 2, "max_gap": 0.0, "min_combined": 6.0
+            "legs": 2, "max_gap": 0.0, "min_combined": 6.0
         }))
         .unwrap();
         let quotes = vec![
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn never_combine_two_outcomes_of_one_fixture_or_mix_feeds() {
-        let request = serde_json::from_value(json!({"book": "coral", "legs": 2})).unwrap();
+        let request = serde_json::from_value(json!({"legs": 2})).unwrap();
         let mut away = leg("a", 2.0, 2.0);
         away.selection = "Away".into();
         let mut mapped = leg("b", 2.0, 2.0);
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn rank_complete_products_before_limiting_and_prefer_known_depth_on_ties() {
-        let request = serde_json::from_value(json!({"book": "coral", "legs": 2})).unwrap();
+        let request = serde_json::from_value(json!({"legs": 2})).unwrap();
         let mut unknown = leg("a", 8.0, 8.0);
         unknown.available = None;
         let quotes = vec![

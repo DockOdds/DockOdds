@@ -307,6 +307,8 @@ pub struct FreeBetRecord {
     pub min_odds: Option<f64>,
     pub max_odds: Option<f64>,
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acca: Option<tasks::AccaRules>,
 }
 
 /// Response body returned by `POST /api/v1/free-bets`.
@@ -419,6 +421,7 @@ fn to_record(id: String, book_name: String, task: &Task) -> FreeBetRecord {
         min_odds: task.plan.filters.min_back,
         max_odds: task.plan.filters.max_back,
         note: task.note.clone(),
+        acca: task.acca,
     }
 }
 
@@ -495,6 +498,8 @@ pub async fn submit_free_bets(
             mode: Mode::Freebet,
             stake: Some(input.stake),
             format: Format::Single,
+            acca: None,
+            mixed_formats: false,
             note: input.note.clone(),
             plan: plan.clone(),
             club_id: None,

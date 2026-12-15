@@ -95,6 +95,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
         .route("/api/bets", get(ledger::list).post(ledger::log))
+        .route("/api/bets/acca", post(ledger::accas::log))
         .route("/api/ledger", get(ledger::review::report))
         .route("/api/bets/{id}/settlement", put(ledger::review::settle))
         .route(

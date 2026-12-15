@@ -1,8 +1,8 @@
-import { accaRequest, clearAccas, showAccas } from "./accas.js";
+import { accaRequest, clearAccas, setAccaRules, showAccas } from "./accas.js";
 import { setupCalculator } from "./calculator.js";
 import {
   $, amountClass, api, badge, bookName, button, dateTime, element, exchangeName,
-  goodBookOptions, money, notice, number, options, providerName, run, setCountBadge,
+  goodBookOptions, modeName, money, notice, number, options, providerName, run, setCountBadge,
   signedMoney, submit,
 } from "./ui.js";
 
@@ -168,7 +168,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
     $("search-kind").hidden = Boolean(task);
-    setSearchKind(false);
+    setAccaRules(value?.acca);
+    setSearchKind(value?.format === "accumulator");
   }
 
   function setSearchKind(accas) {
@@ -178,7 +179,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("saved-title").textContent = accas ? "Acca search" : "Saved matches";
     $("match-mode-label").hidden = accas;
     $("acca-legs-label").hidden = !accas;
-    $("match-stake-label").textContent = accas ? "Stake per leg (£)" : "Stake (£)";
+    $("match-stake-label").textContent = accas ? "Acca stake (£)" : "Stake (£)";
     $("acca-filters").hidden = !accas;
     $("acca-filters").disabled = !accas;
     $("compare").textContent = accas ? "Find accas" : "Search matches";
@@ -224,10 +225,22 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const started = ++version;
     clearAccas();
     notice("match-status", "Comparing saved odds…", "info");
-    const data = await api("/api/accas", "POST", accaRequest(scope()));
+    const request = accaRequest(scope());
+    const exchange = workspace.settings.value.exchange;
+    const data = await api("/api/accas", "POST", request);
     if (started !== version) return;
     notice("match-status");
-    showAccas(data, leagueLabel);
+    const log = request.task_id ? async (acca, id) => {
+      if (started !== version) return;
+      const book = bookName(workspace, request.book);
+      const message = "Log this " + money(request.stake) + " acca at " + book
+        + " and complete the to-do? Confirm you placed these legs at the shown back prices"
+        + " and checked lay liquidity. Enter the actual result later in Bet log.";
+      if (!window.confirm(message)) return;
+      await api("/api/bets/acca", "POST", { id, scope: request, exchange, legs: acca.legs });
+      await onLogged({ fromCalculator: true, hadTask: true, message: "Acca logged and to-do completed." });
+    } : null;
+    showAccas(data, leagueLabel, log);
   }
 
   async function compare(pick = null) {
@@ -504,6 +517,10 @@ function matchKey(match) {
 function taskTerms(task) {
   if (!task) return "";
   return [
+    task.format === "accumulator" && [
+      modeName(task.mode) + " acca",
+      task.mode === "freebet" && task.plan.free_stake_returned && "Stake returned",
+    ].filter(Boolean).join(" · "),
     task.plan.due && "Due " + task.plan.due,
     task.note,
     task.offer?.title,

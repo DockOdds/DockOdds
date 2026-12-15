@@ -1,9 +1,12 @@
+import { accaRules } from "./accas.js";
 import {
   $, api, badge, bookName, button, dueBadge, element, goodBookOptions, modeName, money,
   notice, number, options, run, setCountBadge, submit,
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
+  setupFormat("task-qual");
+  setupFormat("task-free");
   $("task-qual-count").addEventListener("change", syncBetGroups);
   $("task-free-count").addEventListener("change", syncBetGroups);
   $("task-qual-stake").addEventListener("input", () => syncStakePresets("task-qual-stake", "task-qual-presets"));
@@ -52,7 +55,8 @@ export function setupTasks({ open, reload }) {
 
 function taskRow(row, workspace, open, reload) {
   const task = row.value;
-  const openable = task.format === "single" && task.mode !== "manual";
+  const acca = task.format === "accumulator";
+  const openable = (task.format === "single" || acca) && task.mode !== "manual";
   const detail = element("div");
   const due = [task.plan.due, task.offer?.expiry].filter(Boolean).sort()[0];
   const summary = [bookName(workspace, task.book), task.stake && money(task.stake)].filter(Boolean);
@@ -60,6 +64,12 @@ function taskRow(row, workspace, open, reload) {
 
   const badges = element("div", null, "badge-row");
   badges.append(badge(modeName(task.mode), task.mode === "freebet" ? "accent" : "neutral"));
+  if (acca) {
+    const rules = task.acca;
+    badges.append(badge(rules ? rules.legs + "-leg acca" : "Acca", "accent"));
+    if (rules?.min_combined > 1) badges.append(badge("Combined ≥ " + rules.min_combined));
+    if (rules?.max_gap != null) badges.append(badge("Gap ≤ " + rules.max_gap));
+  }
   if (task.mode === "freebet" && task.plan.free_stake_returned) {
     badges.append(badge("Stake returned", "accent"));
   }
@@ -78,7 +88,7 @@ function taskRow(row, workspace, open, reload) {
   }
 
   const actions = element("div", null, "actions row-actions");
-  if (openable) actions.append(button("Open", () => open(row), "primary small"));
+  if (openable) actions.append(button(acca ? "Open acca" : "Open", () => open(row), "primary small"));
   const remove = button("Remove", () => run(remove, "task-status", async () => {
     if (!window.confirm("Remove this to-do?")) return;
     await api("/api/tasks/" + encodeURIComponent(row.id), "DELETE");
@@ -116,12 +126,40 @@ function syncStakePresets(inputId, groupId) {
   }
 }
 
+// Clone the matcher controls before any to-do locks them to its saved values.
+function setupFormat(group) {
+  const selector = $(group + "-format");
+  const fields = selector.closest(".fields");
+  const legs = $("acca-legs-label").cloneNode(true);
+  const filters = $("acca-filters").cloneNode(true);
+  for (const container of [legs, filters]) {
+    container.id = group + "-" + container.id;
+    for (const field of container.querySelectorAll("[id]")) field.id = group + "-" + field.id;
+  }
+  fields.append(legs);
+  $(group + "-presets").after(filters);
+  selector.addEventListener("change", syncBetGroups);
+}
+
+function syncFormat(group, count) {
+  const selector = $(group + "-format");
+  selector.disabled = count === 0;
+  const active = count > 0 && selector.value === "accumulator";
+  $(group + "-acca-legs-label").hidden = !active;
+  $(group + "-acca-filters").hidden = !active;
+  $(group + "-acca-filters").disabled = !active;
+  return active;
+}
+
 function syncBetGroups() {
   const qual = Number($("task-qual-count").value) || 0;
   const free = Number($("task-free-count").value) || 0;
   $("task-qual-stake").disabled = qual === 0;
   $("task-free-stake").disabled = free === 0;
   $("task-returned-label").hidden = free === 0;
+  const qualifyingAcca = syncFormat("task-qual", qual);
+  const freeAcca = syncFormat("task-free", free);
+  $("task-acca-terms").hidden = !qualifyingAcca && !freeAcca;
   syncStakePresets("task-qual-stake", "task-qual-presets");
   syncStakePresets("task-free-stake", "task-free-presets");
 
@@ -146,8 +184,10 @@ function taskBatchInput() {
     note: $("task-note").value,
     qualifying_count,
     qualifying_stake: qualifying_count > 0 ? number("task-qual-stake") : null,
+    qualifying_acca: $("task-qual-acca-filters").disabled ? null : accaRules("task-qual-"),
     free_count,
     free_stake: free_count > 0 ? number("task-free-stake") : null,
+    free_acca: $("task-free-acca-filters").disabled ? null : accaRules("task-free-"),
     plan: {
       league: $("task-league").value || null,
       due: $("task-due").value || null,

@@ -87,6 +87,12 @@ Results start with the smallest combined gap. Set a maximum gap per leg to exclu
 
 Large searches show a partial-results notice if they reach 1,024 eligible selections or five million search steps. Narrow the league or per-leg filters to search fewer combinations.
 
+### Acca to-dos
+
+Under **To-dos → Add a to-do**, choose **Single** or **Acca** separately for qualifying bets and free bets. The count is the number of bets to place. For one treble, choose one bet and three legs. Set the odds and gap limits for each acca type. Shared offer requirements apply to each leg.
+
+**Open acca** restores the bookmaker, stake, leg count and filters. You can tighten the search within the saved limits. After placing a combination, choose **Log acca and complete to-do** on that result. DockOdds rechecks the saved prices and records all the legs as one open bet. Use **Bet log → Settle** to enter the actual net result, even when automatic profit logging is enabled for singles.
+
 ### Tips for cleaner matches & lower API usage
 
 1. **Fetch one league at a time when refreshing:** Picking a specific league (e.g. *Premier League*) uses **1 credit**, whereas *All Football* uses 1 credit per enabled league. Disable leagues you don't bet on in **Settings → Sports**.

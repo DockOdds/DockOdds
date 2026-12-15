@@ -1,5 +1,5 @@
 import {
-  $, amountClass, api, button, copyText, element, exchangeName, money, notice, number, run,
+  $, amountClass, api, button, copyText, element, exchangeName, money, newRequestId, notice, number, run,
   signedMoney,
 } from "./ui.js";
 
@@ -334,8 +334,4 @@ function showCalculation(result, logging) {
   }
 
   box.replaceChildren(hero, outcomes, meta);
-}
-
-function newRequestId() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }

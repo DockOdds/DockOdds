@@ -251,7 +251,7 @@
                 <button type="button" class="chip" data-stake="50">£50</button>
               </div>
               <label class="check" id="match-returned-label" hidden><input id="match-returned" type="checkbox"> Free bet stake returned</label>
-              <fieldset id="acca-filters" hidden disabled>
+              <fieldset id="acca-filters" class="acca-filters" hidden disabled>
                 <legend>Odds filters</legend>
                 <div class="fields">
                   <label>Min back per leg
@@ -268,7 +268,7 @@
                   </label>
                 </div>
                 <label class="check"><input type="checkbox" id="acca-verified"> Only legs with confirmed liquidity</label>
-                <small>The stake checks lay liquidity for each leg as a single.</small>
+                <small>DockOdds checks each leg’s lay liquidity using the full stake as a single.</small>
               </fieldset>
               <div class="actions">
                 <button class="primary" id="compare">Search matches</button>
@@ -371,6 +371,14 @@
                   </label>
                   <label>Qualifying stake (£) <input id="task-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
                 </div>
+                <div class="fields">
+                  <label>Qualifying format
+                    <select id="task-qual-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
                 <div class="presets" id="task-qual-presets" role="group" aria-label="Quick qualifying stake amounts">
                   <span class="presets-label">Quick stake</span>
                   <button type="button" class="chip" data-stake="5">£5</button>
@@ -399,6 +407,14 @@
                   </label>
                   <label>Free bet stake (£) <input id="task-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
                 </div>
+                <div class="fields">
+                  <label>Free bet format
+                    <select id="task-free-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
                 <div class="presets" id="task-free-presets" role="group" aria-label="Quick free bet stake amounts">
                   <span class="presets-label">Quick stake</span>
                   <button type="button" class="chip" data-stake="5">£5</button>
@@ -415,6 +431,7 @@
               </div>
               <details>
                 <summary>Offer requirements</summary>
+                <small id="task-acca-terms" hidden>These limits apply to all singles and each individual acca leg.</small>
                 <div class="fields">
                   <label>Minimum back odds <input id="min-back" type="number" min="1.01" max="10000" step="any"></label>
                   <label>Maximum back odds <input id="max-back" type="number" min="1.01" max="10000" step="any"></label>

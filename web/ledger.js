@@ -1,3 +1,4 @@
+import { appendLegs } from "./accas.js";
 import {
   $, accountName, amountClass, api, badge, bookName, button, dateTime, element, modeName,
   money, notice, number, run, setCountBadge, signedMoney, submit,
@@ -55,6 +56,17 @@ export function setupLedger(workspace) {
       badges.append(badge(money(value.prices.stake) + " @ " + value.prices.back + " / " + value.prices.lay, "neutral"));
     }
     detail.append(badges);
+    if (value.acca?.legs?.length) {
+      const acca = value.acca;
+      const back = Number(acca.back.toFixed(6));
+      badges.append(badge(money(acca.stake_pence / 100) + " @ " + back));
+      if (acca.stake_returned) badges.append(badge("Stake returned", "accent"));
+      const legs = element("details", null, "logged-acca");
+      legs.append(element("summary", "View legs"));
+      const leagues = new Map(workspace().settings.leagues);
+      appendLegs(legs, acca, key => leagues.get(key) ?? key);
+      detail.append(legs);
+    }
 
     const item = element("li", null, "row");
     item.append(detail);

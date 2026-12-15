@@ -1,20 +1,40 @@
-import { $, badge, dateTime, element, money, notice, number, setCountBadge } from "./ui.js";
+import { $, badge, button, dateTime, element, money, newRequestId, notice, number, run, setCountBadge } from "./ui.js";
 
 const odds = new Intl.NumberFormat("en-GB", {
   minimumFractionDigits: 2, maximumFractionDigits: 6,
 });
 
-// Accas share the saved search scope but have independent odds limits.
-export function accaRequest({ book, sport, league, stake }) {
+// Reuse the same inputs and bounds for the search and each type of to-do.
+export function accaRules(prefix = "") {
   return {
-    book, sport, league, stake,
-    legs: Number($("acca-legs").value),
-    min_leg: number("acca-min-leg"),
-    min_combined: number("acca-min-combined"),
-    max_leg_gap: number("acca-leg-gap"),
-    max_gap: number("acca-gap"),
-    verified_only: $("acca-verified").checked,
+    legs: Number($(prefix + "acca-legs").value),
+    min_leg: number(prefix + "acca-min-leg"),
+    min_combined: number(prefix + "acca-min-combined"),
+    max_leg_gap: number(prefix + "acca-leg-gap"),
+    max_gap: number(prefix + "acca-gap"),
+    verified_only: $(prefix + "acca-verified").checked,
   };
+}
+
+// Task limits can be tightened during a search. Restore all bounds on close.
+export function setAccaRules(rules) {
+  $("acca-legs").value = String(rules?.legs ?? 3);
+  $("acca-legs").disabled = Boolean(rules);
+  for (const [id, value] of [["acca-min-leg", rules?.min_leg], ["acca-min-combined", rules?.min_combined]]) {
+    $(id).min = value ?? 1;
+    $(id).value = value ?? "1.0";
+  }
+  for (const [id, value] of [["acca-leg-gap", rules?.max_leg_gap], ["acca-gap", rules?.max_gap]]) {
+    $(id).max = value ?? 10000;
+    $(id).value = value ?? "";
+    $(id).required = value != null;
+  }
+  $("acca-verified").checked = Boolean(rules?.verified_only);
+  $("acca-verified").disabled = Boolean(rules?.verified_only);
+}
+
+export function accaRequest({ book, sport, league, stake, task_id }) {
+  return { book, sport, league, stake, task_id, ...accaRules() };
 }
 
 export function clearAccas() {
@@ -23,7 +43,7 @@ export function clearAccas() {
   notice("acca-status");
 }
 
-export function showAccas(board, leagueLabel) {
+export function showAccas(board, leagueLabel, log) {
   const { accas, fixtures, limited, mapped_exchange } = board;
   const messages = [fixtures + (fixtures === 1 ? " eligible fixture." : " eligible fixtures.")];
   if (mapped_exchange) messages.push("Lay prices from " + mapped_exchange + ".");
@@ -35,10 +55,10 @@ export function showAccas(board, leagueLabel) {
   }
   setCountBadge("acca-count", accas.length);
   notice("acca-status", messages.join(" "), "info");
-  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0)));
+  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0, log)));
 }
 
-function accaRow(acca, leagueLabel, open) {
+function accaRow(acca, leagueLabel, open, log) {
   const row = element("li");
   const details = element("details");
   details.open = open;
@@ -53,6 +73,18 @@ function accaRow(acca, leagueLabel, open) {
   if (acca.mapped_from) summary.append(badge("Back prices from " + acca.mapped_from, "warn"));
   if (acca.legs.some(leg => leg.available == null)) summary.append(badge("Check liquidity", "warn"));
   details.append(summary);
+  appendLegs(details, acca, leagueLabel);
+  if (log) {
+    const id = newRequestId();
+    const save = button("Log acca and complete to-do", () =>
+      run(save, "acca-status", () => log(acca, id)), "primary full-width");
+    details.append(save);
+  }
+  row.append(details);
+  return row;
+}
+
+export function appendLegs(details, acca, leagueLabel) {
   for (const leg of acca.legs) {
     const item = element("div", null, "acca-leg");
     const info = element("div");
@@ -69,6 +101,4 @@ function accaRow(acca, leagueLabel, open) {
     item.append(info, quotes);
     details.append(item);
   }
-  row.append(details);
-  return row;
 }

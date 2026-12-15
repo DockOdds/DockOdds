@@ -414,6 +414,7 @@ impl ManualSummary {
         let has_acca = bet
             .details
             .get("acca_legs")
+            .or_else(|| bet.details.get("acca")?.get("legs"))
             .and_then(serde_json::Value::as_array)
             .is_some_and(|legs| !legs.is_empty());
         if bet.mode != Mode::Manual && (bet.fixture.is_some() || has_acca) {

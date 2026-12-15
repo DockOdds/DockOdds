@@ -102,6 +102,7 @@ pub fn routes(app: Shared) -> Router {
             put(ledger::review::withdraw),
         )
         .route("/api/matches", post(odds::list))
+        .route("/api/accas", post(odds::accas::list))
         .route("/api/matches/select", post(odds::select))
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
@@ -893,6 +894,29 @@ mod tests {
             .collect();
         fb_ids.sort();
         assert_eq!(fb_ids, vec!["champ-soon", "epl-soon", "epl-week"]);
+
+        // Only the cross-league treble fits the window. Its exact decimal
+        // gap is 3.1^3 - 3^3, even though binary floating point drifts above it.
+        let acca_search = |max_gap: f64| {
+            client
+                .post(format!("{}/api/accas", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({
+                    "book": "coral", "sport": "football", "legs": 3,
+                    "min_combined": 27.0, "max_gap": max_gap, "max_leg_gap": 0.1
+                }))
+        };
+        let board: Value = acca_search(2.791).send().await.unwrap().json().await.unwrap();
+        assert_eq!(board["fixtures"], 3);
+        assert_eq!(board["accas"].as_array().unwrap().len(), 1);
+        let treble = &board["accas"][0];
+        assert_eq!(treble["back"], 27.0);
+        assert_eq!(treble["gap"], 2.791);
+        assert_eq!(treble["legs"][1]["fixture"]["id"], "champ-soon");
+        let tighter: Value = acca_search(2.79).send().await.unwrap().json().await.unwrap();
+        assert_eq!(tighter["accas"], json!([]));
+        assert_eq!(acca_search(-1.0).send().await.unwrap().status(), StatusCode::BAD_REQUEST);
 
         let nba_week: Value = client
             .post(format!("{}/api/matches", server.base))

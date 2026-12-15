@@ -6,6 +6,7 @@
 //!              selected matches with direct Smarkets event links.
 //! ============================================================================
 
+pub mod accas;
 pub mod availability;
 pub mod cache;
 pub mod links;
@@ -54,6 +55,7 @@ pub struct Scope {
 pub(crate) struct FeedTarget {
     pub league: String,
     pub feed: Feed,
+    pub mapped_from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,11 +198,12 @@ fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
                 Feed::resolve(db, source, league, book_id, &book, exchange)?
             {
                 if mapped_from.is_none() {
-                    mapped_from = mapped;
+                    mapped_from = mapped.clone();
                 }
                 targets.push(FeedTarget {
                     league: league.clone(),
                     feed,
+                    mapped_from: mapped,
                 });
             }
         }
@@ -367,6 +370,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
                 ref_targets.push(FeedTarget {
                     league: league.clone(),
                     feed,
+                    mapped_from: Some(ref_book.name.clone()),
                 });
             }
         }

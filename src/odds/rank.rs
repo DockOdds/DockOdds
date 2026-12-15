@@ -51,15 +51,25 @@ pub fn rank_for_league(
     feed: &Feed,
     now: DateTime<Utc>,
 ) -> Vec<Match> {
-    let mut matches: Vec<_> = saved
+    let mut matches: Vec<_> = candidates(saved, search, league, feed, now).collect();
+    sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
+    matches
+}
+
+/// Yield eligible quotes before the singles result limit so accas can use every fixture.
+pub(super) fn candidates<'a>(
+    saved: &'a Saved,
+    search: &'a Search,
+    league: &'a str,
+    feed: &'a Feed,
+    now: DateTime<Utc>,
+) -> impl Iterator<Item = Match> + 'a {
+    saved
         .snapshot
         .events
         .iter()
-        .filter(|event| eligible(event, search, now))
-        .flat_map(|event| matches_for_event(event, league, feed, search, saved, now))
-        .collect();
-    sort_and_limit(&mut matches, usize::from(search.settings.max_matches));
-    matches
+        .filter(move |event| eligible(event, search, now))
+        .flat_map(move |event| matches_for_event(event, league, feed, search, saved, now))
 }
 
 /// Returns `true` when the match carries live, unexpired quotes (with or without reported depth).
@@ -291,6 +301,7 @@ mod tests {
             targets: vec![super::super::FeedTarget {
                 league: "soccer_epl".into(),
                 feed: sample_feed(),
+                mapped_from: None,
             }],
             mapped_from: None,
             reference_book: None,

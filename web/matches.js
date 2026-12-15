@@ -1,3 +1,4 @@
+import { accaRequest, clearAccas, showAccas } from "./accas.js";
 import { setupCalculator } from "./calculator.js";
 import {
   $, amountClass, api, badge, bookName, button, dateTime, element, exchangeName,
@@ -20,6 +21,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   let lastProvider = null;
   let selectedKey = "";
   let currentMatches = [];
+  let accaMode = false;
   const calculator = setupCalculator({
     scope,
     settings: () => workspace.settings.value,
@@ -127,7 +129,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       const nextSport = sportChoices.some(([id]) => id === prevSport) ? prevSport : defaultSportId();
       options("match-sport", sportChoices, "Choose sport", nextSport);
       fillLeaguesForSport(nextSport, prevLeague);
-      calculator.recalculate();
+      if (accaMode) clearMatches();
+      else calculator.recalculate();
     }
   }
 
@@ -164,6 +167,25 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("open-task-title").textContent = value?.title ?? "";
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
+    $("search-kind").hidden = Boolean(task);
+    setSearchKind(false);
+  }
+
+  function setSearchKind(accas) {
+    accaMode = accas;
+    $("search-singles").setAttribute("aria-pressed", String(!accas));
+    $("search-accas").setAttribute("aria-pressed", String(accas));
+    $("saved-title").textContent = accas ? "Acca search" : "Saved matches";
+    $("match-mode-label").hidden = accas;
+    $("acca-legs-label").hidden = !accas;
+    $("match-stake-label").textContent = accas ? "Stake per leg (£)" : "Stake (£)";
+    $("acca-filters").hidden = !accas;
+    $("acca-filters").disabled = !accas;
+    $("compare").textContent = accas ? "Find accas" : "Search matches";
+    $("refresh").hidden = accas;
+    $("single-calculator").hidden = accas;
+    $("acca-panel").hidden = !accas;
+    $("search-columns").classList.toggle("acca-columns", accas);
     clearMatches({ resetCalculator: true });
   }
 
@@ -189,12 +211,23 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     selectedKey = "";
     currentMatches = [];
     setCountBadge("match-count", 0);
-    $("match-returned-label").hidden = $("match-mode").value !== "freebet";
+    $("match-returned-label").hidden = accaMode || $("match-mode").value !== "freebet";
+    clearAccas();
     $("match-list").replaceChildren();
     if (resetCalculator) calculator.reset();
     else calculator.recalculate();
     hideSimilar();
     notice("match-status");
+  }
+
+  async function compareAccas() {
+    const started = ++version;
+    clearAccas();
+    notice("match-status", "Comparing saved odds…", "info");
+    const data = await api("/api/accas", "POST", accaRequest(scope()));
+    if (started !== version) return;
+    notice("match-status");
+    showAccas(data, leagueLabel);
   }
 
   async function compare(pick = null) {
@@ -400,7 +433,13 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     syncStakePresets();
     clearMatches();
   });
-  submit("scope-form", "match-status", () => compare());
+  $("search-singles").addEventListener("click", () => {
+    if (accaMode) setSearchKind(false);
+  });
+  $("search-accas").addEventListener("click", () => {
+    if (!task && !accaMode) setSearchKind(true);
+  });
+  submit("scope-form", "match-status", () => accaMode ? compareAccas() : compare());
   submit("match-exchange-similar-form", "match-status", async () => {
     const matched_exchange = $("match-exchange-similar").value;
     if (!matched_exchange) return;

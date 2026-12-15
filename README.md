@@ -77,6 +77,16 @@ DockOdds separates **searching saved odds** from **fetching fresh odds** so you 
   - **Qualifying bets** sort by **best net result** across both outcomes after commission and lay-stake rounding (ties favour verified liquidity, then the smallest `Diff`), showing the exact bet to place and odds right on each row.
   - **Free bets** sort by **highest guaranteed return** first, then closest odds.
 
+### Find accas from saved odds
+
+In **Odds Search → Accas**, choose a bookmaker, sport and 2–6 legs. Leave the league open to combine fixtures across the sport within your match window. **Find accas** uses saved odds and costs zero credits.
+
+Both minimum back odds start at **1.0**. You can raise the minimum per leg or for the whole acca independently of the singles settings. The **combined gap** is the absolute difference between the product of the back odds and the product of the individual lay odds. For example, back odds of 1.50 and 2.00 give 3.00. Lay odds of 1.52 and 2.05 give 3.116, so a maximum gap of 0.116 includes the double. Leave either gap blank for no limit or enter zero for an exact match.
+
+Results start with the smallest combined gap. Set a maximum gap per leg to exclude wider individual spreads. Each combination uses one bookmaker feed and one selection per fixture. The lay product is a comparison figure only. Check the individual markets for available prices and liquidity. The stake checks each leg as a single. Use **Only legs with confirmed liquidity** to exclude missing depth.
+
+Large searches show a partial-results notice if they reach 1,024 eligible selections or five million search steps. Narrow the league or per-leg filters to search fewer combinations.
+
 ### Tips for cleaner matches & lower API usage
 
 1. **Fetch one league at a time when refreshing:** Picking a specific league (e.g. *Premier League*) uses **1 credit**, whereas *All Football* uses 1 credit per enabled league. Disable leagues you don't bet on in **Settings → Sports**.

@@ -194,6 +194,10 @@
             <h1>Odds Search</h1>
             <p class="subtitle" id="matcher-source"></p>
           </div>
+          <div id="search-kind" class="actions" role="group" aria-label="Search type">
+            <button class="chip" type="button" id="search-singles" aria-pressed="true">Singles</button>
+            <button class="chip" type="button" id="search-accas" aria-pressed="false">Accas</button>
+          </div>
         </header>
         <section class="task-context" id="open-task" hidden aria-label="Open to-do">
           <div>
@@ -203,7 +207,7 @@
           </div>
           <button id="clear-task" class="small" type="button">Close to-do</button>
         </section>
-        <div class="columns matcher-columns">
+        <div class="columns matcher-columns" id="search-columns">
           <section class="panel" aria-labelledby="saved-title">
             <div class="panel-head">
               <h2 id="saved-title">Saved matches</h2>
@@ -221,13 +225,22 @@
                     <option value="matchbook">Matchbook</option>
                   </select>
                 </label>
-                <label>Bet type
+                <label id="match-mode-label">Bet type
                   <select id="match-mode">
                     <option value="qualifying">Qualifying</option>
                     <option value="freebet">Free bet</option>
                   </select>
                 </label>
-                <label>Stake (£) <input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
+                <label id="acca-legs-label" hidden>Legs
+                  <select id="acca-legs">
+                    <option value="2">2 (double)</option>
+                    <option value="3" selected>3 (treble)</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                  </select>
+                </label>
+                <label><span id="match-stake-label">Stake (£)</span><input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
               </div>
               <div class="presets" id="match-stake-presets" role="group" aria-label="Quick stake amounts">
                 <span class="presets-label">Quick stake</span>
@@ -238,6 +251,25 @@
                 <button type="button" class="chip" data-stake="50">£50</button>
               </div>
               <label class="check" id="match-returned-label" hidden><input id="match-returned" type="checkbox"> Free bet stake returned</label>
+              <fieldset id="acca-filters" hidden disabled>
+                <legend>Odds filters</legend>
+                <div class="fields">
+                  <label>Min back per leg
+                    <input id="acca-min-leg" type="number" min="1" max="10000" step="any" value="1.0" required>
+                  </label>
+                  <label>Max gap per leg
+                    <input id="acca-leg-gap" type="number" min="0" max="10000" step="any" placeholder="Any">
+                  </label>
+                  <label>Min combined back
+                    <input id="acca-min-combined" type="number" min="1" max="10000" step="any" value="1.0" required>
+                  </label>
+                  <label>Max combined gap
+                    <input id="acca-gap" type="number" min="0" max="10000" step="any" placeholder="Any">
+                  </label>
+                </div>
+                <label class="check"><input type="checkbox" id="acca-verified"> Only legs with confirmed liquidity</label>
+                <small>The stake checks lay liquidity for each leg as a single.</small>
+              </fieldset>
               <div class="actions">
                 <button class="primary" id="compare">Search matches</button>
                 <button id="refresh" type="button">Get fresh matches</button>
@@ -264,7 +296,16 @@
             </div>
             <ul id="match-list" class="rows match-rows"></ul>
           </section>
-          <section class="panel calculator-panel" aria-labelledby="calculator-title">
+          <section class="panel" id="acca-panel" aria-labelledby="acca-title" hidden>
+            <div class="panel-head">
+              <h2 id="acca-title">Closest accas</h2>
+              <span class="count-pill" id="acca-count" hidden></span>
+            </div>
+            <p class="muted">The gap compares combined back odds with the product of individual lay odds. The exchange may not offer a single lay at that price.</p>
+            <p class="notice" role="status" id="acca-status"></p>
+            <ol class="rows" id="acca-list"></ol>
+          </section>
+          <section class="panel calculator-panel" id="single-calculator" aria-labelledby="calculator-title">
             <div class="panel-head">
               <h2 id="calculator-title">Calculator</h2>
               <span class="muted small" id="commission-note"></span>

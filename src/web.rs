@@ -55,6 +55,7 @@ pub fn routes() -> Router<Shared> {
 /// Serves an allowlisted ES module script or HTTP 404 for unknown paths.
 async fn script(Path(file): Path<String>) -> Response {
     let body = match file.as_str() {
+        "accas.js" => include_str!("../web/accas.js"),
         "app.js" => include_str!("../web/app.js"),
         "bookies.js" => include_str!("../web/bookies.js"),
         "calculator.js" => include_str!("../web/calculator.js"),

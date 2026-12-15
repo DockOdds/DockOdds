@@ -109,6 +109,8 @@ test "$(curl -sS -H 'Host: localhost' -X POST -o /dev/null -w '%{http_code}' "$l
 [[ $(curl -fsSI "$base/dockodds.png") == *'content-type: image/png'* ]]
 [[ $(curl -fsSI "$base/favicon.ico") == *'content-type: image/x-icon'* ]]
 [[ $(curl -fsS "$base/app.js") == *'setupMatcher'* ]]
+[[ $(curl -fsS "$base/") == *'id="search-accas"'* ]]
+[[ $(curl -fsS "$base/accas.js") == *'showAccas'* ]]
 [[ $(curl -fsS "$base/clubs.js") == *'setupClubs'* ]]
 [[ $(curl -fsS "$base/ui.js") == *'signedMoney'* ]]
 [[ $(curl -fsS "$base/ledger.js") == *'applyQuickFill'* ]]
@@ -141,6 +143,14 @@ request -X PUT -d '{"key":"synthetic-only"}' "$base/api/settings/keys/the_odds_a
 request "$base/api/settings" | jq -e '.keys.the_odds_api == true and (.quota_resets_on | endswith("-01")) and (.sports | any(.id == "football" and .enabled == true)) and (.sports | any(.id == "horse_racing" and .enabled == true)) and (.api_usage | any(.provider == "the_odds_api" and .active == true and (.resets_on | endswith("-01"))))' >/dev/null
 request -d '{"book":"coral","sport":"football"}' "$base/api/matches" |
     jq -e '.sport == "football" and .next_3_days == true and (.matches | any(.fixture.id == "ready" and .status == "ready"))' >/dev/null
+
+# Stale and underfunded legs never enter the product. Unknown depth is optional.
+request -d '{"book":"coral","legs":2,"stake":10,"min_leg":1.0,"max_gap":0.63}' "$base/api/accas" |
+    jq -e '.fixtures == 3 and (.accas | length == 1) and .accas[0].gap == 0.63
+           and (.accas[0].legs | map(.fixture.id) | sort) == ["ready","unknown"]' >/dev/null
+request -d '{"book":"coral","legs":2,"stake":10,"verified_only":true}' "$base/api/accas" |
+    jq -e '.fixtures == 2 and (.accas | length == 1) and .accas[0].back == 7.75
+           and (.accas[0].legs | map(.fixture.id) | sort) == ["ready","short"]' >/dev/null
 
 scope='{"task_id":"todo-1","league":"soccer_epl"}'
 board=$(request -d "$scope" "$base/api/matches")

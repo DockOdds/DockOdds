@@ -358,6 +358,7 @@ main { max-width: 1180px; padding: 1.65rem 1.25rem 3.2rem; margin: auto; }
 .subtitle { margin-top: .22rem; font-size: .93rem; }
 .columns { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
 .matcher-columns { grid-template-columns: minmax(0, 1.25fr) minmax(0, .95fr); }
+.acca-columns { grid-template-columns: minmax(0, .9fr) minmax(0, 1.25fr); }
 .settings-columns { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
 .bookies-columns { grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); }
 .stack { display: grid; gap: 1rem; }
@@ -659,6 +660,38 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
 .amount { font-variant-numeric: tabular-nums; }
 .positive { color: var(--positive); }
 .negative { color: var(--negative); }
+
+/* Accumulator comparisons */
+#acca-filters {
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: .7rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+#acca-filters legend { padding: 0 .6rem 0 0; font-size: .92rem; font-weight: 660; }
+#acca-list { display: grid; gap: .65rem; }
+#acca-list details { overflow-wrap: anywhere; font-size: .9rem; }
+#acca-list details[open] { background: var(--surface); border-color: var(--wash-border); }
+#acca-list summary .badge { white-space: normal; margin-right: .35rem; }
+.acca-prices { display: inline-flex; align-items: center; gap: .3rem .8rem; flex-wrap: wrap; }
+.acca-prices, .acca-quotes { font-variant-numeric: tabular-nums; }
+.acca-picks { display: block; margin: .3rem 0; color: var(--muted); font-weight: 500; }
+.acca-leg {
+  display: flex;
+  gap: .45rem 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin-top: .7rem;
+  padding-top: .7rem;
+}
+.acca-leg > div { display: grid; gap: .1rem; }
+.acca-quotes { margin-left: auto; text-align: right; }
 
 /* Calculator readout */
 .calculator-panel { position: sticky; top: 4.4rem; }

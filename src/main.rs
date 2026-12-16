@@ -64,7 +64,10 @@ async fn main() -> StartupResult<()> {
     let local_settings = std::env::var_os("APP_LOCAL_SETTINGS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir.join("local-settings"));
-    let secure = std::env::var("APP_SECURE_COOKIE").is_ok_and(|value| value == "true");
+    let secure = secure_cookie(
+        std::env::var("APP_SECURE_COOKIE").ok().as_deref(),
+        std::env::var_os("RAILWAY_ENVIRONMENT").is_some(),
+    );
     let local_address = std::env::var_os("APP_LOCAL_BIND");
     let auth = auth::Auth::new(&secrets, &local_settings, secure, local_address.is_some())?;
     let app = Arc::new(server::App {
@@ -110,6 +113,14 @@ async fn main() -> StartupResult<()> {
     Ok(())
 }
 
+/// Resolves whether session cookies require HTTPS (`Secure`), defaulting to `true` on Railway.
+fn secure_cookie(env_secure: Option<&str>, on_railway: bool) -> bool {
+    match env_secure {
+        Some(value) => value == "true",
+        None => on_railway,
+    }
+}
+
 /// Resolves the primary HTTP listener bind address, preferring PaaS `PORT` when present.
 fn bind_address(port: Option<&str>, app_bind: Option<&str>) -> StartupResult<String> {
     if let Some(raw) = port.map(str::trim).filter(|value| !value.is_empty()) {
@@ -150,7 +161,7 @@ async fn shutdown() {
 
 #[cfg(test)]
 mod tests {
-    use super::bind_address;
+    use super::{bind_address, secure_cookie};
 
     #[test]
     fn resolves_bind_address_with_paas_port_precedence() {
@@ -159,5 +170,13 @@ mod tests {
         assert_eq!(bind_address(None, None).unwrap(), "127.0.0.1:8080");
         assert!(bind_address(Some("0"), None).is_err());
         assert!(bind_address(Some("not-a-port"), None).is_err());
+    }
+
+    #[test]
+    fn defaults_secure_cookie_on_railway_unless_overridden() {
+        assert!(!secure_cookie(None, false));
+        assert!(secure_cookie(None, true));
+        assert!(secure_cookie(Some("true"), false));
+        assert!(!secure_cookie(Some("false"), true));
     }
 }

@@ -70,6 +70,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await api("/api/settings", "PUT", {
       provider: $("provider").value,
       value: {
+        currency: $("currency").value,
         exchange,
         commission: number("commission"),
         stake: prev.stake,
@@ -413,6 +414,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       workspace = data;
       const { provider, value, api_limits } = data.settings;
       $("provider").value = provider;
+      $("currency").value = value.currency ?? "GBP";
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
       $("match-days").value = value.match_days ?? 7;

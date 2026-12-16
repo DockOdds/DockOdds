@@ -4,18 +4,24 @@ export function newRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const pounds = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
+const supportedCurrencies = new Set(["GBP", "EUR", "USD", "AUD", "CAD"]);
+let currencyFmt = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 const ukTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" });
 const ukDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/London" });
 const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
-export const money = value => pounds.format(value);
+export function setCurrency(code) {
+  const clean = supportedCurrencies.has(code) ? code : "GBP";
+  currencyFmt = new Intl.NumberFormat("en-GB", { style: "currency", currency: clean });
+}
+
+export const money = value => currencyFmt.format(value);
 export const dateTime = value => ukTime.format(new Date(value));
 export const number = id => $(id).value === "" ? null : $(id).valueAsNumber;
 
 export function signedMoney(value) {
-  if (value > 0) return "+" + pounds.format(value);
-  return pounds.format(value);
+  if (value > 0) return "+" + currencyFmt.format(value);
+  return currencyFmt.format(value);
 }
 
 export function amountClass(value) {

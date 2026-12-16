@@ -44,6 +44,63 @@
   </aside>
 
   <main>
+    <section class="panel sign-in setup-card" id="setup" hidden>
+      <div class="sign-in-brand">
+        <img src="/dockodds.png" width="40" height="40" alt="">
+        <div>
+          <h1>Welcome to DockOdds</h1>
+          <p class="muted">Quick first-run setup — account, currency, and vital matching settings</p>
+        </div>
+      </div>
+      <form id="setup-form" method="post">
+        <div class="setup-group">
+          <h2>1. Your account &amp; currency</h2>
+          <div class="fields">
+            <label>Username <input id="setup-username" maxlength="64" autocomplete="username" placeholder="e.g. alex" required></label>
+            <label>Currency
+              <select id="setup-currency">
+                <option value="GBP" selected>GBP (£)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+                <option value="AUD">AUD (A$)</option>
+                <option value="CAD">CAD (C$)</option>
+              </select>
+            </label>
+          </div>
+          <div class="fields">
+            <label>Workspace password <input id="setup-password" type="password" minlength="16" maxlength="256" autocomplete="new-password" placeholder="At least 16 characters" required></label>
+            <label>Confirm password <input id="setup-password-confirm" type="password" minlength="16" maxlength="256" autocomplete="new-password" required></label>
+          </div>
+        </div>
+        <div class="setup-group">
+          <h2>2. Vital matching settings</h2>
+          <div class="fields">
+            <label>Lay exchange
+              <select id="setup-exchange">
+                <option value="smarkets" selected>Smarkets</option>
+                <option value="betfair_ex_uk">Betfair Exchange</option>
+                <option value="matchbook">Matchbook</option>
+              </select>
+            </label>
+            <label>Commission (%) <input id="setup-commission" type="number" min="0" max="99.99" step="any" value="2" required></label>
+          </div>
+          <label>Odds provider
+            <select id="setup-provider">
+              <option value="the_odds_api" selected>The Odds API (500/mo free)</option>
+              <option value="oddspapi">OddsPapi (Premier League)</option>
+              <option value="manual">Manual entry (no API key)</option>
+            </select>
+          </label>
+          <label id="setup-api-key-label">API key (optional — can add later in Settings)
+            <input id="setup-api-key" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your free-tier key or leave blank">
+          </label>
+          <label class="check"><input id="setup-auto-log" type="checkbox"> Auto-log profit when logging a bet</label>
+        </div>
+        <button class="primary full-width" type="submit">Complete setup &amp; open workspace</button>
+      </form>
+      <p class="notice" id="setup-status" role="status"></p>
+    </section>
+
     <section class="panel sign-in" id="signin" hidden>
       <div class="sign-in-brand">
         <img src="/dockodds.png" width="40" height="40" alt="">
@@ -53,6 +110,7 @@
         </div>
       </div>
       <form id="login-form" method="post">
+        <label id="login-username-label" hidden>Username <input id="login-username" maxlength="64" autocomplete="username"></label>
         <label>Workspace password <input id="password" type="password" autocomplete="current-password" required></label>
         <button class="primary full-width">Sign in</button>
       </form>
@@ -640,13 +698,24 @@
           <section class="panel settings-narrow">
             <h2>Odds &amp; matching</h2>
             <form id="settings-form" method="post">
-              <label>Odds provider
-                <select id="provider">
-                  <option value="the_odds_api">The Odds API</option>
-                  <option value="oddspapi">OddsPapi (Premier League)</option>
-                  <option value="manual">Manual entry</option>
-                </select>
-              </label>
+              <div class="fields">
+                <label>Odds provider
+                  <select id="provider">
+                    <option value="the_odds_api">The Odds API</option>
+                    <option value="oddspapi">OddsPapi (Premier League)</option>
+                    <option value="manual">Manual entry</option>
+                  </select>
+                </label>
+                <label>Currency
+                  <select id="currency">
+                    <option value="GBP">GBP (£)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="AUD">AUD (A$)</option>
+                    <option value="CAD">CAD (C$)</option>
+                  </select>
+                </label>
+              </div>
               <div class="fields">
                 <label>Lay exchange
                   <select id="exchange">

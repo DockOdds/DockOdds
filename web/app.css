@@ -538,6 +538,17 @@ main { max-width: 1180px; padding: 1.65rem 1.25rem 3.2rem; margin: auto; }
 
 /* Forms & controls */
 form { display: grid; align-items: start; justify-items: start; gap: .82rem; }
+.setup-card { max-width: 36rem; margin: 2.25rem auto; }
+.setup-group {
+  display: grid;
+  gap: .65rem;
+  width: 100%;
+  padding: .9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface-subtle);
+}
+.setup-group h2 { margin: 0; font-size: .95rem; }
 form label, .fields, details { width: 100%; }
 label { display: grid; gap: .32rem; font-size: .88rem; font-weight: 620; color: #243730; }
 label.check { display: flex; gap: .55rem; align-items: center; font-weight: 520; color: var(--ink); }

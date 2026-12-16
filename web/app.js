@@ -5,7 +5,7 @@ import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, badge, dateTime, element, notice, providerName, run, submit } from "./ui.js";
+import { $, api, badge, dateTime, element, notice, providerName, run, setCurrency, submit } from "./ui.js";
 
 const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "history", "settings"];
 let workspace;
@@ -321,6 +321,7 @@ async function reload({ resetMatcher = false } = {}) {
   ]);
   const first = !workspace;
   workspace = { books, tasks, clubs, settings, maintenance };
+  setCurrency(settings.value.currency);
   applyTheme(settings.theme);
   renderApiUsage(settings);
   bookies.configure(workspace);
@@ -333,6 +334,7 @@ async function reload({ resetMatcher = false } = {}) {
 async function enter() {
   access = await api("/api/session");
   await reload({ resetMatcher: true });
+  $("setup").hidden = true;
   $("signin").hidden = true;
   $("workspace").hidden = false;
   $("nav").hidden = false;
@@ -340,10 +342,9 @@ async function enter() {
   await showPage();
 }
 
-function showSignIn() {
+function hideWorkspaceChrome() {
   workspace = null;
   access = null;
-  $("signin").hidden = false;
   $("workspace").hidden = true;
   $("nav").hidden = true;
   $("nav-api-usage").hidden = true;
@@ -352,6 +353,28 @@ function showSignIn() {
   $("api-pane").hidden = true;
   $("logout").hidden = true;
   $("password").value = "";
+}
+
+async function showAuthScreen() {
+  hideWorkspaceChrome();
+  let status = { setup_required: false, username_required: false };
+  try {
+    status = await api("/api/setup/status");
+  } catch {}
+  if (status.setup_required) {
+    $("setup").hidden = false;
+    $("signin").hidden = true;
+  } else {
+    $("setup").hidden = true;
+    $("signin").hidden = false;
+    const needUser = Boolean(status.username_required);
+    $("login-username-label").hidden = !needUser;
+    $("login-username").required = needUser;
+  }
+}
+
+function showSignIn() {
+  showAuthScreen();
 }
 
 async function showPage() {
@@ -381,8 +404,37 @@ $("api-pane").querySelector(".api-pane-link").addEventListener("click", () => {
   settingsView.openTab("apis");
   if (window.innerWidth <= 820) setApiPaneOpen(false);
 });
+const setupCommissions = { smarkets: "2", betfair_ex_uk: "5", matchbook: "2" };
+$("setup-exchange").addEventListener("change", () => {
+  $("setup-commission").value = setupCommissions[$("setup-exchange").value] ?? "2";
+});
+$("setup-provider").addEventListener("change", () => {
+  $("setup-api-key-label").hidden = $("setup-provider").value === "manual";
+});
+submit("setup-form", "setup-status", async () => {
+  const password = $("setup-password").value;
+  if (password !== $("setup-password-confirm").value) {
+    throw new Error("Passwords do not match.");
+  }
+  await api("/api/setup", "POST", {
+    username: $("setup-username").value,
+    password,
+    currency: $("setup-currency").value,
+    exchange: $("setup-exchange").value,
+    commission: Number($("setup-commission").value),
+    provider: $("setup-provider").value,
+    api_key: $("setup-provider").value === "manual" ? "" : $("setup-api-key").value,
+    auto_log_profit: $("setup-auto-log").checked,
+  });
+  $("setup-form").reset();
+  notice("setup-status");
+  await enter();
+});
 submit("login-form", "login-status", async () => {
-  await api("/api/login", "POST", { password: $("password").value });
+  await api("/api/login", "POST", {
+    username: $("login-username").value,
+    password: $("password").value,
+  });
   $("password").value = "";
   notice("login-status");
   await enter();

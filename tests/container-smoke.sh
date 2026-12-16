@@ -324,15 +324,15 @@ wait_for_app
 test "$(status "$base/api/settings")" = 401
 curl -fsS -H 'Host: localhost' "$local_base/api/settings" | jq -e '.value' >/dev/null
 
-# Verify one-click PaaS bootstrap via APP_PASSWORD + PORT without prior CLI secret setup.
+# Verify zero-config PaaS first-run browser setup (no APP_PASSWORD, no prior CLI secret setup).
 paas_name="${name}-paas"
 paas_vol="${name}-paas-vol"
 paas_cookie="$scratch/paas-session"
-paas_password='Synthetic PaaS bootstrap password'
+paas_password='Synthetic PaaS setup password'
 docker volume create "$paas_vol" >/dev/null
 docker run -d --name "$paas_name" --network "$name" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
-    -e PORT=9090 -e APP_PASSWORD="$paas_password" -e APP_SECURE_COOKIE=false \
+    -e PORT=9090 -e APP_SECURE_COOKIE=false \
     -v "$paas_vol:/data" "$image" >/dev/null
 paas_addr=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$paas_name")
 paas_base="http://$paas_addr:9090"
@@ -346,10 +346,13 @@ for _ in {1..30}; do
     sleep 1
 done
 test "$paas_ready" = 1
-paas_login=$(jq -n --arg password "$paas_password" '{password: $password}')
+curl -fsS "$paas_base/api/setup/status" | jq -e '.setup_required == true and .username_required == false' >/dev/null
+paas_setup=$(jq -n --arg password "$paas_password" '{username: "alex", password: $password, currency: "EUR", exchange: "betfair_ex_uk", commission: 5, provider: "manual", auto_log_profit: true}')
 curl -fsS -c "$paas_cookie" -H 'x-matched-better: web' -H 'content-type: application/json' \
-    -d "$paas_login" "$paas_base/api/login" >/dev/null
-curl -fsS -b "$paas_cookie" "$paas_base/api/settings" | jq -e '.value' >/dev/null
+    -d "$paas_setup" "$paas_base/api/setup" >/dev/null
+curl -fsS "$paas_base/api/setup/status" | jq -e '.setup_required == false and .username_required == true' >/dev/null
+test "$(curl -sS -H 'x-matched-better: web' -H 'content-type: application/json' -d "$paas_setup" -o /dev/null -w '%{http_code}' "$paas_base/api/setup")" = 403
+curl -fsS -b "$paas_cookie" "$paas_base/api/settings" | jq -e '.value.currency == "EUR" and .value.exchange == "betfair_ex_uk"' >/dev/null
 docker rm -f "$paas_name" >/dev/null
 docker volume rm "$paas_vol" >/dev/null
 rm -f "$paas_cookie"

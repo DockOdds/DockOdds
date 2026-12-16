@@ -14,7 +14,6 @@ COPY --from=build /app/healthcheck /usr/local/bin/healthcheck
 COPY --from=build --chown=10001:10001 /runtime-data /data
 USER 10001:10001
 ENV APP_BIND=0.0.0.0:8080 APP_DATA_DIR=/data
-VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD ["/usr/local/bin/healthcheck"]
 ENTRYPOINT ["/usr/local/bin/dockodds"]

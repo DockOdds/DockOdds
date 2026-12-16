@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DockOdds — Self-Hosted Matched-Betting Calculator, Odds Search &amp; Bet Tracker (Docker)</title>
-  <meta name="description" content="Free self-hosted matched-betting lay calculator, cached Odds Search, offer to-dos, and private SQLite bet ledger in Rust &amp; Docker. Bring your own free-tier API key or enter odds manually—no monthly fee, no paywalls.">
+  <title>DockOdds — Lightweight Self-Hosted Matched-Betting Calculator &amp; Odds Search (Raspberry Pi &amp; Docker)</title>
+  <meta name="description" content="Lightweight self-hosted matched-betting lay calculator, cached Odds Search, offer to-dos, and private SQLite bet ledger in Rust &amp; Docker. Built to run effortlessly on a Raspberry Pi, PC, Mac, or low-cost server—no monthly fee, no paywalls.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#0e2c23">
   <link rel="canonical" href="https://dockodds.co.uk/">
@@ -14,14 +14,14 @@
   <meta property="og:locale" content="en_GB">
   <meta property="og:url" content="https://dockodds.co.uk/">
   <meta property="og:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
-  <meta property="og:description" content="Straightforward lay-bet maths, cached Odds Search, offer to-dos, and a private bet log in one Docker container. Free for personal use without a monthly fee.">
+  <meta property="og:description" content="Lightweight Rust &amp; SQLite matched-betting maths, cached Odds Search, offer to-dos, and a private bet log in one tiny Docker container. Runs on a Raspberry Pi, PC, or Mac—free for personal use.">
   <meta property="og:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
   <meta property="og:image:width" content="1360">
   <meta property="og:image:height" content="900">
   <meta property="og:image:alt" content="DockOdds Odds Search and live lay bet calculator interface">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
-  <meta name="twitter:description" content="Free personal lay-bet calculator, cached Odds Search, to-dos, and private SQLite bet tracker in Docker—without a monthly fee.">
+  <meta name="twitter:description" content="Lightweight personal lay-bet calculator, cached Odds Search, to-dos, and SQLite bet tracker in Rust &amp; Docker—runs smoothly on a Raspberry Pi without a monthly fee.">
   <meta name="twitter:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="./style.css">
@@ -34,9 +34,9 @@
         "name": "DockOdds",
         "url": "https://dockodds.co.uk/",
         "applicationCategory": "FinanceApplication",
-        "operatingSystem": "Linux, macOS, Windows (Docker)",
+        "operatingSystem": "Linux, Raspberry Pi (ARM64), macOS, Windows (Docker)",
         "softwareVersion": "1.0.0",
-        "description": "Self-hosted Rust and Docker workspace for personal matched-betting lay calculations, cached Odds Search, offer to-do tracking, and private SQLite bet logging.",
+        "description": "Lightweight self-hosted Rust and Docker workspace for personal matched-betting lay calculations, cached Odds Search, offer to-do tracking, and private SQLite bet logging—built to run on a Raspberry Pi, home server, PC, or Mac.",
         "license": "https://github.com/DockOdds/DockOdds/blob/main/LICENSE",
         "codeRepository": "https://github.com/DockOdds/DockOdds",
         "image": "https://dockodds.co.uk/screenshots/odds-search.png",
@@ -97,6 +97,14 @@
           },
           {
             "@type": "Question",
+            "name": "Will DockOdds run on a Raspberry Pi?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. DockOdds is built in Rust as a single lightweight binary with embedded SQLite and no external database server, so it runs smoothly on a Raspberry Pi (such as a Pi 3, 4, 5, or Zero 2 W) using very little RAM and CPU."
+            }
+          },
+          {
+            "@type": "Question",
             "name": "How does DockOdds avoid wasting free API credits?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -134,22 +142,22 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="pill">Quick-deploy server (Coming soon) · Free to self-host · No paywalls</span>
-          <h1>Simple matched-betting maths — <span>without a monthly fee.</span></h1>
+          <span class="pill">Lightweight Rust &amp; SQLite · Runs on a Raspberry Pi · Free to self-host</span>
+          <h1>Simple matched-betting maths — <span>built to run anywhere.</span></h1>
           <p class="hero-lead">
-            DockOdds does nothing fancy and nothing outwith straightforward maths applied to
+            DockOdds is a lightweight Rust &amp; SQLite app that does nothing fancy—just straightforward maths applied to
             bookmaker and exchange odds (pulled from your own API key or entered manually).
-            Use the upcoming quick-deploy low-cost hosted server or run it free on your own computer.
+            Run it 24/7 on a Raspberry Pi or your own computer for free, or use the upcoming quick-deploy hosted server.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#quick-deploy">Quick-deploy server <span class="btn-tag">Coming soon</span></a>
-            <a class="btn btn-ghost" href="#guide-docker">Run free at home</a>
+            <a class="btn btn-primary" href="#guide-docker">Run on Raspberry Pi / Docker</a>
+            <a class="btn btn-ghost" href="#quick-deploy">Quick-deploy server <span class="btn-tag">Coming soon</span></a>
             <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor on GitHub</a>
           </div>
           <ul class="hero-points">
+            <li>Built to be ultra-lightweight: single Rust binary + SQLite, zero heavy background services</li>
+            <li>Runs effortlessly 24/7 on a Raspberry Pi, spare PC, Mac, or low-cost cloud container</li>
             <li>Straightforward lay-bet maths applied to API or manual odds—nothing fancy</li>
-            <li>Quick-deploy low-cost hosted container coming soon (no coding needed)</li>
-            <li>Or run completely free on your own PC, Mac, or home server</li>
             <li>Full app free for personal use — optional GitHub Sponsors</li>
           </ul>
         </div>
@@ -197,11 +205,11 @@
     <section class="band" id="why-cheap">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Nothing fancy — just local maths</span>
-          <h2>Standard odds arithmetic, running locally on your own machine.</h2>
+          <span class="eyebrow">Lightweight by design</span>
+          <h2>Standard odds arithmetic, light enough for a Raspberry Pi.</h2>
           <p>
             Strip away the sales pitch and matched-betting tools are simply a mathematical calculation applied to bookmaker and exchange odds pulled from an API.
-            DockOdds keeps it that plain: cache pre-match snapshots locally in SQLite so one daily pull on your own free-tier key is usually enough, and keep every number on your own hardware.
+            DockOdds is written in Rust with embedded SQLite and no external database server—so it runs quietly on a Raspberry Pi or home PC with minimal RAM and power, caching pre-match snapshots locally so one daily pull on your free-tier key is usually enough.
           </p>
         </div>
 
@@ -221,16 +229,16 @@
           </div>
 
           <div class="card card-highlight">
-            <h3>DockOdds (Your own server or computer)</h3>
+            <h3>DockOdds (Raspberry Pi, PC, or your own server)</h3>
             <div class="price-line">
               <span class="price-big price-good">Free</span>
-              <span class="price-sub">at home · or low-cost quick-deploy server (Coming soon)</span>
+              <span class="price-sub">at home on a Raspberry Pi or PC · or low-cost host</span>
             </div>
             <ul class="check-list">
+              <li><span class="mark ok">✓</span> Lightweight single Rust binary + SQLite — runs 24/7 on a Raspberry Pi</li>
               <li><span class="mark ok">✓</span> Odds Search, live lay calculator, to-dos &amp; bet log — no paywalled features</li>
               <li><span class="mark ok">✓</span> Straightforward maths on API odds (free tiers often cover 1 fetch/day)</li>
               <li><span class="mark ok">✓</span> Manual entry mode works anytime with zero API keys</li>
-              <li><span class="mark ok">✓</span> Quick-deploy low-cost hosted container coming soon, or run free on your own machine</li>
             </ul>
           </div>
         </div>
@@ -272,9 +280,9 @@
             <p>Add only the bookmaker accounts you use, organise them across Good, Prospective, and Gubbed, link sister firms, and keep gubbed bookies out of selectors.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">Self-contained storage</span>
-            <h3>SQLite retention &amp; auto-log</h3>
-            <p>Your bet history stays in local SQLite with a configurable retention window that rolls up older settled bets automatically, plus optional auto-log profit strategies (lesser, greater, or 50-50).</p>
+            <span class="feature-tag">Lightweight &amp; Pi-ready</span>
+            <h3>Single Rust binary &amp; embedded SQLite</h3>
+            <p>No separate database server, no heavy runtime, and minimal RAM usage—built to run quietly 24/7 on a Raspberry Pi, spare laptop, or tiny cloud container, with configurable bet-history retention and auto-log profit strategies.</p>
           </article>
           <article class="card feature-card">
             <span class="feature-tag">Community supported</span>
@@ -370,10 +378,10 @@
 
           <article class="guide-card" id="guide-docker">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">1B</span>Run Free on Your Own Computer (Docker)</h3>
-              <span class="guide-pill">Free · ~2 minutes</span>
+              <h3 class="guide-title"><span class="guide-num">1B</span>Run Free on a Raspberry Pi, PC, or Mac (Docker)</h3>
+              <span class="guide-pill">Lightweight · Pi-ready</span>
             </div>
-            <p>Happy to copy and paste a few lines once? Install free <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker Desktop</a> and <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a>, open Terminal or PowerShell, and run these 5 lines:</p>
+            <p>Because DockOdds is a single lightweight Rust binary with embedded SQLite, it runs comfortably on a <strong>Raspberry Pi</strong> (Pi 3, 4, 5, or Zero 2 W) as well as Windows, macOS, or Linux. Install <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker</a> and <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a>, open Terminal or PowerShell, and run these 5 lines:</p>
             <pre class="code">git clone https://github.com/DockOdds/DockOdds.git
 cd DockOdds
 docker compose build
@@ -621,6 +629,10 @@ docker compose up -d</pre>
             <p>Yes. A quick-deploy low-cost hosted container option is coming soon so you can launch a private DockOdds server in a couple of clicks without using a terminal—or you can run it completely free on your own computer with Docker Desktop using five copy-and-paste lines.</p>
           </details>
           <details class="faq-item">
+            <summary>Will DockOdds run on a Raspberry Pi?</summary>
+            <p>Yes. DockOdds is built to be lightweight: a single Rust binary backed by embedded SQLite inside a minimal distroless Docker container, with no external database server. It runs smoothly 24/7 on a <strong>Raspberry Pi</strong> (3, 4, 5, or Zero 2 W) using very little RAM and CPU.</p>
+          </details>
+          <details class="faq-item">
             <summary>How does DockOdds avoid wasting free API credits?</summary>
             <p>DockOdds separates <strong>Search matches</strong> (0 credits, reads saved SQLite odds) from <strong>Get fresh matches</strong> (calls your API provider). Every paid refresh displays the estimated credit cost and remaining balance for confirmation first, enforces your configurable monthly cap, and caches snapshots locally so one daily fetch per active league is usually enough.</p>
           </details>
@@ -637,7 +649,7 @@ docker compose up -d</pre>
             <img src="./dockodds.png" width="28" height="28" alt="">
             <span>DockOdds</span>
           </a>
-          <p class="footer-tag">Straightforward odds maths and personal bet logging, locally hostable in Rust &amp; Docker.</p>
+          <p class="footer-tag">Lightweight Rust &amp; SQLite odds maths and personal bet logging—built for Raspberry Pi, Docker, and self-hosting.</p>
         </div>
         <div class="footer-links">
           <a href="#why-cheap">Why DockOdds</a>

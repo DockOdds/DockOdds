@@ -4,7 +4,7 @@
   <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
   <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
   <p>
-    <a href="#getting-started-choose-what-suits-you"><strong>Quick-Deploy Server (Coming Soon)</strong></a> ·
+    <a href="https://railway.com/deploy/poetic-success"><strong>Deploy on Railway (1-Click)</strong></a> ·
     <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
     <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
     <a href="LICENSE"><strong>Licence</strong></a>
@@ -21,12 +21,15 @@
 
 ## Getting started (choose what suits you)
 
-### Option 1: Quick-Deploy Hosted Server *(Coming Soon)*
+### Option 1: 1-Click Cloud Deploy on Railway
 
-Don't want to install anything or touch a terminal?
+Don't want to install anything or touch a terminal? Launch your own isolated DockOdds workspace in one click:
 
-- **Hosted container URL:** *Coming soon* — will be linked here and at [dockodds.co.uk/#quick-deploy](https://dockodds.co.uk/#quick-deploy)
-- **What it is:** A simple, quick-deploy option designed to spin up your own private DockOdds server on a **low-cost container host** in just a couple of clicks—no developer setup required, and without a monthly software fee.
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/poetic-success)
+
+- **1-Click Template URL:** [https://railway.com/deploy/poetic-success](https://railway.com/deploy/poetic-success)
+- **What it does:** Spins up your own private DockOdds container with a persistent `/data` volume and HTTPS URL inside your own Railway account.
+- **1-minute welcome setup:** Open your new URL to choose your username, workspace password, currency (`GBP`/`EUR`/`USD`/`AUD`/`CAD`), lay exchange, and optional odds API key.
 - **Private to you:** Your password, API key, and bet history stay in your own private instance.
 
 ### Option 2: Run it yourself for free (on your own computer)

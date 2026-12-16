@@ -3,29 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DockOdds — Lightweight Self-Hosted Matched-Betting Calculator &amp; Odds Search (Raspberry Pi &amp; Docker)</title>
-  <meta name="description" content="Lightweight self-hosted matched-betting lay calculator, cached Odds Search, offer to-dos, and private SQLite bet ledger in Rust &amp; Docker. Built to run effortlessly on a Raspberry Pi, PC, Mac, or low-cost server—no monthly fee, no paywalls.">
+  <title>DockOdds — Simple Matched-Betting Calculator, Odds Finder &amp; Profit Tracker</title>
+  <meta name="description" content="Find close matched-betting odds, calculate exact lay stakes, track weekly bet clubs, and log your monthly profit — all in your own private workspace without a £30/month subscription.">
   <meta name="author" content="DockOdds">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#0e2c23">
   <link rel="canonical" href="https://dockodds.co.uk/">
   <link rel="alternate" hreflang="en-GB" href="https://dockodds.co.uk/">
   <link rel="alternate" hreflang="x-default" href="https://dockodds.co.uk/">
-  <link rel="alternate" type="text/markdown" href="/llms.txt" title="DockOdds LLM-friendly summary">
+  <link rel="alternate" type="text/markdown" href="/llms.txt" title="DockOdds summary">
   <link rel="apple-touch-icon" href="./dockodds.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DockOdds">
   <meta property="og:locale" content="en_GB">
   <meta property="og:url" content="https://dockodds.co.uk/">
-  <meta property="og:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
-  <meta property="og:description" content="Lightweight Rust &amp; SQLite matched-betting maths, cached Odds Search, offer to-dos, and a private bet log in one tiny Docker container. Runs on a Raspberry Pi, PC, or Mac—free for personal use.">
+  <meta property="og:title" content="DockOdds — Simple Matched-Betting Calculator &amp; Profit Tracker">
+  <meta property="og:description" content="Close-odds finder, live lay calculator, weekly bet clubs, and a private profit tracker — without a monthly software fee. Free for personal use.">
   <meta property="og:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
   <meta property="og:image:width" content="1360">
   <meta property="og:image:height" content="900">
   <meta property="og:image:alt" content="DockOdds Odds Search and live lay bet calculator interface">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="DockOdds — Self-Hosted Matched-Betting Calculator &amp; Odds Search">
-  <meta name="twitter:description" content="Lightweight personal lay-bet calculator, cached Odds Search, to-dos, and SQLite bet tracker in Rust &amp; Docker—runs smoothly on a Raspberry Pi without a monthly fee.">
+  <meta name="twitter:title" content="DockOdds — Simple Matched-Betting Calculator &amp; Profit Tracker">
+  <meta name="twitter:description" content="Find close odds, calculate lay stakes, track weekly bet clubs, and log your profit without a monthly subscription.">
   <meta name="twitter:image" content="https://dockodds.co.uk/screenshots/odds-search.png">
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="./style.css">
@@ -55,10 +55,10 @@
         "name": "DockOdds",
         "url": "https://dockodds.co.uk/",
         "applicationCategory": "FinanceApplication",
-        "operatingSystem": "Linux, Raspberry Pi (ARM64), macOS, Windows (Docker)",
-        "softwareVersion": "1.0.6",
-        "keywords": "matched betting calculator, self-hosted oddsmatcher, Raspberry Pi matched betting, lay bet calculator UK, Smarkets calculator, Betfair Exchange lay calculator, free bet SNR calculator, weekly bet clubs tracker, accumulator matched betting, Docker Rust SQLite",
-        "description": "Lightweight self-hosted Rust and Docker workspace for personal matched-betting lay calculations, cached Odds Search, offer to-do tracking, and private SQLite bet logging—built to run on a Raspberry Pi, home server, PC, or Mac.",
+        "operatingSystem": "Web, Windows, macOS, Linux, Raspberry Pi",
+        "softwareVersion": "1.0.8",
+        "keywords": "matched betting calculator, free oddsmatcher, lay bet calculator UK, Smarkets calculator, Betfair Exchange calculator, free bet calculator, weekly bet clubs tracker, accumulator matched betting, Raspberry Pi matched betting",
+        "description": "Personal matched-betting calculator, close-odds finder, weekly bet club tracker, and private profit log — free for personal use without a monthly software fee.",
         "license": "https://github.com/DockOdds/DockOdds/blob/main/LICENSE",
         "codeRepository": "https://github.com/DockOdds/DockOdds",
         "image": "https://dockodds.co.uk/screenshots/odds-search.png",
@@ -74,41 +74,12 @@
           "priceCurrency": "GBP"
         },
         "featureList": [
-          "Lightweight single Rust binary + embedded SQLite built for Raspberry Pi and Docker",
-          "Cached 7-day Odds Search and accumulator (acca) finder across Smarkets, Betfair Exchange, and Matchbook",
-          "Live qualifying, SNR free-bet, and SR free-bet lay calculator",
-          "Bring-your-own free-tier API key support (The Odds API, OddsPapi) or offline Manual entry",
-          "Weekly bet clubs with automatic Monday 01:00 UK to-do queueing and Mon-Sun progress tracking",
-          "Single and multi-bet offer to-dos, atomic SQLite bet logging, two-click settlements, and 6-month P&L summaries",
-          "Optional Bearer-authenticated External Free-Bet REST API"
-        ]
-      },
-      {
-        "@type": "HowTo",
-        "name": "How to self-host DockOdds on a Raspberry Pi or computer with Docker",
-        "description": "Deploy DockOdds locally in five commands using Docker and Git.",
-        "totalTime": "PT2M",
-        "step": [
-          {
-            "@type": "HowToStep",
-            "name": "Clone the repository",
-            "text": "Run git clone https://github.com/DockOdds/DockOdds.git && cd DockOdds"
-          },
-          {
-            "@type": "HowToStep",
-            "name": "Build the lightweight Docker container",
-            "text": "Run docker compose build"
-          },
-          {
-            "@type": "HowToStep",
-            "name": "Set your workspace password",
-            "text": "Run docker compose run --rm matchedbetter secret set app-password and enter a 16+ character password."
-          },
-          {
-            "@type": "HowToStep",
-            "name": "Start DockOdds",
-            "text": "Run docker compose up -d and open http://localhost:8080 in your browser."
-          }
+          "Close-odds finder across Smarkets, Betfair Exchange, and Matchbook",
+          "Live qualifying, free bet, and accumulator lay calculator",
+          "Weekly bet clubs automatically added to your to-do list every Monday morning",
+          "Private profit tracker with two-click settlements and withdrawal tracking",
+          "Guided 1-minute setup for username, password, currency, and exchange",
+          "Lightweight enough to run free at home on a PC, Mac, or Raspberry Pi"
         ]
       },
       {
@@ -119,47 +90,39 @@
             "name": "Is DockOdds free for personal use?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Every feature in the repository is free for personal non-commercial use under the PolyForm Noncommercial License 1.0.0, with no paywalls or recurring software fee. Ongoing development is supported voluntarily via GitHub Sponsors."
+              "text": "Yes. The full DockOdds app is free for personal use with no monthly software fee and no locked features. Ongoing development is supported voluntarily via GitHub Sponsors."
             }
           },
           {
             "@type": "Question",
-            "name": "Do I need a paid odds API subscription?",
+            "name": "Do I need to be technical to use DockOdds?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. You can use Manual entry mode with no API key at all, or connect your own free-tier key from The Odds API (500 requests per month) or OddsPapi (250 per month). Searching saved odds in DockOdds costs 0 credits."
+              "text": "No. You can launch your own private workspace in a couple of clicks and follow the guided welcome screen to pick your username, password, currency, and exchange — or run it free at home on your computer or a Raspberry Pi."
             }
           },
           {
             "@type": "Question",
-            "name": "Does DockOdds need my bookmaker or exchange passwords?",
+            "name": "Do I need to pay for an odds feed?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. DockOdds never asks for bookmaker or exchange logins and never places bets for you. It calculates lay stakes, compares odds from your chosen API or manual entry, and stores your personal bet log locally in SQLite."
+              "text": "No. You can type odds straight into the calculator for free with no feed at all, or connect a free personal key from The Odds API (500 free pulls a month) or OddsPapi (250 a month). Searching saved odds inside DockOdds is always unlimited and uses 0 credits."
             }
           },
           {
             "@type": "Question",
-            "name": "Can I use DockOdds if I am not a developer?",
+            "name": "Does DockOdds ever ask for my bookmaker or exchange logins?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. A quick-deploy low-cost hosted container option is coming soon so you can launch a private DockOdds server in a couple of clicks without using a terminal, or you can self-host free at home using Docker Desktop in five copy-and-paste commands."
+              "text": "Never. DockOdds never asks for your bookmaker or exchange passwords and never places bets for you. It simply finds close odds, calculates your lay stakes, and keeps your personal profit log private to you."
             }
           },
           {
             "@type": "Question",
-            "name": "Will DockOdds run on a Raspberry Pi?",
+            "name": "Will DockOdds run on a Raspberry Pi or older computer?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. DockOdds is built in Rust as a single lightweight binary with embedded SQLite and no external database server, so it runs smoothly on a Raspberry Pi (such as a Pi 3, 4, 5, or Zero 2 W) using very little RAM and CPU."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How does DockOdds avoid wasting free API credits?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "DockOdds separates searching saved odds (0 credits) from fetching fresh odds. Every paid refresh displays the estimated credit cost and remaining balance for confirmation first, enforces configurable monthly caps, and caches snapshots locally so one daily fetch per active league is typically enough."
+              "text": "Yes. DockOdds is built to be ultra-lightweight, so it runs quietly 24/7 on a Raspberry Pi, spare laptop, PC, Mac, or a low-cost cloud host using very little memory or power."
             }
           }
         ]
@@ -177,12 +140,12 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="#why-cheap">Why DockOdds</a>
-        <a href="#features">Main Features</a>
+        <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#quick-deploy">Get Started</a>
         <a href="#roadmap">Roadmap</a>
         <a href="#faq">FAQ</a>
-        <a href="#license">Sponsorship &amp; Licence</a>
+        <a href="#license">Free &amp; Sponsors</a>
         <a class="nav-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor</a>
         <a class="nav-cta" href="https://github.com/DockOdds/DockOdds">GitHub</a>
       </nav>
@@ -193,23 +156,23 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="pill">Lightweight Rust &amp; SQLite · Runs on a Raspberry Pi · Free to self-host</span>
-          <h1>Simple matched-betting maths — <span>built to run anywhere.</span></h1>
+          <span class="pill">No monthly fee · Private to you · Runs anywhere (even a Raspberry Pi)</span>
+          <h1>Simple matched betting — <span>without the monthly subscription.</span></h1>
           <p class="hero-lead">
-            DockOdds is a lightweight Rust &amp; SQLite app that does nothing fancy—just straightforward maths applied to
-            bookmaker and exchange odds (pulled from your own API key or entered manually).
-            Run it 24/7 on a Raspberry Pi or your own computer for free, or use the upcoming quick-deploy hosted server.
+            Find close bookmaker and exchange odds, calculate your exact lay stake in seconds,
+            keep on top of weekly bet clubs, and track your real profit — all in your own private workspace.
+            Launch it in a couple of clicks or run it free at home on your computer or a Raspberry Pi.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#guide-docker">Run on Raspberry Pi / Docker</a>
-            <a class="btn btn-ghost" href="#quick-deploy">Quick-deploy server <span class="btn-tag">Coming soon</span></a>
+            <a class="btn btn-primary" href="#quick-deploy">Get started</a>
+            <a class="btn btn-ghost" href="#screenshots">See how it looks</a>
             <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor on GitHub</a>
           </div>
           <ul class="hero-points">
-            <li>Built to be ultra-lightweight: single Rust binary + SQLite, zero heavy background services</li>
-            <li>Runs effortlessly 24/7 on a Raspberry Pi, spare PC, Mac, or low-cost cloud container</li>
-            <li>Straightforward lay-bet maths applied to API or manual odds—nothing fancy</li>
-            <li>Full app free for personal use — optional GitHub Sponsors</li>
+            <li>Guided 1-minute welcome setup: pick your username, password, currency &amp; exchange</li>
+            <li>Close-odds finder, live lay calculator, weekly bet clubs &amp; monthly profit tracker</li>
+            <li>Built to be super lightweight — runs smoothly on a Raspberry Pi, PC, Mac, or cheap cloud host</li>
+            <li>100% private to you — never asks for bookmaker or exchange passwords</li>
           </ul>
         </div>
 
@@ -217,15 +180,15 @@
           <div class="mock-bar">
             <span class="mock-bar-brand">
               <img src="./dockodds.png" width="22" height="22" alt="">
-              DockOdds · Odds Search &amp; Bet Log
+              DockOdds · Odds Search &amp; Profit Log
             </span>
-            <span class="mock-tag">Cached · 1 fetch/day</span>
+            <span class="mock-tag">Saved odds · £0/mo</span>
           </div>
           <div class="mock-body">
             <div class="mock-row">
               <div>
                 <strong>Arsenal v Chelsea · Arsenal</strong>
-                <span>Coral 3.10 back / Smarkets 3.15 lay · £42 lay avail</span>
+                <span>Coral 3.10 back / Smarkets 3.15 lay · £42 available</span>
               </div>
               <span class="mock-pnl">+£6.57</span>
             </div>
@@ -246,8 +209,8 @@
             </div>
           </div>
           <div class="mock-footer">
-            <span>Close-enough saved odds cost 0 credits</span>
-            <span class="mock-badge-amber">Refresh confirms key quota</span>
+            <span>Searching saved odds is always free</span>
+            <span class="mock-badge-amber">Checks cost before refreshing</span>
           </div>
         </aside>
       </div>
@@ -256,11 +219,12 @@
     <section class="band" id="why-cheap">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Lightweight by design</span>
-          <h2>Standard odds arithmetic, light enough for a Raspberry Pi.</h2>
+          <span class="eyebrow">Why pay £25–£40 a month?</span>
+          <h2>Just the tools you actually use, without the recurring bill.</h2>
           <p>
-            Strip away the sales pitch and matched-betting tools are simply a mathematical calculation applied to bookmaker and exchange odds pulled from an API.
-            DockOdds is written in Rust with embedded SQLite and no external database server—so it runs quietly on a Raspberry Pi or home PC with minimal RAM and power, caching pre-match snapshots locally so one daily pull on your free-tier key is usually enough.
+            Matched betting doesn't need a bloated subscription site. At its heart, it's straightforward odds maths,
+            a tidy list of offers and weekly bet clubs, and an honest record of your profit.
+            DockOdds keeps everything lightweight and private — light enough to run quietly on a Raspberry Pi or spare computer, or on a low-cost personal cloud server.
           </p>
         </div>
 
@@ -268,28 +232,28 @@
           <div class="card">
             <h3>Typical matched-betting subscription</h3>
             <div class="price-line">
-              <span class="price-big price-bad">Monthly fee</span>
-              <span class="price-sub">ongoing recurring subscription</span>
+              <span class="price-big price-bad">£25–£40/mo</span>
+              <span class="price-sub">every single month</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark no">✕</span> Recurring bill even when you only place a few weekend offers</li>
-              <li><span class="mark no">✕</span> Live feeds for dozens of sports you may never touch</li>
-              <li><span class="mark no">✕</span> Your bet log and bankroll history sit on someone else's server</li>
-              <li><span class="mark no">✕</span> Stop paying and you lose your tracking workflow</li>
+              <li><span class="mark no">✕</span> Eats into your profit even on quiet weeks</li>
+              <li><span class="mark no">✕</span> Cluttered with dozens of extras you never touch</li>
+              <li><span class="mark no">✕</span> Your bet history sits on someone else's website</li>
+              <li><span class="mark no">✕</span> Cancel your subscription and you lose your tracker</li>
             </ul>
           </div>
 
           <div class="card card-highlight">
-            <h3>DockOdds (Raspberry Pi, PC, or your own server)</h3>
+            <h3>DockOdds (Your own private workspace)</h3>
             <div class="price-line">
               <span class="price-big price-good">Free</span>
-              <span class="price-sub">at home on a Raspberry Pi or PC · or low-cost host</span>
+              <span class="price-sub">at home on a Raspberry Pi or PC · or pennies on cloud</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Lightweight single Rust binary + SQLite — runs 24/7 on a Raspberry Pi</li>
-              <li><span class="mark ok">✓</span> Odds Search, live lay calculator, to-dos &amp; bet log — no paywalled features</li>
-              <li><span class="mark ok">✓</span> Straightforward maths on API odds (free tiers often cover 1 fetch/day)</li>
-              <li><span class="mark ok">✓</span> Manual entry mode works anytime with zero API keys</li>
+              <li><span class="mark ok">✓</span> Odds Search, live calculator, weekly bet clubs &amp; profit log included</li>
+              <li><span class="mark ok">✓</span> Works with free-tier odds feeds (usually 1 refresh/day is plenty)</li>
+              <li><span class="mark ok">✓</span> Works completely free with manual odds entry too</li>
+              <li><span class="mark ok">✓</span> Lightweight enough to run 24/7 on a Raspberry Pi, PC, or Mac</li>
             </ul>
           </div>
         </div>
@@ -299,46 +263,41 @@
     <section class="band band-alt" id="features">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">What it actually does</span>
-          <h2>API odds + lay maths + local bet ledger.</h2>
-          <p>Nothing clever or opaque: DockOdds applies standard qualifying and free-bet lay equations to saved API odds (or manual prices) and records your results locally.</p>
+          <span class="eyebrow">Everything in one tidy place</span>
+          <h2>Find close matches, track offers, and see your real profit.</h2>
+          <p>Designed to feel simple from day one — open DockOdds on your phone or laptop and get straight to placing and logging.</p>
         </div>
 
         <div class="features-grid">
           <article class="card feature-card">
-            <span class="feature-tag">Main feature #1</span>
-            <h3>Odds Search &amp; live calculator</h3>
-            <p>Rank cached SQLite odds by mathematical return across your configured sports and leagues, click <strong>Use match</strong> to load the live lay calculator with direct bookmaker and Smarkets match links, and verify live prices before placing.</p>
+            <span class="feature-tag">Odds finder</span>
+            <h3>Close matches &amp; live calculator</h3>
+            <p>Search the next 7 days of football (or other sports) for singles or accumulators, ranked by lowest qualifying loss or highest free-bet return. Click <strong>Use match</strong> to see your exact lay stake, copy it in one click, and open the bookie and exchange directly.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">Main feature #2</span>
-            <h3>Atomic bet logging &amp; ledger</h3>
-            <p>Logging a bet saves the calculation, records the conservative lower expected P&amp;L, and completes the linked to-do in one transaction. Settle outcomes fast and track every pending withdrawal by venue.</p>
+            <span class="feature-tag">Weekly routine</span>
+            <h3>Weekly bet clubs on autopilot</h3>
+            <p>Set up your regular weekly bet clubs (like <em>Bet £25 get £5 free</em>) once. Every Monday morning at 1am UK, DockOdds adds them straight to your To-do list with Sunday's deadline and tracks your progress all week.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">User API keys (BYOK)</span>
-            <h3>Quota caps &amp; cost confirmation</h3>
-            <p>Store your own The Odds API or OddsPapi key inside a private SQLite vault. API keys are limited—so DockOdds shows an estimate, remaining balance, and monthly cap before every paid request.</p>
+            <span class="feature-tag">Profit tracking</span>
+            <h3>Two-click settlements &amp; withdrawals</h3>
+            <p>Log bets in one click and tick off your to-do automatically. After full time, click <strong>Back won</strong> or <strong>Lay won</strong> to settle your exact profit, track money waiting to withdraw from each bookie, and view 6-month profit charts.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">Recurring offers</span>
-            <h3>Weekly bet clubs &amp; Monday 01:00 auto-queue</h3>
-            <p>Configure recurring weekly bet clubs using the exact same form as To-dos. Every Monday at 01:00 UK time, DockOdds automatically adds each active club's qualifying and free bets to your To-dos with Sunday's deadline and tracks your Mon–Sun progress as bets are logged.</p>
+            <span class="feature-tag">Your bookies only</span>
+            <h3>Good, Prospective &amp; Gubbed lists</h3>
+            <p>Keep only the bookmaker accounts you actually use. Move restricted accounts to <strong>Gubbed</strong> so they stay out of your way, and link sister sites if you want to keep things organised.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">Clean bookie curation</span>
-            <h3>Good, Prospective &amp; Gubbed</h3>
-            <p>Add only the bookmaker accounts you use, organise them across Good, Prospective, and Gubbed, link sister firms, and keep gubbed bookies out of selectors.</p>
+            <span class="feature-tag">Super lightweight</span>
+            <h3>Runs on a Raspberry Pi or any PC</h3>
+            <p>Built from the ground up to stay tiny and fast. Leave it running quietly 24/7 on a Raspberry Pi, a spare laptop, or a low-cost personal cloud server — accessible from your phone or computer with your own login and currency.</p>
           </article>
           <article class="card feature-card">
-            <span class="feature-tag">Lightweight &amp; Pi-ready</span>
-            <h3>Single Rust binary &amp; embedded SQLite</h3>
-            <p>No separate database server, no heavy runtime, and minimal RAM usage—built to run quietly 24/7 on a Raspberry Pi, spare laptop, or tiny cloud container, with configurable bet-history retention and auto-log profit strategies.</p>
-          </article>
-          <article class="card feature-card">
-            <span class="feature-tag">Community supported</span>
-            <h3>Sustained by GitHub Sponsors</h3>
-            <p>Every feature remains open for personal non-commercial use without paywalls. Even a small monthly contribution on <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a> directly helps cover ongoing development, testing, and maintenance costs.</p>
+            <span class="feature-tag">No credit surprises</span>
+            <h3>Built-in odds quota guard</h3>
+            <p>Searching saved odds is always free and unlimited. Whenever you click <strong>Get fresh matches</strong>, DockOdds shows you how many free credits it will use and asks you to confirm first.</p>
           </article>
         </div>
       </div>
@@ -347,49 +306,49 @@
     <section class="band" id="screenshots">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Inside the workspace</span>
+          <span class="eyebrow">Inside DockOdds</span>
           <h2>Clean, fast, and built around the numbers.</h2>
-          <p>Screenshots from a sample DockOdds workspace (synthetic demo data)—click any image to view full size.</p>
+          <p>Real screenshots of the workspace (with sample bets) — click any image to zoom in.</p>
         </div>
 
         <figure class="shot-card shot-featured">
           <a href="./screenshots/odds-search.png" target="_blank" rel="noopener noreferrer">
-            <img src="./screenshots/odds-search.png" alt="DockOdds Odds Search showing closest back and lay matches sorted by odds difference alongside the live lay calculator" width="1360" height="900">
+            <img src="./screenshots/odds-search.png" alt="DockOdds Odds Search showing close back and lay matches alongside the live lay calculator" width="1360" height="900">
           </a>
           <figcaption>
             <strong>Odds Search &amp; Live Calculator</strong>
-            <span>Qualifying bets sort by lowest loss after commission with exact bet instructions, spread badges, one-click Lay stake copy, and direct exchange links.</span>
+            <span>See the best matches first with exact lay stakes, liability, one-click Copy, and direct links to the bookmaker and exchange.</span>
           </figcaption>
         </figure>
 
         <div class="shots-grid">
           <figure class="shot-card">
             <a href="./screenshots/todos.png" target="_blank" rel="noopener noreferrer">
-              <img src="./screenshots/todos.png" alt="DockOdds To-dos screen showing queued qualifying and free bets alongside the multi-bet add form" width="1360" height="860" loading="lazy">
+              <img src="./screenshots/todos.png" alt="DockOdds To-dos screen showing queued qualifying and free bets alongside the offer form" width="1360" height="860" loading="lazy">
             </a>
             <figcaption>
-              <strong>Offer To-dos (Single &amp; Multi-Bet)</strong>
-              <span>Queue qualifying bets and free bets in one form, then click Open to jump straight into Odds Search.</span>
+              <strong>Offer To-dos &amp; Weekly Bet Clubs</strong>
+              <span>Add a multi-bet offer or weekly bet club in seconds, then click Open to jump straight into matching odds.</span>
             </figcaption>
           </figure>
 
           <figure class="shot-card">
             <a href="./screenshots/summaries.png" target="_blank" rel="noopener noreferrer">
-              <img src="./screenshots/summaries.png" alt="DockOdds Summaries screen showing settled profit and loss, open bet estimates, betting cadence, and monthly bars" width="1360" height="860" loading="lazy">
+              <img src="./screenshots/summaries.png" alt="DockOdds Summaries screen showing settled profit, open bets, weekly activity, and monthly profit bars" width="1360" height="860" loading="lazy">
             </a>
             <figcaption>
-              <strong>Summaries &amp; Monthly P&amp;L</strong>
-              <span>Track settled profit, open estimates, betting cadence, withdrawals, and monthly performance bars locally.</span>
+              <strong>Monthly Profit &amp; Summaries</strong>
+              <span>See your settled profit, open bets, weekly betting cadence, pending withdrawals, and 6-month profit bars at a glance.</span>
             </figcaption>
           </figure>
 
           <figure class="shot-card">
             <a href="./screenshots/settings.png" target="_blank" rel="noopener noreferrer">
-              <img src="./screenshots/settings.png" alt="DockOdds Settings screen with Matching, APIs and Quota, Sports, Bet Log, and Appearance tabs" width="1360" height="860" loading="lazy">
+              <img src="./screenshots/settings.png" alt="DockOdds Settings screen with Matching, APIs, Sports, Bet Log, and Appearance tabs" width="1360" height="860" loading="lazy">
             </a>
             <figcaption>
-              <strong>Categorised Settings</strong>
-              <span>Configure your exchange, commission, match window, qualifying &amp; free-bet min/max odds, sports, API caps, and theme colours.</span>
+              <strong>Simple Settings &amp; Colours</strong>
+              <span>Pick your currency, exchange, commission, min/max odds, sports, and even customise your favourite colour theme.</span>
             </figcaption>
           </figure>
         </div>
@@ -399,133 +358,131 @@
     <section class="band band-alt" id="guides">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Getting started &amp; guides</span>
-          <h2>Easy to get running — whether you're technical or not.</h2>
-          <p>Start with the upcoming quick-deploy low-cost hosted server, or run DockOdds completely free on your own computer.</p>
+          <span class="eyebrow">Getting started</span>
+          <h2>Up and running in minutes — no tech skills needed.</h2>
+          <p>Launch your own private workspace in the cloud, or run it completely free at home on a Raspberry Pi, PC, or Mac.</p>
         </div>
 
         <div class="guides-layout">
           <article class="guide-card guide-featured" id="quick-deploy">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">1A</span>Quick-Deploy Low-Cost Hosted Server</h3>
-              <span class="guide-pill guide-pill-soon">Coming soon</span>
+              <h3 class="guide-title"><span class="guide-num">1A</span>Quick 1-Click Cloud Workspace</h3>
+              <span class="guide-pill guide-pill-soon">Launching soon</span>
             </div>
             <p>
-              <strong>Not a developer? Start here.</strong> We're preparing a ready-to-launch hosted container URL so you can spin up your own private DockOdds workspace on a low-cost cloud server in a couple of clicks—no terminal, no coding, and without a monthly fee.
+              <strong>Want the easiest option? Start here.</strong> Spin up your own private DockOdds link in a couple of clicks on low-cost hosting — nothing to install on your computer, and your workspace stays private to you.
             </p>
             <div class="deploy-box">
               <div>
-                <strong>Hosted container quick-deploy URL</strong>
-                <span class="deploy-sub">One-click personal server setup on low-cost hosting — your own private password, API key, and bet history.</span>
+                <strong>1-Click Private Workspace</strong>
+                <span class="deploy-sub">Your own private web address, your own login, and your own saved bet history — no monthly DockOdds fee.</span>
               </div>
-              <span class="btn btn-soon" aria-disabled="true">Hosted container URL · Coming soon</span>
+              <span class="btn btn-soon" aria-disabled="true">1-Click Deploy · Coming soon</span>
             </div>
             <ol class="steps">
-              <li><strong>Click to deploy (coming soon):</strong> Launch your own private DockOdds container on a low-cost host in under two minutes.</li>
-              <li><strong>Set your workspace password:</strong> Choose a private password so only you can open your workspace from your phone or laptop.</li>
-              <li><strong>Start matching &amp; logging:</strong> Add your bookies, optionally paste a free-tier odds API key (or use Manual entry), and you're ready.</li>
+              <li><strong>Click to launch:</strong> Your own private copy of DockOdds starts automatically in about a minute.</li>
+              <li><strong>Follow the welcome screen:</strong> Choose your username, password, currency (£/€/$), lay exchange, and optional free odds feed.</li>
+              <li><strong>Start matching &amp; logging:</strong> Open it from your phone or laptop anytime — all your bets stay private to your account.</li>
             </ol>
           </article>
 
           <article class="guide-card" id="guide-docker">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">1B</span>Run Free on a Raspberry Pi, PC, or Mac (Docker)</h3>
-              <span class="guide-pill">Lightweight · Pi-ready</span>
+              <h3 class="guide-title"><span class="guide-num">1B</span>Run Free at Home (Raspberry Pi, PC, or Mac)</h3>
+              <span class="guide-pill">100% Free · Lightweight</span>
             </div>
-            <p>Because DockOdds is a single lightweight Rust binary with embedded SQLite, it runs comfortably on a <strong>Raspberry Pi</strong> (Pi 3, 4, 5, or Zero 2 W) as well as Windows, macOS, or Linux. Install <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker</a> and <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a>, open Terminal or PowerShell, and run these 5 lines:</p>
+            <p>
+              DockOdds is built to be super lightweight, so it runs effortlessly on a <strong>Raspberry Pi</strong> (3, 4, 5, or Zero 2 W) or any Windows, Mac, or Linux computer for free.
+              Once you install free <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener noreferrer">Docker</a> and <a href="https://git-scm.com/downloads" target="_blank" rel="noopener noreferrer">Git</a>, just copy and paste these 4 lines once:
+            </p>
             <pre class="code">git clone https://github.com/DockOdds/DockOdds.git
 cd DockOdds
 docker compose build
-docker compose run --rm matchedbetter secret set app-password
 docker compose up -d</pre>
             <ol class="steps">
-              <li>When asked by line 4, type a private password (16+ characters) that you'll use to sign in.</li>
-              <li>Open <code class="inline">http://localhost:8080</code> in your browser and sign in. Your bet history is saved automatically on your computer.</li>
-              <li><em>Optional desktop shortcut:</em> Run <code class="inline">docker compose -f compose.yaml -f docker/compose.local.yaml up -d</code> and open <code class="inline">http://127.0.0.1:18081</code> for password-free access on your own machine only.</li>
+              <li>Open <code class="inline">http://localhost:8080</code> in your web browser.</li>
+              <li>Complete the quick welcome screen to set your <strong>username, password, currency, and exchange</strong>.</li>
+              <li>That's it — your bets and settings save automatically on your own device.</li>
             </ol>
           </article>
 
           <article class="guide-card" id="guide-api-keys">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">2</span>Getting &amp; adding a free odds API key</h3>
-              <span class="guide-pill">2 minutes · No coding</span>
+              <h3 class="guide-title"><span class="guide-num">2</span>Connect a free odds feed (2 minutes)</h3>
+              <span class="guide-pill">Optional · Free tiers</span>
             </div>
             <p>
-              Think of an <strong>API key</strong> as a personal free pass from an odds data website—it lets your DockOdds workspace fetch bookmaker and exchange prices directly for you.
-              Your key is saved privately on your own server and never shared. You can also skip API keys entirely and use <strong>Manual entry</strong> mode.
+              To let DockOdds pull bookmaker and exchange prices for you automatically, you just paste a free personal pass (called an <strong>API key</strong>) from an odds website into Settings.
+              Prefer to skip this? You can always use <strong>Manual entry</strong> mode and type prices straight into the calculator.
             </p>
 
             <div class="provider-grid">
               <div class="provider-box">
-                <span class="provider-cost">Recommended · Free tier</span>
-                <h4>The Odds API (500/month free)</h4>
-                <p>Easiest starting point—covers UK &amp; European football against Smarkets, Betfair Exchange, and Matchbook.</p>
+                <span class="provider-cost">Recommended · Free plan</span>
+                <h4>The Odds API (500 free pulls/month)</h4>
+                <p>Covers UK &amp; European football against Smarkets, Betfair Exchange, and Matchbook.</p>
                 <ul>
-                  <li>Visit <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer"><strong>the-odds-api.com</strong></a> and click <strong>Get API Key</strong> (free plan, no card needed).</li>
+                  <li>Go to <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer"><strong>the-odds-api.com</strong></a> and click <strong>Get API Key</strong> (free plan, no card needed).</li>
                   <li>Confirm your email and copy the key they send you.</li>
-                  <li>In DockOdds, open <strong>Settings → APIs &amp; Quota → Provider keys</strong>, pick <strong>The Odds API</strong>, paste your key, and click <strong>Save key</strong>.</li>
+                  <li>Paste it during the welcome setup — or anytime in <strong>Settings → APIs &amp; Quota</strong>.</li>
                 </ul>
               </div>
 
               <div class="provider-box">
-                <span class="provider-cost">Alternative · Free tier</span>
-                <h4>OddsPapi (250/month free)</h4>
-                <p>Covers Premier League fixtures with exchange lay depth for major UK bookies.</p>
+                <span class="provider-cost">Alternative · Free plan</span>
+                <h4>OddsPapi (250 free pulls/month)</h4>
+                <p>Great extra option for Premier League matches and major UK bookies.</p>
                 <ul>
-                  <li>Sign up for a free key at <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer"><strong>oddspapi.io</strong></a>.</li>
-                  <li>Paste it under <strong>Settings → APIs &amp; Quota → Provider keys → OddsPapi</strong> and click <strong>Save key</strong>.</li>
-                  <li>Select <strong>OddsPapi</strong> as your provider under <strong>Settings → Matching</strong>.</li>
+                  <li>Grab a free key at <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer"><strong>oddspapi.io</strong></a>.</li>
+                  <li>Paste it under <strong>Settings → APIs &amp; Quota</strong> and select <strong>OddsPapi</strong> in <strong>Settings → Matching</strong>.</li>
                 </ul>
               </div>
 
               <div class="provider-box">
-                <span class="provider-cost">No key needed</span>
+                <span class="provider-cost">Zero setup</span>
                 <h4>Manual entry</h4>
-                <p>Use the live calculator, to-dos, bet log, and monthly summaries with zero external APIs.</p>
+                <p>Use the live calculator, weekly bet clubs, to-dos, and profit tracker with no odds feed at all.</p>
                 <ul>
-                  <li>Pick <strong>Manual entry</strong> in <strong>Settings → Matching</strong>.</li>
-                  <li>Type back and lay odds directly into the Calculator and click <strong>Log bet</strong>.</li>
-                  <li>Ideal when you already have bookmaker and exchange tabs open.</li>
+                  <li>Choose <strong>Manual entry</strong> in the welcome screen or Settings.</li>
+                  <li>Type back and lay odds into the Calculator and click <strong>Log bet</strong>.</li>
                 </ul>
               </div>
             </div>
 
             <div class="callout">
-              <strong>Built-in quota safety:</strong> Your monthly usage ring sits right in the top bar (with full stats and reset dates under <strong>Settings → APIs &amp; Quota</strong>). You can adjust your monthly safety caps anytime, and DockOdds always shows the estimated credit cost and asks you to confirm before contacting a provider.
+              <strong>No wasted credits:</strong> Your remaining monthly allowance is always visible in the top bar, and DockOdds always asks you to confirm before pulling fresh odds.
             </div>
           </article>
 
           <article class="guide-card" id="guide-close-enough">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">3</span>How searches work &amp; filtering efficiently</h3>
-              <span class="guide-pill">Save credits · Find tighter matches</span>
+              <h3 class="guide-title"><span class="guide-num">3</span>Finding close matches without burning credits</h3>
+              <span class="guide-pill">Quick tips</span>
             </div>
             <p>
-              DockOdds separates <strong>searching saved odds (0 credits)</strong> from <strong>fetching fresh odds</strong> so a single daily pull usually covers your whole day:
+              Pre-match football odds rarely jump wildly overnight, so one quick refresh a day is usually enough to cover all your offers:
             </p>
             <ol class="steps">
-              <li><strong>Know the two buttons:</strong> <strong>Search matches</strong> reads odds already saved inside DockOdds for <strong>0 credits</strong>—use it as often as you like when changing stakes, bookies, or bet type. <strong>Get fresh matches</strong> calls your API provider and always asks you to confirm the credit cost first.</li>
-              <li><strong>How results are sorted:</strong> <strong>Qualifying bets</strong> sort by <strong>lowest loss after commission</strong> (ties favour verified liquidity, then the smallest odds gap), showing the exact bet and prices on every row. <strong>Free bets</strong> sort by <strong>highest guaranteed return</strong> first.</li>
-              <li><strong>Pick a single league when refreshing:</strong> Pulling one league (e.g. <em>Premier League</em>) costs just 1 credit, whereas pulling <em>All Football</em> costs 1 credit per enabled league. Turn off leagues you don't bet on in <strong>Settings → Sports</strong>.</li>
-              <li><strong>Set default Min &amp; Max odds once:</strong> Under <strong>Settings → Matching</strong>, set separate minimum and maximum odds for <strong>Qualifying</strong> (e.g. <code class="inline">1.50</code>–<code class="inline">5.00</code>) and <strong>Free bets</strong> (e.g. <code class="inline">4.00</code>–<code class="inline">10.00</code>), and adjust the <strong>Match window</strong> (7 days by default).</li>
-              <li><strong>Reuse saved odds with "Similar odds to":</strong> If a bookmaker isn't directly in your API feed, pick another bookmaker with saved odds right inside <strong>Odds Search</strong> to reuse already-fetched fixtures for 0 credits—then click <strong>Use match</strong>, check live prices on the bookmaker and exchange, copy the lay stake, and place both bets.</li>
+              <li><strong>Search saved odds for free:</strong> Clicking <strong>Search matches</strong> uses <strong>0 credits</strong> — change stakes, switch bookies, or toggle Qualifying / Free bet as many times as you like.</li>
+              <li><strong>Refresh once a day:</strong> Click <strong>Get fresh matches</strong> when you want updated prices — DockOdds shows the exact credit cost first so there are never any surprises.</li>
+              <li><strong>Set your preferred odds range once:</strong> In <strong>Settings → Matching</strong>, set your min/max odds for Qualifying bets (e.g. <code class="inline">1.50</code>–<code class="inline">5.00</code>) and Free bets (e.g. <code class="inline">4.00</code>–<code class="inline">10.00</code>) so unsuitable games are hidden automatically.</li>
+              <li><strong>Always check live prices before placing:</strong> Click <strong>Use match</strong> to open the bookmaker and exchange, confirm the live odds still look good, copy the lay stake, place both bets, and hit <strong>Log bet</strong>.</li>
             </ol>
           </article>
 
           <article class="guide-card" id="guide-logging">
             <div class="guide-head">
-              <h3 class="guide-title"><span class="guide-num">4</span>Guide to bet logging, settlements &amp; tidy storage</h3>
-              <span class="guide-pill">Core ledger workflow</span>
+              <h3 class="guide-title"><span class="guide-num">4</span>Weekly bet clubs, settlements &amp; profit tracking</h3>
+              <span class="guide-pill">Everyday workflow</span>
             </div>
             <p>
-              Clean logging is what turns matched betting from guesswork into measurable profit. Every bet and calculation stays in your local SQLite database:
+              Keeping a clean log is what turns matched betting into steady, predictable profit:
             </p>
             <ol class="steps">
-              <li><strong>Start with a To-do (single or multi-bet):</strong> Add an offer in <strong>To-dos</strong> with your number of qualifying bets and free bets (plus stakes, deadline, and any offer terms) in one form, then click <strong>Open</strong> to pre-fill <strong>Odds Search</strong>.</li>
-              <li><strong>Log the bet atomically:</strong> Once both bets are placed, click <strong>Log bet</strong>. DockOdds records the bet (or auto-logs profit using your chosen strategy in <strong>Settings</strong>), completes any linked to-do in the same SQLite transaction, and returns you to <strong>To-dos</strong>.</li>
-              <li><strong>Settle in two clicks after full time:</strong> Open <strong>Bet log → Open bets</strong>, click <strong>Settle</strong>, and use <strong>Back won</strong> or <strong>Lay won</strong> quick-fill buttons to populate exact net profit/loss and which venue holds the winnings (fully editable if odds changed slightly).</li>
-              <li><strong>Track withdrawals &amp; monthly P&amp;L:</strong> Mark each venue withdrawal once it hits your bank, and check <strong>Summaries</strong> for 6-month profit bars, manual entries, and venue totals.</li>
-              <li><strong>Keep history tidy:</strong> Set your preferred retention window in <strong>Settings → Bet history &amp; auto-log</strong> so older settled bets roll up into totals automatically while keeping your database compact.</li>
+              <li><strong>Set up weekly bet clubs once:</strong> Add your regular weekly clubs in <strong>Bet clubs</strong>. Every Monday at 1am UK, DockOdds adds them to your <strong>To-dos</strong> list automatically and tracks your progress through Sunday.</li>
+              <li><strong>Log bets in one click:</strong> Clicking <strong>Log bet</strong> saves the bet and ticks off the linked to-do automatically (or auto-logs profit if you turn that on in Settings).</li>
+              <li><strong>Settle in two clicks after full time:</strong> In <strong>Bet log</strong>, click <strong>Settle</strong> and press <strong>Back won</strong> or <strong>Lay won</strong> — DockOdds fills in your exact profit and which account holds the winnings.</li>
+              <li><strong>Track withdrawals &amp; monthly profit:</strong> Tick off withdrawals once they hit your bank, and check <strong>Summaries</strong> for your 6-month profit chart and weekly activity.</li>
             </ol>
           </article>
         </div>
@@ -535,36 +492,31 @@ docker compose up -d</pre>
     <section class="band" id="roadmap">
       <div class="wrap">
         <div class="section-head">
-          <span class="eyebrow">Project goals &amp; roadmap</span>
-          <h2>Where DockOdds is heading next.</h2>
-          <p>Focused, practical milestones to make DockOdds easier to deploy, more reliable, and more capable—without unnecessary bloat.</p>
+          <span class="eyebrow">What's coming next</span>
+          <h2>Simple, practical improvements — no bloat.</h2>
+          <p>We keep DockOdds focused on features that genuinely save you time every week.</p>
         </div>
 
         <ol class="roadmap-grid">
           <li class="card roadmap-card">
-            <span class="roadmap-status">Planned</span>
-            <h3>Hosted container deployment</h3>
-            <p>Launch a streamlined, low-cost hosted container option so users who prefer not to run Docker locally can deploy a private DockOdds workspace in minutes.</p>
+            <span class="roadmap-status">In progress</span>
+            <h3>1-Click cloud launch</h3>
+            <p>A simple 1-click launch button so anyone can spin up their own private DockOdds workspace in under a minute without installing anything.</p>
           </li>
           <li class="card roadmap-card">
             <span class="roadmap-status">Planned</span>
-            <h3>Reliable bookmaker links</h3>
-            <p>Expand and harden direct bookmaker event and market links so verified selections open cleanly and reliably across accounts.</p>
+            <h3>Even better direct bookie links</h3>
+            <p>Open more bookmaker matches directly from the calculator so placing verified bets takes even fewer clicks.</p>
           </li>
           <li class="card roadmap-card">
             <span class="roadmap-status">Planned</span>
-            <h3>Accumulator calculator &amp; ranking optimisation</h3>
-            <p>Add a dedicated accumulator calculator alongside ongoing optimisation of the odds-matching and ranking algorithms for tighter, faster results.</p>
+            <h3>More calculators</h3>
+            <p>Add extra everyday matched-betting calculators (like extra places and early payouts) while keeping the screens clean and easy to read.</p>
           </li>
           <li class="card roadmap-card">
             <span class="roadmap-status">Planned</span>
-            <h3>Automated email offer filter</h3>
-            <p>Build an optional email filter that extracts newly received promotional offers and adds them automatically to your To-dos list for a more robust workflow. <span class="roadmap-note">Recommended only when using a dedicated email account for matched betting.</span></p>
-          </li>
-          <li class="card roadmap-card">
-            <span class="roadmap-status">Planned</span>
-            <h3>Further calculators</h3>
-            <p>Expand the built-in calculation suite with additional matched-betting calculators while keeping the interface fast, clear, and easy to use.</p>
+            <h3>Optional offer email helper</h3>
+            <p>Automatically spot new free-bet offers from a dedicated matched-betting email inbox and drop them straight into your To-dos list.</p>
           </li>
         </ol>
       </div>
@@ -574,28 +526,26 @@ docker compose up -d</pre>
       <div class="wrap">
         <div class="sponsor-appeal" id="support">
           <div class="sponsor-appeal-copy">
-            <span class="eyebrow">Support ongoing development</span>
-            <h2>Help keep DockOdds independent, maintained, and free of paywalls.</h2>
+            <span class="eyebrow">Support DockOdds</span>
+            <h2>Built independently — free for personal use, zero paywalls.</h2>
             <p>
-              DockOdds is built and maintained independently so personal users can handle matched-betting maths and bet tracking without a monthly software fee.
-              Behind the scenes, keeping bookmaker and exchange integrations working, maintaining security updates, testing odds APIs, and funding development and hosting infrastructure carries real ongoing costs.
+              DockOdds is built and maintained independently so everyday matched bettors don't have to pay £30+ a month just for simple odds maths and a profit log.
             </p>
             <p>
-              If DockOdds saves you time or helps your workflow, <strong>even a small monthly contribution through GitHub Sponsors</strong> makes a meaningful difference in covering development costs and keeping the project moving forward.
+              If DockOdds saves you money or time each month, <strong>even a small monthly contribution on GitHub Sponsors</strong> helps cover ongoing updates, bookmaker fixes, and testing so DockOdds stays free for personal use.
             </p>
           </div>
           <div class="sponsor-appeal-cta">
             <a class="btn btn-sponsor btn-lg" href="https://github.com/sponsors/DockOdds">Sponsor DockOdds on GitHub</a>
-            <small>100% voluntary · Cancel anytime · Helps cover ongoing development costs</small>
+            <small>100% voluntary · Cancel anytime · Keeps DockOdds free of paywalls</small>
           </div>
         </div>
 
         <div class="section-head">
-          <span class="eyebrow">Sponsorship &amp; licensing</span>
-          <h2>Full app free for personal use. Sustained by community sponsorship.</h2>
+          <span class="eyebrow">Pricing &amp; licensing</span>
+          <h2>Free for personal use. Supported by the community.</h2>
           <p>
-            DockOdds is source-available under the <strong>PolyForm Noncommercial License 1.0.0</strong> with no feature locking or repo paywalling,
-            supported by GitHub Sponsors, and commercially licensable for businesses.
+            Every feature in DockOdds is free for personal use under the <strong>PolyForm Noncommercial License 1.0.0</strong>, with commercial licences available for businesses.
           </p>
         </div>
 
@@ -604,17 +554,17 @@ docker compose up -d</pre>
             <h3>Personal use</h3>
             <div class="price-line">
               <span class="price-big price-good">Free</span>
-              <span class="price-sub">PolyForm Noncommercial 1.0.0</span>
+              <span class="price-sub">No paywalls · Full app</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Odds Search, configurable sports &amp; similar-odds mapping (BYOK or manual)</li>
-              <li><span class="mark ok">✓</span> Live qualifying &amp; free-bet lay calculator with direct bookie &amp; Smarkets match links</li>
-              <li><span class="mark ok">✓</span> Single/multi-bet to-dos, bet log, settlements, auto-log profit &amp; history retention</li>
-              <li><span class="mark ok">✓</span> Locally hostable in Docker for your own personal use — no paywalled features</li>
+              <li><span class="mark ok">✓</span> Close-odds finder &amp; accumulator search (free odds feed or manual)</li>
+              <li><span class="mark ok">✓</span> Live qualifying &amp; free-bet calculator with direct bookie &amp; exchange links</li>
+              <li><span class="mark ok">✓</span> Weekly bet clubs, to-dos, two-click settlements &amp; monthly profit charts</li>
+              <li><span class="mark ok">✓</span> Run free at home on a Raspberry Pi, PC, or Mac — or on low-cost cloud</li>
             </ul>
             <div class="license-actions">
-              <a class="btn btn-dark" href="https://github.com/DockOdds/DockOdds">Get DockOdds on GitHub</a>
-              <a class="btn btn-outline" href="https://github.com/DockOdds/DockOdds/blob/main/LICENSE">Read LICENSE</a>
+              <a class="btn btn-dark" href="https://github.com/DockOdds/DockOdds">View on GitHub</a>
+              <a class="btn btn-outline" href="https://github.com/DockOdds/DockOdds/blob/main/LICENSE">Read Licence</a>
             </div>
           </div>
 
@@ -622,13 +572,12 @@ docker compose up -d</pre>
             <h3>GitHub Sponsors</h3>
             <div class="price-line">
               <span class="price-big price-sponsor">Support</span>
-              <span class="price-sub">even a small monthly amount helps</span>
+              <span class="price-sub">optional monthly or one-off</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Directly helps cover ongoing development, testing, and hosting costs</li>
-              <li><span class="mark ok">✓</span> Keeps every personal-use feature free with no paywalls or locked tiers</li>
-              <li><span class="mark ok">✓</span> Funds timely bug fixes, security updates, and bookie/exchange improvements</li>
-              <li><span class="mark ok">✓</span> Simple monthly or one-off support managed securely via GitHub</li>
+              <li><span class="mark ok">✓</span> Helps fund ongoing updates, fixes, and new calculators</li>
+              <li><span class="mark ok">✓</span> Keeps DockOdds free for personal use with zero paywalls</li>
+              <li><span class="mark ok">✓</span> Simple and secure via GitHub — cancel anytime</li>
             </ul>
             <div class="license-actions">
               <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Become a Sponsor</a>
@@ -639,12 +588,12 @@ docker compose up -d</pre>
             <h3>Business &amp; commercial</h3>
             <div class="price-line">
               <span class="price-big">Licence</span>
-              <span class="price-sub">required for business use</span>
+              <span class="price-sub">for commercial use</span>
             </div>
             <ul class="check-list">
-              <li><span class="mark ok">✓</span> Required for companies, paid services, syndicates, or commercial resale</li>
-              <li><span class="mark ok">✓</span> Covers hosted deployments or bundling DockOdds into commercial products</li>
-              <li><span class="mark ok">✓</span> Reach out via GitHub to arrange commercial terms</li>
+              <li><span class="mark ok">✓</span> Required for companies, paid tipster/matching services, or resale</li>
+              <li><span class="mark ok">✓</span> Covers commercial hosting or bundling into paid products</li>
+              <li><span class="mark ok">✓</span> Get in touch via GitHub to arrange a commercial licence</li>
             </ul>
             <div class="license-actions">
               <a class="btn btn-outline" href="https://github.com/DockOdds/DockOdds/issues">Enquire on GitHub</a>
@@ -659,33 +608,29 @@ docker compose up -d</pre>
         <div class="section-head">
           <span class="eyebrow">Common questions</span>
           <h2>Frequently asked questions.</h2>
-          <p>Straight answers about costs, API keys, privacy, and how DockOdds runs.</p>
+          <p>Plain-English answers about costs, privacy, and getting started.</p>
         </div>
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary>Is DockOdds free for personal use?</summary>
-            <p>Yes. Every feature in the repository is free for personal non-commercial use under the <strong>PolyForm Noncommercial License 1.0.0</strong>, with no paywalls or recurring software fee. Ongoing development is supported voluntarily via <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a>.</p>
+            <summary>Is DockOdds really free for personal use?</summary>
+            <p>Yes. Every feature in DockOdds is free for personal use with no monthly software fee and no locked tiers. If you run it on your own computer or Raspberry Pi, there are no hosting costs either. Ongoing development is supported voluntarily via <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a>.</p>
           </details>
           <details class="faq-item">
-            <summary>Do I need a paid odds API subscription?</summary>
-            <p>No. You can use <strong>Manual entry</strong> mode with no API key at all, or connect your own free-tier key from <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer">The Odds API</a> (500 requests/month free) or <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer">OddsPapi</a> (250/month free). Searching saved odds in DockOdds costs <strong>0 credits</strong>.</p>
+            <summary>Do I need to be technical to use DockOdds?</summary>
+            <p>No. Once your workspace is open, a quick welcome screen walks you through picking your username, password, currency, and exchange in under a minute. Everything is designed to feel clean and familiar on both phone and desktop.</p>
           </details>
           <details class="faq-item">
-            <summary>Does DockOdds need my bookmaker or exchange passwords?</summary>
-            <p>No. DockOdds never asks for bookmaker or exchange logins and never places bets for you. It calculates lay stakes, compares odds from your chosen API or manual entry, and stores your personal bet log privately in your own SQLite database.</p>
+            <summary>Do I need to pay for an odds feed?</summary>
+            <p>No. You can use <strong>Manual entry</strong> with no odds feed at all, or connect a free personal key from <a href="https://the-odds-api.com" target="_blank" rel="noopener noreferrer">The Odds API</a> (500 free pulls/month) or <a href="https://oddspapi.io" target="_blank" rel="noopener noreferrer">OddsPapi</a> (250/month). Searching saved odds inside DockOdds is always free and uses <strong>0 credits</strong>.</p>
           </details>
           <details class="faq-item">
-            <summary>Can I use DockOdds if I am not a developer?</summary>
-            <p>Yes. A quick-deploy low-cost hosted container option is coming soon so you can launch a private DockOdds server in a couple of clicks without using a terminal—or you can run it completely free on your own computer with Docker Desktop using five copy-and-paste lines.</p>
+            <summary>Does DockOdds ever ask for my bookmaker or exchange passwords?</summary>
+            <p>Never. DockOdds never asks for your bookmaker or exchange logins and never places bets for you. It calculates your lay stakes, compares odds, and keeps your personal bet log private to your own workspace.</p>
           </details>
           <details class="faq-item">
-            <summary>Will DockOdds run on a Raspberry Pi?</summary>
-            <p>Yes. DockOdds is built to be lightweight: a single Rust binary backed by embedded SQLite inside a minimal distroless Docker container, with no external database server. It runs smoothly 24/7 on a <strong>Raspberry Pi</strong> (3, 4, 5, or Zero 2 W) using very little RAM and CPU.</p>
-          </details>
-          <details class="faq-item">
-            <summary>How does DockOdds avoid wasting free API credits?</summary>
-            <p>DockOdds separates <strong>Search matches</strong> (0 credits, reads saved SQLite odds) from <strong>Get fresh matches</strong> (calls your API provider). Every paid refresh displays the estimated credit cost and remaining balance for confirmation first, enforces your configurable monthly cap, and caches snapshots locally so one daily fetch per active league is usually enough.</p>
+            <summary>Will DockOdds run on a Raspberry Pi or spare laptop?</summary>
+            <p>Yes. DockOdds is built to be ultra-lightweight, so it runs quietly 24/7 on a <strong>Raspberry Pi</strong> (3, 4, 5, or Zero 2 W) or any spare PC or Mac using very little memory and power.</p>
           </details>
         </div>
       </div>
@@ -700,15 +645,14 @@ docker compose up -d</pre>
             <img src="./dockodds.png" width="28" height="28" alt="">
             <span>DockOdds</span>
           </a>
-          <p class="footer-tag">Lightweight Rust &amp; SQLite odds maths and personal bet logging—built for Raspberry Pi, Docker, and self-hosting.</p>
+          <p class="footer-tag">Simple, private matched-betting calculator and profit tracker — built to run anywhere.</p>
         </div>
         <div class="footer-links">
           <a href="#why-cheap">Why DockOdds</a>
           <a href="#screenshots">Screenshots</a>
-          <a href="#guides">User Guides</a>
+          <a href="#guides">Get Started</a>
           <a href="#roadmap">Roadmap</a>
           <a href="#faq">FAQ</a>
-          <a href="./llms.txt">llms.txt</a>
           <a href="https://github.com/sponsors/DockOdds">GitHub Sponsors</a>
           <a href="https://github.com/DockOdds/DockOdds">GitHub</a>
           <a href="https://github.com/DockOdds/DockOdds/blob/main/LICENSE">Licence</a>
@@ -722,7 +666,7 @@ docker compose up -d</pre>
         <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
         (National Gambling Helpline: <a href="tel:08088020133">0808 8020 133</a>), and self-exclusion from GB-licensed sites is available at
         <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP.co.uk</a>.
-        DockOdds is self-hosted odds-comparison, calculation, and personal record-keeping software. The full app is free for personal non-commercial use without paywalling; third-party odds APIs are governed by your own provider keys and limits. DockOdds is not a bookmaker or UKGC-licensed gambling operator, does not accept or place bets, provide gambling or financial advice, or guarantee profit. Always verify live odds, exchange liquidity, and bookmaker terms yourself. DockOdds is independent software and is not affiliated with or endorsed by any bookmaker, exchange, or odds provider; all third-party names and trademarks belong to their respective owners. Copyright DockOdds.
+        DockOdds is personal odds-comparison, calculation, and record-keeping software. The full app is free for personal non-commercial use without paywalls; third-party odds feeds are governed by your own provider keys and limits. DockOdds is not a bookmaker or UKGC-licensed gambling operator, does not accept or place bets, provide gambling or financial advice, or guarantee profit. Always verify live odds, exchange liquidity, and bookmaker terms yourself. DockOdds is independent software and is not affiliated with or endorsed by any bookmaker, exchange, or odds provider; all third-party names and trademarks belong to their respective owners. Copyright DockOdds.
       </p>
     </div>
   </footer>

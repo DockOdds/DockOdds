@@ -152,6 +152,8 @@ pub fn routes(app: Shared) -> Router {
     Router::new()
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/theme.css", get(settings::theme_css))
+        .route("/api/setup/status", get(crate::auth::setup_status))
+        .route("/api/setup", post(crate::auth::complete_setup))
         .route("/api/login", post(crate::auth::login))
         .merge(crate::web::routes())
         .merge(private)
@@ -1836,5 +1838,138 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn first_run_setup_sets_username_password_currency_and_locks_setup() {
+        let dir = std::env::temp_dir().join(format!("dockodds-setup-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        let auth = Auth::new(&secrets, &dir.join("local-settings"), false, false).unwrap();
+        assert!(auth.needs_setup());
+
+        let app = Arc::new(App {
+            store,
+            secrets,
+            auth,
+            external_api: external_api::ExternalApi::default(),
+            refresh: odds::refresh::Refresh::new().unwrap(),
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes(app)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let status: Value = client
+            .get(format!("{base}/api/setup/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["setup_required"], true);
+        assert_eq!(status["username_required"], false);
+
+        let unauth = client
+            .get(format!("{base}/api/settings"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let setup_res = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "alex",
+                "password": "first-run-setup-password-123",
+                "currency": "EUR",
+                "exchange": "betfair_ex_uk",
+                "commission": 5.0,
+                "provider": "the_odds_api",
+                "api_key": "synthetic-setup-key",
+                "auto_log_profit": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::NO_CONTENT);
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+
+        let status_after: Value = client
+            .get(format!("{base}/api/setup/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_after["setup_required"], false);
+        assert_eq!(status_after["username_required"], true);
+
+        let replay = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "attacker",
+                "password": "attacker-password-123456"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::FORBIDDEN);
+
+        let settings: Value = client
+            .get(format!("{base}/api/settings"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings["value"]["currency"], "EUR");
+        assert_eq!(settings["value"]["exchange"], "betfair_ex_uk");
+        assert_eq!(settings["keys"]["the_odds_api"], true);
+
+        let wrong_user = client
+            .post(format!("{base}/api/login"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "wrong",
+                "password": "first-run-setup-password-123"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_user.status(), StatusCode::UNAUTHORIZED);
+
+        let good_login = client
+            .post(format!("{base}/api/login"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "ALEX",
+                "password": "first-run-setup-password-123"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(good_login.status(), StatusCode::NO_CONTENT);
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

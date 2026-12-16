@@ -9,7 +9,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::{Duration, Instant},
 };
 
@@ -20,15 +20,18 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use rusqlite::TransactionBehavior;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    StartupResult,
-    secrets::{Secrets, hash_password, verify_password},
+    StartupResult, maintenance,
+    secrets::{Secrets, hash_password, valid_provider_key, verify_password},
     server::{Error, Result, Shared},
+    settings::{Currency, Exchange, Settings, Source},
+    store,
 };
 
 /// Session cookie lifetime (12 hours).
@@ -37,26 +40,29 @@ const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_ACTIVE_SESSIONS: usize = 128;
 /// Maximum failed sign-in attempts permitted per rolling 60-second window.
 const MAX_LOGIN_ATTEMPTS: usize = 8;
+/// Maximum UTF-8 byte length permitted for a workspace username.
+const MAX_USERNAME_BYTES: usize = 64;
+
+#[derive(Default)]
+struct Credentials {
+    username: Option<String>,
+    password_hash: Option<String>,
+}
 
 pub struct Auth {
-    password_hash: Option<String>,
+    credentials: RwLock<Credentials>,
     gateway_hash: Option<[u8; 32]>,
+    local_enabled: bool,
     secure: bool,
     sessions: Mutex<HashMap<String, Instant>>,
     attempts: Mutex<VecDeque<Instant>>,
 }
 
 impl Auth {
-    /// Loads password and gateway credentials and verifies at least one access path is active.
+    /// Loads password, optional username, and gateway credentials.
     ///
-    /// Parameters:
-    /// - `secrets`: Private secrets store containing `app-password`.
-    /// - `local_settings`: Directory optionally containing `lan-gateway-token`.
-    /// - `secure`: Whether to attach the `Secure` attribute to session cookies.
-    /// - `local_enabled`: Whether password-free loopback listener is configured.
-    ///
-    /// Returns:
-    /// - `Ok(Auth)` on valid configuration, or a startup error if locked out.
+    /// If no password, gateway token, or local listener is configured, starts
+    /// in first-run setup mode so the user can configure credentials in the browser.
     pub fn new(
         secrets: &Secrets,
         local_settings: &Path,
@@ -65,20 +71,45 @@ impl Auth {
     ) -> StartupResult<Self> {
         let env_password = std::env::var("APP_PASSWORD").ok();
         let password_hash = bootstrap_password(secrets, env_password.as_deref())?;
+        let username = secrets.get("app-username")?;
         let gateway_hash = gateway_hash(local_settings)?;
-        if password_hash.is_none() && gateway_hash.is_none() && !local_enabled {
-            return Err(
-                "Set a workspace password (APP_PASSWORD or `dockodds secret set app-password`) or enable local access before starting DockOdds."
-                    .into(),
-            );
-        }
         Ok(Self {
-            password_hash,
+            credentials: RwLock::new(Credentials {
+                username,
+                password_hash,
+            }),
             gateway_hash,
+            local_enabled,
             secure,
             sessions: Mutex::default(),
             attempts: Mutex::default(),
         })
+    }
+
+    /// Acquires a read guard on stored credentials, recovering if poisoned.
+    fn read_credentials(&self) -> RwLockReadGuard<'_, Credentials> {
+        self.credentials
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Acquires a write guard on stored credentials, recovering if poisoned.
+    fn write_credentials(&self) -> RwLockWriteGuard<'_, Credentials> {
+        self.credentials
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns `true` when first-run browser setup is required before sign-in.
+    pub fn needs_setup(&self) -> bool {
+        self.read_credentials().password_hash.is_none()
+            && self.gateway_hash.is_none()
+            && !self.local_enabled
+    }
+
+    /// Returns `true` when a workspace username is configured alongside the password.
+    pub fn username_required(&self) -> bool {
+        self.read_credentials().username.is_some()
     }
 
     /// Acquires the session table mutex, recovering gracefully if previously poisoned.
@@ -108,8 +139,8 @@ impl Auth {
         })
     }
 
-    /// Enforces login rate limits and verifies the submitted workspace password.
-    fn check_password(&self, password: &str) -> Result<()> {
+    /// Enforces login rate limits and verifies the submitted username and workspace password.
+    fn check_password(&self, username: &str, password: &str) -> Result<()> {
         let mut attempts = self.attempts.try_lock().map_err(|_| {
             Error(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -123,16 +154,29 @@ impl Auth {
                 "Wait a minute, then try again.",
             ));
         }
-        if !self
-            .password_hash
+        let (expected_user, expected_hash) = {
+            let creds = self.read_credentials();
+            (creds.username.clone(), creds.password_hash.clone())
+        };
+        let password_ok = expected_hash
             .as_deref()
-            .is_some_and(|hash| verify_password(hash, password))
-        {
+            .is_some_and(|hash| verify_password(hash, password));
+        let user_ok = match expected_user.as_deref() {
+            Some(expected) => {
+                let lhs = Sha256::digest(username.trim().to_ascii_lowercase().as_bytes());
+                let rhs = Sha256::digest(expected.to_ascii_lowercase().as_bytes());
+                bool::from(lhs[..].ct_eq(&rhs[..]))
+            }
+            None => true,
+        };
+        if !password_ok || !user_ok {
             attempts.push_back(Instant::now());
-            return Err(Error(
-                StatusCode::UNAUTHORIZED,
-                "Incorrect workspace password.",
-            ));
+            let message = if expected_user.is_some() {
+                "Incorrect username or workspace password."
+            } else {
+                "Incorrect workspace password."
+            };
+            return Err(Error(StatusCode::UNAUTHORIZED, message));
         }
         Ok(())
     }
@@ -226,10 +270,125 @@ pub async fn require(State(app): State<Shared>, request: Request, next: Next) ->
 
 #[derive(Deserialize)]
 pub struct Login {
+    #[serde(default)]
+    username: String,
     password: String,
 }
 
-/// Verifies workspace password credentials and sets an `HttpOnly` session cookie.
+#[derive(Deserialize)]
+pub struct SetupInput {
+    username: String,
+    password: String,
+    #[serde(default)]
+    currency: Currency,
+    #[serde(default)]
+    exchange: Exchange,
+    commission: Option<f64>,
+    #[serde(default)]
+    provider: Source,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    auto_log_profit: bool,
+}
+
+/// Reports whether first-run setup is required and whether sign-in expects a username.
+pub async fn setup_status(State(app): State<Shared>) -> Json<Value> {
+    Json(json!({
+        "setup_required": app.auth.needs_setup(),
+        "username_required": app.auth.username_required(),
+    }))
+}
+
+/// One-time first-run setup handler for `POST /api/setup`.
+///
+/// Configures the initial username, Argon2 workspace password, currency, and
+/// core matching preferences, then starts an authenticated browser session.
+pub async fn complete_setup(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(input): Json<SetupInput>,
+) -> Result<Response> {
+    if !web_request(&headers) {
+        return Err(Error::bad("Use the workspace setup form."));
+    }
+    if !app.auth.needs_setup() {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "Workspace setup has already been completed.",
+        ));
+    }
+    let username = input.username.trim().to_owned();
+    if username.is_empty()
+        || username.len() > MAX_USERNAME_BYTES
+        || username.chars().any(char::is_control)
+    {
+        return Err(Error::bad(
+            "Enter a username of 1 to 64 characters.",
+        ));
+    }
+    let commission = input
+        .commission
+        .unwrap_or_else(|| input.exchange.default_commission());
+    if !commission.is_finite() || !(0.0..100.0).contains(&commission) {
+        return Err(Error::bad(
+            "Enter an exchange commission between 0 and 99.99%.",
+        ));
+    }
+    let api_key = input.api_key.trim().to_owned();
+    if !api_key.is_empty() && input.provider.key_name().is_some() && !valid_provider_key(&api_key) {
+        return Err(Error::bad(
+            "Enter a valid API key without spaces or line breaks.",
+        ));
+    }
+    let password = input.password;
+    let hash = tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Setup failed."))?
+        .map_err(|_| Error::bad("Use a workspace password of 16–256 bytes."))?;
+
+    let mut creds = app.auth.write_credentials();
+    if creds.password_hash.is_some() || app.auth.gateway_hash.is_some() || app.auth.local_enabled {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "Workspace setup has already been completed.",
+        ));
+    }
+    app.secrets.save("app-username", Some(&username))?;
+    app.secrets.save("app-password", Some(&hash))?;
+    if !api_key.is_empty()
+        && let Some(key_name) = input.provider.key_name()
+    {
+        app.secrets.save(key_name, Some(&api_key))?;
+    }
+
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut settings = store::get::<Settings>(&tx, "settings", "default")?.unwrap_or_default();
+    settings.currency = input.currency;
+    settings.exchange = input.exchange;
+    settings.commission = commission;
+    store::put(&tx, "settings", "default", &settings)?;
+    store::put(
+        &tx,
+        "settings",
+        "football",
+        &json!({ "provider": input.provider }),
+    )?;
+    let mut maint = maintenance::read_config(&tx)?;
+    maint.auto_log_profit = input.auto_log_profit;
+    store::put(&tx, "settings", "maintenance", &maint)?;
+    tx.commit()?;
+
+    creds.username = Some(username);
+    creds.password_hash = Some(hash);
+    drop(creds);
+
+    let cookie = app.auth.start_session()?;
+    Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
+}
+
+/// Verifies workspace credentials and sets an `HttpOnly` session cookie.
 pub async fn login(
     State(app): State<Shared>,
     headers: HeaderMap,
@@ -239,7 +398,7 @@ pub async fn login(
         return Err(Error::bad("Use the workspace sign-in form."));
     }
     let check = app.clone();
-    tokio::task::spawn_blocking(move || check.auth.check_password(&input.password))
+    tokio::task::spawn_blocking(move || check.auth.check_password(&input.username, &input.password))
         .await
         .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Sign-in failed."))??;
     let cookie = app.auth.start_session()?;

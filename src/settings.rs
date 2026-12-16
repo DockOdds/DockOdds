@@ -42,6 +42,17 @@ impl Source {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Currency {
+    #[default]
+    Gbp,
+    Eur,
+    Usd,
+    Aud,
+    Cad,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Exchange {
     #[default]
@@ -79,7 +90,7 @@ impl Exchange {
         }
     }
 
-    fn default_commission(self) -> f64 {
+    pub(crate) fn default_commission(self) -> f64 {
         match self {
             Self::Smarkets => 2.0,
             Self::BetfairExUk => 5.0,
@@ -117,6 +128,8 @@ fn default_max_matches() -> u16 {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub currency: Currency,
     pub exchange: Exchange,
     pub commission: f64,
     pub stake: f64,
@@ -170,6 +183,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            currency: Currency::Gbp,
             exchange: Exchange::Smarkets,
             commission: 2.0,
             stake: 10.0,

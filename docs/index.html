@@ -5,10 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DockOdds — Lightweight Self-Hosted Matched-Betting Calculator &amp; Odds Search (Raspberry Pi &amp; Docker)</title>
   <meta name="description" content="Lightweight self-hosted matched-betting lay calculator, cached Odds Search, offer to-dos, and private SQLite bet ledger in Rust &amp; Docker. Built to run effortlessly on a Raspberry Pi, PC, Mac, or low-cost server—no monthly fee, no paywalls.">
+  <meta name="author" content="DockOdds">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="theme-color" content="#0e2c23">
   <link rel="canonical" href="https://dockodds.co.uk/">
+  <link rel="alternate" hreflang="en-GB" href="https://dockodds.co.uk/">
+  <link rel="alternate" hreflang="x-default" href="https://dockodds.co.uk/">
   <link rel="alternate" type="text/markdown" href="/llms.txt" title="DockOdds LLM-friendly summary">
+  <link rel="apple-touch-icon" href="./dockodds.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DockOdds">
   <meta property="og:locale" content="en_GB">
@@ -30,12 +34,30 @@
     "@context": "https://schema.org",
     "@graph": [
       {
+        "@type": "WebSite",
+        "@id": "https://dockodds.co.uk/#website",
+        "name": "DockOdds",
+        "url": "https://dockodds.co.uk/",
+        "inLanguage": "en-GB",
+        "publisher": {
+          "@type": "Organization",
+          "name": "DockOdds",
+          "url": "https://dockodds.co.uk/",
+          "logo": "https://dockodds.co.uk/dockodds.png",
+          "sameAs": [
+            "https://github.com/DockOdds/DockOdds"
+          ]
+        }
+      },
+      {
         "@type": "SoftwareApplication",
+        "@id": "https://dockodds.co.uk/#app",
         "name": "DockOdds",
         "url": "https://dockodds.co.uk/",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Linux, Raspberry Pi (ARM64), macOS, Windows (Docker)",
-        "softwareVersion": "1.0.0",
+        "softwareVersion": "1.0.6",
+        "keywords": "matched betting calculator, self-hosted oddsmatcher, Raspberry Pi matched betting, lay bet calculator UK, Smarkets calculator, Betfair Exchange lay calculator, free bet SNR calculator, weekly bet clubs tracker, accumulator matched betting, Docker Rust SQLite",
         "description": "Lightweight self-hosted Rust and Docker workspace for personal matched-betting lay calculations, cached Odds Search, offer to-do tracking, and private SQLite bet logging—built to run on a Raspberry Pi, home server, PC, or Mac.",
         "license": "https://github.com/DockOdds/DockOdds/blob/main/LICENSE",
         "codeRepository": "https://github.com/DockOdds/DockOdds",
@@ -52,12 +74,41 @@
           "priceCurrency": "GBP"
         },
         "featureList": [
-          "Cached Odds Search sorting qualifying bets by lowest qualifying loss",
+          "Lightweight single Rust binary + embedded SQLite built for Raspberry Pi and Docker",
+          "Cached 7-day Odds Search and accumulator (acca) finder across Smarkets, Betfair Exchange, and Matchbook",
           "Live qualifying, SNR free-bet, and SR free-bet lay calculator",
           "Bring-your-own free-tier API key support (The Odds API, OddsPapi) or offline Manual entry",
-          "Single and multi-bet offer to-dos and atomic SQLite bet logging",
-          "Two-click settlements, venue withdrawal tracking, and 6-month P&L summaries",
+          "Weekly bet clubs with automatic Monday 01:00 UK to-do queueing and Mon-Sun progress tracking",
+          "Single and multi-bet offer to-dos, atomic SQLite bet logging, two-click settlements, and 6-month P&L summaries",
           "Optional Bearer-authenticated External Free-Bet REST API"
+        ]
+      },
+      {
+        "@type": "HowTo",
+        "name": "How to self-host DockOdds on a Raspberry Pi or computer with Docker",
+        "description": "Deploy DockOdds locally in five commands using Docker and Git.",
+        "totalTime": "PT2M",
+        "step": [
+          {
+            "@type": "HowToStep",
+            "name": "Clone the repository",
+            "text": "Run git clone https://github.com/DockOdds/DockOdds.git && cd DockOdds"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Build the lightweight Docker container",
+            "text": "Run docker compose build"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Set your workspace password",
+            "text": "Run docker compose run --rm matchedbetter secret set app-password and enter a 16+ character password."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Start DockOdds",
+            "text": "Run docker compose up -d and open http://localhost:8080 in your browser."
+          }
         ]
       },
       {

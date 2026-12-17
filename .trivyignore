@@ -1,0 +1,4 @@
+# docker/entrypoint.sh fixes root-owned PaaS /data volume mounts and immediately
+# drops privileges to UID/GID 10001 via setpriv; compose.yaml runs directly as 10001:10001.
+DS-0002
+AVD-DS-0002

@@ -1,5 +1,6 @@
 import { setupBookies } from "./bookies.js";
 import { setupClubs } from "./clubs.js";
+import { setupGmail } from "./gmail.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
@@ -7,7 +8,7 @@ import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, badge, dateTime, element, notice, providerName, run, setCurrency, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "history", "settings"];
+const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "gmail", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
@@ -305,6 +306,7 @@ const renderClubs = setupClubs({
     window.scrollTo(0, 0);
   },
 });
+const gmailView = setupGmail({ reload });
 const settingsView = setupSettings(reload, {
   onThemePreview(theme) {
     applyTheme(theme);
@@ -327,6 +329,7 @@ async function reload({ resetMatcher = false } = {}) {
   bookies.configure(workspace);
   renderTasks(workspace);
   renderClubs(workspace);
+  gmailView.configure(workspace);
   settingsView.render(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }
@@ -424,7 +427,7 @@ function showSignIn() {
 
 async function showPage() {
   if (!$("workspace").hidden) {
-    const requested = location.hash.slice(1);
+    const requested = location.hash.slice(1).split("?")[0];
     const page = pages.includes(requested) ? requested : "summaries";
     for (const id of pages) {
       $(id).hidden = id !== page;
@@ -433,6 +436,7 @@ async function showPage() {
       else link.removeAttribute("aria-current");
     }
     if (page === "bookies") await bookies.load();
+    if (page === "gmail") await gmailView.load();
     if (page === "history") await renderHistory();
     if (page === "summaries") await renderSummaries();
   }

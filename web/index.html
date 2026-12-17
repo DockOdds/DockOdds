@@ -25,6 +25,7 @@
         <a href="#matches">Odds Search</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#clubs">Bet clubs</a>
+        <a href="#gmail">Gmail</a>
         <a href="#history">Bet log</a>
         <a href="#settings">Settings</a>
       </nav>
@@ -607,6 +608,79 @@
               <button id="club-submit" class="primary full-width">Add bet club</button>
             </form>
             <p class="notice" id="club-status" role="status"></p>
+          </section>
+        </div>
+      </section>
+
+      <section id="gmail" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Gmail reload offers</h1>
+            <p class="subtitle">Sign in with Google (read-only) to scan recent emails for free-bet reload keywords.</p>
+          </div>
+          <a class="inline-link" href="#tasks">Open To-dos</a>
+        </header>
+        <p class="notice" id="gmail-status" role="status"></p>
+        <div class="columns">
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Google account</h2>
+                <span id="gmail-connection-badge"></span>
+              </div>
+              <p class="muted" id="gmail-account">Not connected to Gmail yet.</p>
+              <div class="actions">
+                <button id="gmail-signin" type="button" class="google-btn">
+                  <svg class="google-icon" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
+                    <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
+                    <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z"/>
+                    <path fill="#FBBC05" d="M3.96 10.71A5.41 5.41 0 0 1 3.68 9c0-.59.1-1.17.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3-2.33z"/>
+                    <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z"/>
+                  </svg>
+                  <span>Sign in with Google</span>
+                </button>
+                <button id="gmail-scan" type="button" class="primary" hidden>Scan Gmail for offers</button>
+                <button id="gmail-disconnect" type="button" class="danger-ghost" hidden>Disconnect</button>
+              </div>
+              <small id="gmail-last-scan" class="muted"></small>
+              <details class="subpanel" id="gmail-oauth-setup">
+                <summary>Google OAuth setup (Client ID &amp; Secret)</summary>
+                <p class="muted small">Create a free OAuth 2.0 Web Client in Google Cloud Console with the <strong>Gmail API</strong> enabled, add this redirect URI, and save your credentials privately in your vault:</p>
+                <div class="inline-form">
+                  <code id="gmail-redirect-uri" class="token-code"></code>
+                  <button id="gmail-copy-redirect" type="button" class="small">Copy URI</button>
+                </div>
+                <form id="gmail-creds-form" method="post">
+                  <label>Google OAuth Client ID <input id="gmail-client-id" maxlength="256" autocapitalize="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" required></label>
+                  <label>Google OAuth Client Secret <input id="gmail-client-secret" type="password" maxlength="256" autocomplete="off" placeholder="Optional — leave blank to keep existing"></label>
+                  <button class="primary small" type="submit">Save Google credentials</button>
+                </form>
+                <p class="notice" id="gmail-creds-status" role="status"></p>
+              </details>
+            </section>
+
+            <section class="panel">
+              <h2>Offer keywords &amp; scan window</h2>
+              <form id="gmail-config-form" method="post">
+                <label>Reload offer keywords (one per line or comma-separated)
+                  <textarea id="gmail-keywords" rows="5" maxlength="2000" required></textarea>
+                </label>
+                <div class="fields">
+                  <label>Lookback window (days) <input id="gmail-lookback-days" type="number" min="1" max="90" step="1" required></label>
+                  <label>Max emails per scan <input id="gmail-max-messages" type="number" min="5" max="100" step="1" required></label>
+                </div>
+                <button class="primary small" type="submit">Save scan rules</button>
+              </form>
+              <p class="notice" id="gmail-config-status" role="status"></p>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Detected reload offers</h2>
+              <span class="count-pill" id="gmail-offer-count" hidden></span>
+            </div>
+            <ul class="rows" id="gmail-offer-list"></ul>
           </section>
         </div>
       </section>

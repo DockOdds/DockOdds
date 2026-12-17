@@ -28,7 +28,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     StartupResult, maintenance,
-    secrets::{Secrets, hash_password, valid_provider_key, verify_password},
+    secrets::{Secrets, check_password_strength, hash_password, valid_provider_key, verify_password},
     server::{Error, Result, Shared},
     settings::{Currency, Exchange, Settings, Source},
     store,
@@ -54,6 +54,7 @@ pub struct Auth {
     credentials: RwLock<Credentials>,
     gateway_hash: Option<[u8; 32]>,
     local_enabled: bool,
+    require_credentials: bool,
     secure: bool,
     sessions: Mutex<HashMap<String, Instant>>,
     attempts: Mutex<VecDeque<Instant>>,
@@ -70,10 +71,23 @@ impl Auth {
         secure: bool,
         local_enabled: bool,
     ) -> StartupResult<Self> {
+        let on_railway = std::env::var_os("RAILWAY_ENVIRONMENT").is_some();
+        Self::new_with_policy(secrets, local_settings, secure, local_enabled, on_railway)
+    }
+
+    /// Creates an `Auth` instance with an explicit `require_credentials` policy (e.g. Railway vs local).
+    pub fn new_with_policy(
+        secrets: &Secrets,
+        local_settings: &Path,
+        secure: bool,
+        local_enabled: bool,
+        require_credentials: bool,
+    ) -> StartupResult<Self> {
         let env_password = std::env::var("APP_PASSWORD").ok();
         let password_hash = bootstrap_password(secrets, env_password.as_deref())?;
         let username = secrets.get("app-username")?;
-        let open_access = password_hash.is_none()
+        let open_access = !require_credentials
+            && password_hash.is_none()
             && secrets.get("app-open-access")?.as_deref() == Some("true");
         let gateway_hash = gateway_hash(local_settings)?;
         Ok(Self {
@@ -84,6 +98,7 @@ impl Auth {
             }),
             gateway_hash,
             local_enabled,
+            require_credentials,
             secure,
             sessions: Mutex::default(),
             attempts: Mutex::default(),
@@ -306,11 +321,12 @@ pub struct SetupInput {
     auto_log_profit: bool,
 }
 
-/// Reports whether first-run setup is required and whether sign-in expects a username.
+/// Reports whether first-run setup is required and whether credentials are required.
 pub async fn setup_status(State(app): State<Shared>) -> Json<Value> {
     Json(json!({
         "setup_required": app.auth.needs_setup(),
         "username_required": app.auth.username_required(),
+        "credentials_required": app.auth.require_credentials,
     }))
 }
 
@@ -336,6 +352,11 @@ pub async fn complete_setup(
     if username.len() > MAX_USERNAME_BYTES || username.chars().any(char::is_control) {
         return Err(Error::bad("Keep the username within 64 characters."));
     }
+    if app.auth.require_credentials && username.is_empty() {
+        return Err(Error::bad(
+            "Enter a username before finishing cloud workspace setup.",
+        ));
+    }
     let commission = input
         .commission
         .unwrap_or_else(|| input.exchange.default_commission());
@@ -351,6 +372,14 @@ pub async fn complete_setup(
         ));
     }
     let password = input.password;
+    if app.auth.require_credentials {
+        if password.is_empty() {
+            return Err(Error::bad(
+                "Enter a strong password before finishing cloud workspace setup.",
+            ));
+        }
+        check_password_strength(&password, Some(&username)).map_err(Error::bad)?;
+    }
     let hash = if password.is_empty() {
         None
     } else {

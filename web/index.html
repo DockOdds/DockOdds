@@ -74,7 +74,11 @@
             <label>Workspace password <input id="setup-password" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional — leave blank for no password"></label>
             <label>Confirm password <input id="setup-password-confirm" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional"></label>
           </div>
-          <small>Leave password blank if you prefer opening your workspace without a sign-in screen.</small>
+          <div class="password-strength" id="setup-strength" hidden>
+            <meter id="setup-strength-meter" class="strength-meter" min="0" max="4" low="2" high="3" optimum="4" value="0"></meter>
+            <small id="setup-strength-text"></small>
+          </div>
+          <small id="setup-creds-hint">Leave password blank if you prefer opening your workspace without a sign-in screen.</small>
         </div>
         <div class="setup-group">
           <h2>2. Vital matching settings</h2>

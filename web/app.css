@@ -549,6 +549,12 @@ form { display: grid; align-items: start; justify-items: start; gap: .82rem; }
   background: var(--surface-subtle);
 }
 .setup-group h2 { margin: 0; font-size: .95rem; }
+.password-strength { display: grid; gap: .25rem; width: 100%; }
+.strength-meter { display: block; width: 100%; height: .45rem; }
+.strength-meter::-webkit-meter-bar { border: 0; background: #e3ece6; border-radius: 999px; }
+.strength-meter::-webkit-meter-even-less-good-value { background: #b4232c; border-radius: 999px; }
+.strength-meter::-webkit-meter-suboptimum-value { background: #d97706; border-radius: 999px; }
+.strength-meter::-webkit-meter-optimum-value { background: var(--green); border-radius: 999px; }
 form label, .fields, details { width: 100%; }
 label { display: grid; gap: .32rem; font-size: .88rem; font-weight: 620; color: #243730; }
 label.check { display: flex; gap: .55rem; align-items: center; font-weight: 520; color: var(--ink); }

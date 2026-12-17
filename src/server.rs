@@ -2065,4 +2065,87 @@ mod tests {
         handle.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn railway_setup_requires_username_and_strong_password() {
+        let dir = std::env::temp_dir().join(format!("dockodds-cloud-setup-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        let auth =
+            Auth::new_with_policy(&secrets, &dir.join("local-settings"), true, false, true)
+                .unwrap();
+        assert!(auth.needs_setup());
+
+        let app = Arc::new(App {
+            store,
+            secrets,
+            auth,
+            external_api: external_api::ExternalApi::default(),
+            refresh: odds::refresh::Refresh::new().unwrap(),
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes(app)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let status: Value = client
+            .get(format!("{base}/api/setup/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["setup_required"], true);
+        assert_eq!(status["credentials_required"], true);
+
+        // Missing username/password or weak password rejected with 400.
+        for payload in [
+            json!({ "username": "", "password": "" }),
+            json!({ "username": "alex", "password": "" }),
+            json!({ "username": "alex", "password": "password123" }),
+            json!({ "username": "alex", "password": "Alex-Strong-99!" }),
+        ] {
+            let res = client
+                .post(format!("{base}/api/setup"))
+                .header("x-matched-better", "web")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // Strong password + username succeeds and locks setup.
+        let ok_res = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "alex",
+                "password": "DockOdds-Cloud-2026!",
+                "currency": "GBP",
+                "exchange": "smarkets",
+                "commission": 2.0,
+                "provider": "the_odds_api"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_res.status(), StatusCode::NO_CONTENT);
+
+        let replay = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({ "username": "other", "password": "Other-Strong-2026!" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::FORBIDDEN);
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

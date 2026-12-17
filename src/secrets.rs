@@ -147,6 +147,48 @@ pub fn hash_password(password: &str) -> StartupResult<String> {
         .map_err(|_| "Could not hash the password.".into())
 }
 
+/// Validates that a cloud/Railway password is strong enough to resist guessing.
+///
+/// Requires at least 12 characters with 3+ character classes (lowercase,
+/// uppercase, digit, symbol), or a 16+ character passphrase with 2+ classes,
+/// and rejects passwords containing the username.
+pub fn check_password_strength(
+    password: &str,
+    username: Option<&str>,
+) -> std::result::Result<(), &'static str> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err("Keep the workspace password within 256 bytes.");
+    }
+    let char_count = password.chars().count();
+    if char_count < 12 {
+        return Err("Use at least 12 characters for a cloud workspace password.");
+    }
+    if let Some(user) = username.map(str::trim).filter(|value| value.len() >= 3)
+        && password
+            .to_ascii_lowercase()
+            .contains(&user.to_ascii_lowercase())
+    {
+        return Err("Choose a password that does not contain your username.");
+    }
+    let has_lower = password.chars().any(char::is_lowercase);
+    let has_upper = password.chars().any(char::is_uppercase);
+    let has_digit = password.chars().any(|ch| ch.is_ascii_digit());
+    let has_symbol = password
+        .chars()
+        .any(|ch| !ch.is_alphanumeric() && !ch.is_control());
+    let classes = usize::from(has_lower)
+        + usize::from(has_upper)
+        + usize::from(has_digit)
+        + usize::from(has_symbol);
+    let strong = (char_count >= 16 && classes >= 2) || (char_count >= 12 && classes >= 3);
+    if !strong {
+        return Err(
+            "Use a stronger password: 12+ characters with at least 3 of lowercase, uppercase, numbers, and symbols (or a 16+ character passphrase).",
+        );
+    }
+    Ok(())
+}
+
 /// Verifies a plaintext password against a stored PHC-encoded Argon2 hash.
 pub fn verify_password(hash: &str, password: &str) -> bool {
     password.len() <= MAX_PASSWORD_BYTES
@@ -188,5 +230,14 @@ mod tests {
         assert!(!valid_provider_key("has space"));
         assert!(!valid_provider_key("line\nbreak"));
         assert!(!valid_provider_key(&"x".repeat(4097)));
+    }
+
+    #[test]
+    fn enforces_cloud_password_strength_rules() {
+        assert!(check_password_strength("Short1!", None).is_err());
+        assert!(check_password_strength("alllowercaseonly", None).is_err());
+        assert!(check_password_strength("AlexSuperPass99!", Some("alex")).is_err());
+        assert!(check_password_strength("DockOdds-2026!", Some("alex")).is_ok());
+        assert!(check_password_strength("correct-horse-battery-staple", Some("alex")).is_ok());
     }
 }

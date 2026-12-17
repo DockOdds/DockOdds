@@ -355,13 +355,58 @@ function hideWorkspaceChrome() {
   $("password").value = "";
 }
 
+let setupCredentialsRequired = false;
+
+function evaluatePasswordStrength(password, username) {
+  const len = Array.from(password).length;
+  const hasLower = /[a-z]/.test(password);
+  const hasUpper = /[A-Z]/.test(password);
+  const hasDigit = /\d/.test(password);
+  const hasSymbol = /[^A-Za-z0-9]/.test(password);
+  const classes = Number(hasLower) + Number(hasUpper) + Number(hasDigit) + Number(hasSymbol);
+  const trimmedUser = (username || "").trim().toLowerCase();
+  const containsUser = trimmedUser.length >= 3 && password.toLowerCase().includes(trimmedUser);
+  const passesCloud = !containsUser && ((len >= 16 && classes >= 2) || (len >= 12 && classes >= 3));
+
+  if (len === 0) return { score: 0, label: "", passesCloud: false };
+  if (containsUser) return { score: 1, label: "Weak — do not include your username", passesCloud: false };
+  if (passesCloud && (len >= 16 || classes === 4)) return { score: 4, label: "Strong password", passesCloud: true };
+  if (passesCloud) return { score: 3, label: "Good password", passesCloud: true };
+  if (len >= 8 && classes >= 2) return { score: 2, label: "Fair — use 12+ chars with 3 types (upper, lower, number, symbol)", passesCloud: false };
+  return { score: 1, label: "Weak — use 12+ chars with a mix of letters, numbers, and symbols", passesCloud: false };
+}
+
+function updateSetupStrength() {
+  const password = $("setup-password").value;
+  const wrap = $("setup-strength");
+  if (!password) {
+    wrap.hidden = true;
+    return;
+  }
+  const result = evaluatePasswordStrength(password, $("setup-username").value);
+  $("setup-strength-meter").value = result.score;
+  $("setup-strength-text").textContent = result.label;
+  wrap.hidden = false;
+}
+
 async function showAuthScreen() {
   hideWorkspaceChrome();
-  let status = { setup_required: false, username_required: false };
+  let status = { setup_required: false, username_required: false, credentials_required: false };
   try {
     status = await api("/api/setup/status");
   } catch {}
   if (status.setup_required) {
+    setupCredentialsRequired = Boolean(status.credentials_required);
+    $("setup-username").required = setupCredentialsRequired;
+    $("setup-password").required = setupCredentialsRequired;
+    $("setup-password-confirm").required = setupCredentialsRequired;
+    $("setup-username").placeholder = setupCredentialsRequired ? "e.g. alex" : "Optional — e.g. alex";
+    $("setup-password").placeholder = setupCredentialsRequired ? "12+ chars (mix of letters, numbers, symbols)" : "Optional — leave blank for no password";
+    $("setup-password-confirm").placeholder = setupCredentialsRequired ? "Re-enter password" : "Optional";
+    $("setup-creds-hint").textContent = setupCredentialsRequired
+      ? "Cloud deployment requires a username and a strong password (12+ chars with 3 types, or a 16+ char passphrase)."
+      : "Optional on local installs — leave password blank to open your workspace without a sign-in screen.";
+    updateSetupStrength();
     $("setup").hidden = false;
     $("signin").hidden = true;
   } else {
@@ -411,13 +456,21 @@ $("setup-exchange").addEventListener("change", () => {
 $("setup-provider").addEventListener("change", () => {
   $("setup-api-key-label").hidden = $("setup-provider").value === "manual";
 });
+$("setup-password").addEventListener("input", updateSetupStrength);
+$("setup-username").addEventListener("input", updateSetupStrength);
 submit("setup-form", "setup-status", async () => {
+  const username = $("setup-username").value;
   const password = $("setup-password").value;
   if (password !== $("setup-password-confirm").value) {
     throw new Error("Passwords do not match.");
   }
+  if (setupCredentialsRequired) {
+    if (!username.trim()) throw new Error("Enter a username before finishing setup.");
+    const strength = evaluatePasswordStrength(password, username);
+    if (!strength.passesCloud) throw new Error(strength.label || "Choose a stronger password.");
+  }
   await api("/api/setup", "POST", {
-    username: $("setup-username").value,
+    username,
     password,
     currency: $("setup-currency").value,
     exchange: $("setup-exchange").value,
@@ -427,6 +480,7 @@ submit("setup-form", "setup-status", async () => {
     auto_log_profit: $("setup-auto-log").checked,
   });
   $("setup-form").reset();
+  updateSetupStrength();
   notice("setup-status");
   await enter();
 });

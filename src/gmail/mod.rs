@@ -1,10 +1,12 @@
 //! ============================================================================
 //! Module:      crate::gmail
-//! Purpose:     Read-only IMAP email scanner for bookmaker reload offers.
+//! Purpose:     IMAP email scanner for bookmaker reload offers (singles & accas).
 //! Details:     Stores IMAP email and App Password privately in `secrets.sqlite`,
-//!              scans recent mailbox messages on explicit user action over TLS
-//!              using read-only `EXAMINE` + `BODY.PEEK`, persists matching offer
-//!              hits, and converts selected hits directly into To-dos.
+//!              scans recent mailbox messages over TLS (read-only `EXAMINE`),
+//!              filters for singles/accas while rejecting bet builders and casino
+//!              noise, extracts qualifying conditions + free-bet rewards, supports
+//!              automatic or one-click To-do ingestion, and moves processed emails
+//!              to Trash/Bin over IMAP write access (`SELECT`).
 //! ============================================================================
 
 mod encoding;
@@ -17,7 +19,7 @@ use axum::{
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::TransactionBehavior;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -25,12 +27,12 @@ use crate::{
     calculator::Mode,
     gmail::{
         imap::Credentials,
-        parser::analyse_email,
+        parser::{FilterOutcome, FilterRules, classify_email},
     },
     server::{Error, Result, Shared},
     settings::valid_stake,
     store,
-    tasks::{self, Filters, Format, Plan, Task},
+    tasks::{self, AccaRules, Filters, Format, Plan, Task},
 };
 
 /// Default Gmail IMAP server hostname.
@@ -95,6 +97,9 @@ pub struct Config {
     pub keywords: Vec<String>,
     pub lookback_days: u16,
     pub max_messages: u16,
+    pub filters: FilterRules,
+    pub auto_add_todos: bool,
+    pub delete_after_add: bool,
     pub last_scan_at: Option<DateTime<Utc>>,
 }
 
@@ -107,6 +112,9 @@ impl Default for Config {
             keywords: default_keywords(),
             lookback_days: 7,
             max_messages: 50,
+            filters: FilterRules::default(),
+            auto_add_todos: false,
+            delete_after_add: false,
             last_scan_at: None,
         }
     }
@@ -120,15 +128,20 @@ fn default_keywords() -> Vec<String> {
         "bet & get",
         "bet and get",
         "bet club",
+        "acca",
+        "accumulator",
         "money back",
         "risk free",
         "bonus bet",
-        "price boost",
         "refund as a free bet",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect()
+}
+
+fn default_one_bet() -> u8 {
+    1
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -141,9 +154,27 @@ pub struct OfferHit {
     pub matched_keywords: Vec<String>,
     pub detected_book: Option<String>,
     pub detected_book_name: Option<String>,
+    #[serde(default)]
+    pub qualifying_count: u8,
     pub qualifying_stake: Option<f64>,
-    pub free_stake: Option<f64>,
+    #[serde(default)]
+    pub qualifying_format: Format,
+    #[serde(default)]
+    pub qualifying_acca: Option<AccaRules>,
     pub min_odds: Option<f64>,
+    #[serde(default = "default_one_bet")]
+    pub free_count: u8,
+    pub free_stake: Option<f64>,
+    #[serde(default)]
+    pub reward_format: Format,
+    #[serde(default)]
+    pub reward_acca: Option<AccaRules>,
+    #[serde(default)]
+    pub reward_min_odds: Option<f64>,
+    #[serde(default)]
+    pub free_stake_returned: bool,
+    #[serde(default)]
+    pub score: u8,
     #[serde(default)]
     pub dismissed: bool,
     #[serde(default)]
@@ -180,6 +211,12 @@ pub struct ConfigInput {
     pub keywords: Vec<String>,
     pub lookback_days: u16,
     pub max_messages: u16,
+    #[serde(default)]
+    pub filters: Option<FilterRules>,
+    #[serde(default)]
+    pub auto_add_todos: Option<bool>,
+    #[serde(default)]
+    pub delete_after_add: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -187,6 +224,12 @@ pub struct ScanReport {
     pub scanned: usize,
     pub matched: usize,
     pub new_offers: usize,
+    pub auto_added_offers: usize,
+    pub auto_added_tasks: usize,
+    pub deleted_emails: usize,
+    pub skipped_bet_builder: usize,
+    pub skipped_non_sports: usize,
+    pub skipped_format: usize,
     pub offers: Vec<OfferHit>,
 }
 
@@ -197,9 +240,21 @@ pub struct AddTodoInput {
     pub qualifying_count: Option<u8>,
     pub qualifying_stake: Option<f64>,
     #[serde(default)]
+    pub qualifying_format: Option<Format>,
+    #[serde(default)]
+    pub qualifying_acca: Option<AccaRules>,
+    #[serde(default)]
     pub free_count: Option<u8>,
     pub free_stake: Option<f64>,
+    #[serde(default)]
+    pub reward_format: Option<Format>,
+    #[serde(default)]
+    pub reward_acca: Option<AccaRules>,
     pub min_back: Option<f64>,
+    #[serde(default)]
+    pub reward_min_back: Option<f64>,
+    #[serde(default)]
+    pub free_stake_returned: Option<bool>,
     #[serde(default)]
     pub delete_email: bool,
 }
@@ -271,7 +326,7 @@ fn normalise_app_password(host: &str, raw: &str) -> String {
     trimmed.to_owned()
 }
 
-/// HTTP handler for `GET /api/gmail`; returns IMAP configuration status, keywords, and detected offers.
+/// HTTP handler for `GET /api/gmail`; returns IMAP configuration status, filters, and detected offers.
 pub async fn status(State(app): State<Shared>) -> Result<Json<StatusReport>> {
     let email = app
         .secrets
@@ -306,7 +361,9 @@ pub async fn save_imap(
     if email.is_empty()
         || email.len() > 254
         || !email.contains('@')
-        || email.bytes().any(|b| b < 0x20 || b == 0x7f || b.is_ascii_whitespace())
+        || email
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b.is_ascii_whitespace())
     {
         return Err(Error::bad("Enter a valid email address."));
     }
@@ -317,7 +374,9 @@ pub async fn save_imap(
         .filter(|s| !s.is_empty())
         .unwrap_or(DEFAULT_IMAP_HOST);
     if !valid_hostname(host) {
-        return Err(Error::bad("Enter a valid IMAP server hostname (e.g. imap.gmail.com)."));
+        return Err(Error::bad(
+            "Enter a valid IMAP server hostname (e.g. imap.gmail.com).",
+        ));
     }
     let port = input.port.unwrap_or(DEFAULT_IMAP_PORT);
     if port == 0 {
@@ -371,7 +430,7 @@ pub async fn remove_imap(State(app): State<Shared>) -> Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// HTTP handler for `POST /api/gmail/test`; verifies IMAP TLS login and read-only mailbox access.
+/// HTTP handler for `POST /api/gmail/test`; verifies IMAP TLS login and mailbox access.
 pub async fn test_connection(State(app): State<Shared>) -> Result<Json<serde_json::Value>> {
     let config = {
         let db = app.store.open()?;
@@ -390,7 +449,7 @@ pub async fn test_connection(State(app): State<Shared>) -> Result<Json<serde_jso
     })))
 }
 
-/// HTTP handler for `PUT /api/gmail/config`; updates keyword list and scan lookback/message bounds.
+/// HTTP handler for `PUT /api/gmail/config`; updates keyword list, format filters, and automation rules.
 pub async fn save_config(
     State(app): State<Shared>,
     Json(input): Json<ConfigInput>,
@@ -410,7 +469,10 @@ pub async fn save_config(
         if kw.len() > MAX_KEYWORD_BYTES {
             return Err(Error::bad("Keep each keyword phrase under 64 characters."));
         }
-        if !cleaned.iter().any(|existing: &String| existing.eq_ignore_ascii_case(kw)) {
+        if !cleaned
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(kw))
+        {
             cleaned.push(kw.to_owned());
         }
         if cleaned.len() >= MAX_KEYWORDS {
@@ -420,6 +482,12 @@ pub async fn save_config(
     if cleaned.is_empty() {
         return Err(Error::bad("Add at least one reload offer keyword to scan for."));
     }
+    if let Some(ref filters) = input.filters
+        && !filters.allow_singles
+        && !filters.allow_accas
+    {
+        return Err(Error::bad("Enable at least Singles or Accas in offer filters."));
+    }
 
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -427,12 +495,173 @@ pub async fn save_config(
     current.keywords = cleaned;
     current.lookback_days = input.lookback_days;
     current.max_messages = input.max_messages;
+    if let Some(filters) = input.filters {
+        current.filters = filters;
+    }
+    if let Some(auto_add) = input.auto_add_todos {
+        current.auto_add_todos = auto_add;
+    }
+    if let Some(delete_after) = input.delete_after_add {
+        current.delete_after_add = delete_after;
+    }
     store::put(&tx, "settings", "gmail", &current)?;
     tx.commit()?;
     Ok(Json(current))
 }
 
-/// HTTP handler for `POST /api/gmail/scan`; explicitly scans recent IMAP emails in read-only mode.
+struct PlannedTodoBatch {
+    book: String,
+    qual_count: u8,
+    qual_stake: Option<f64>,
+    qual_format: Format,
+    qual_acca: Option<AccaRules>,
+    qual_min_back: Option<f64>,
+    free_count: u8,
+    free_stake: Option<f64>,
+    reward_format: Format,
+    reward_acca: Option<AccaRules>,
+    reward_min_back: Option<f64>,
+    free_stake_returned: bool,
+}
+
+fn insert_offer_todos(
+    tx: &Transaction<'_>,
+    hit: &OfferHit,
+    spec: &PlannedTodoBatch,
+) -> Result<(Option<String>, usize)> {
+    let total = u16::from(spec.qual_count) + u16::from(spec.free_count);
+    if total == 0 || total > 10 {
+        return Err(Error::bad("Choose between 1 and 10 bets to add."));
+    }
+    if spec.qual_count > 0 && spec.qual_stake.is_some_and(|s| !valid_stake(s)) {
+        return Err(Error::bad(
+            "Enter a positive qualifying stake up to £10,000.",
+        ));
+    }
+    if spec.free_count > 0 && spec.free_stake.is_some_and(|s| !valid_stake(s)) {
+        return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
+    }
+    if let Some(acca) = spec.qual_acca {
+        acca.validate()?;
+    }
+    if let Some(acca) = spec.reward_acca {
+        acca.validate()?;
+    }
+
+    books::active(tx, &spec.book)?;
+
+    let note = truncate_chars(&format!("From Email ({}): {}", hit.from, hit.snippet), 3_500);
+    let mixed_formats = spec.qual_count > 0
+        && spec.free_count > 0
+        && spec.qual_format != spec.reward_format;
+
+    let mut first_id = None;
+    let mut created = 0usize;
+
+    let qual_plan = Plan {
+        filters: Filters {
+            min_back: if spec.qual_format == Format::Single {
+                spec.qual_min_back.filter(|v| (1.01..=10_000.0).contains(v))
+            } else {
+                None
+            },
+            ..Filters::default()
+        },
+        free_stake_returned: false,
+        ..Plan::default()
+    };
+    for i in 1..=spec.qual_count {
+        let task = Task {
+            book: spec.book.clone(),
+            title: tasks::batch_title(&hit.subject, Mode::Qualifying, i, spec.qual_count, total),
+            mode: Mode::Qualifying,
+            stake: spec.qual_stake,
+            format: spec.qual_format,
+            acca: if spec.qual_format == Format::Accumulator {
+                spec.qual_acca
+            } else {
+                None
+            },
+            mixed_formats,
+            note: note.clone(),
+            plan: qual_plan.clone(),
+            club_id: None,
+        };
+        let task_id = store::id();
+        store::put(tx, "task", &task_id, &task)?;
+        if first_id.is_none() {
+            first_id = Some(task_id);
+        }
+        created += 1;
+    }
+
+    let reward_plan = Plan {
+        filters: Filters {
+            min_back: if spec.reward_format == Format::Single {
+                spec.reward_min_back
+                    .filter(|v| (1.01..=10_000.0).contains(v))
+            } else {
+                None
+            },
+            ..Filters::default()
+        },
+        free_stake_returned: spec.free_stake_returned,
+        ..Plan::default()
+    };
+    for i in 1..=spec.free_count {
+        let task = Task {
+            book: spec.book.clone(),
+            title: tasks::batch_title(&hit.subject, Mode::Freebet, i, spec.free_count, total),
+            mode: Mode::Freebet,
+            stake: spec.free_stake,
+            format: spec.reward_format,
+            acca: if spec.reward_format == Format::Accumulator {
+                spec.reward_acca
+            } else {
+                None
+            },
+            mixed_formats,
+            note: note.clone(),
+            plan: reward_plan.clone(),
+            club_id: None,
+        };
+        let task_id = store::id();
+        store::put(tx, "task", &task_id, &task)?;
+        if first_id.is_none() {
+            first_id = Some(task_id);
+        }
+        created += 1;
+    }
+
+    Ok((first_id, created))
+}
+
+fn batch_from_hit(book: String, hit: &OfferHit) -> PlannedTodoBatch {
+    let qual_count = if hit.qualifying_count > 0 {
+        hit.qualifying_count.min(5)
+    } else if hit.qualifying_stake.is_some() {
+        1
+    } else {
+        0
+    };
+    let free_count = hit.free_count.clamp(1, 5);
+    PlannedTodoBatch {
+        book,
+        qual_count,
+        qual_stake: hit.qualifying_stake,
+        qual_format: hit.qualifying_format,
+        qual_acca: hit.qualifying_acca,
+        qual_min_back: hit.min_odds,
+        free_count,
+        free_stake: hit.free_stake,
+        reward_format: hit.reward_format,
+        reward_acca: hit.reward_acca,
+        reward_min_back: hit.reward_min_odds,
+        free_stake_returned: hit.free_stake_returned,
+    }
+}
+
+/// HTTP handler for `POST /api/gmail/scan`; scans IMAP emails, applies reload/acca/single filters, and optionally auto-ingests To-dos.
 pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
     let (config, books) = {
         let db = app.store.open()?;
@@ -446,78 +675,146 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
     let scanned = fetched.len();
 
     let mut parsed_hits = Vec::new();
+    let mut skipped_bet_builder = 0usize;
+    let mut skipped_non_sports = 0usize;
+    let mut skipped_format = 0usize;
+
     for msg in fetched {
-        let Some(parsed) = analyse_email(&msg.from, &msg.subject, &msg.body, &config.keywords, &books) else {
-            continue;
-        };
-        let subject = if msg.subject.is_empty() {
-            "(No subject)"
-        } else {
-            &msg.subject
-        };
-        parsed_hits.push(OfferHit {
-            message_id: msg.uid,
-            subject: truncate_chars(subject, 200),
-            from: truncate_chars(&msg.from, 160),
-            received_at: msg.received_at,
-            snippet: truncate_chars(&msg.snippet, 240),
-            matched_keywords: parsed.matched_keywords,
-            detected_book: parsed.detected_book,
-            detected_book_name: parsed.detected_book_name,
-            qualifying_stake: parsed.qualifying_stake,
-            free_stake: parsed.free_stake,
-            min_odds: parsed.min_odds,
-            dismissed: false,
-            added_task_id: None,
-        });
-    }
-
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut new_offers = 0usize;
-    for mut hit in parsed_hits {
-        if let Some(existing) = store::get::<OfferHit>(&tx, "gmail-offer", &hit.message_id)? {
-            hit.dismissed = existing.dismissed;
-            hit.added_task_id = existing.added_task_id;
-        } else {
-            new_offers = new_offers.saturating_add(1);
+        match classify_email(
+            &msg.from,
+            &msg.subject,
+            &msg.body,
+            &config.keywords,
+            &books,
+            &config.filters,
+        ) {
+            FilterOutcome::Matched(parsed) => {
+                let subject = if msg.subject.is_empty() {
+                    "(No subject)"
+                } else {
+                    &msg.subject
+                };
+                parsed_hits.push(OfferHit {
+                    message_id: msg.uid,
+                    subject: truncate_chars(subject, 200),
+                    from: truncate_chars(&msg.from, 160),
+                    received_at: msg.received_at,
+                    snippet: truncate_chars(&msg.snippet, 240),
+                    matched_keywords: parsed.matched_keywords,
+                    detected_book: parsed.detected_book,
+                    detected_book_name: parsed.detected_book_name,
+                    qualifying_count: parsed.qualifying_count,
+                    qualifying_stake: parsed.qualifying_stake,
+                    qualifying_format: parsed.qualifying_format,
+                    qualifying_acca: parsed.qualifying_acca,
+                    min_odds: parsed.min_odds,
+                    free_count: parsed.free_count,
+                    free_stake: parsed.free_stake,
+                    reward_format: parsed.reward_format,
+                    reward_acca: parsed.reward_acca,
+                    reward_min_odds: parsed.reward_min_odds,
+                    free_stake_returned: parsed.free_stake_returned,
+                    score: parsed.score,
+                    dismissed: false,
+                    added_task_id: None,
+                });
+            }
+            FilterOutcome::RejectedBetBuilder => skipped_bet_builder += 1,
+            FilterOutcome::RejectedNonSports => skipped_non_sports += 1,
+            FilterOutcome::RejectedFormat => skipped_format += 1,
+            FilterOutcome::NoMatch => {}
         }
-        store::put(&tx, "gmail-offer", &hit.message_id, &hit)?;
     }
-    let mut updated_config = read_config(&tx)?;
-    updated_config.last_scan_at = Some(Utc::now());
-    store::put(&tx, "settings", "gmail", &updated_config)?;
-    let offers = list_active_offers(&tx)?;
-    tx.commit()?;
 
+    let (new_offers, auto_added_offers, auto_added_tasks, to_delete_ids) = {
+        let mut db = app.store.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut new_offers = 0usize;
+        let mut auto_added_offers = 0usize;
+        let mut auto_added_tasks = 0usize;
+        let mut to_delete_ids = Vec::new();
+
+        for mut hit in parsed_hits {
+            let is_new = if let Some(existing) =
+                store::get::<OfferHit>(&tx, "gmail-offer", &hit.message_id)?
+            {
+                hit.dismissed = existing.dismissed;
+                hit.added_task_id = existing.added_task_id;
+                false
+            } else {
+                new_offers = new_offers.saturating_add(1);
+                true
+            };
+
+            if is_new
+                && config.auto_add_todos
+                && !hit.dismissed
+                && hit.added_task_id.is_none()
+                && let Some(book_id) = hit.detected_book.clone()
+                && books::active(&tx, &book_id).is_ok()
+            {
+                let spec = batch_from_hit(book_id, &hit);
+                if let Ok((first_id, created)) = insert_offer_todos(&tx, &hit, &spec) {
+                    hit.added_task_id = first_id;
+                    auto_added_offers += 1;
+                    auto_added_tasks += created;
+                    if config.delete_after_add {
+                        to_delete_ids.push(hit.message_id.clone());
+                    }
+                }
+            }
+            store::put(&tx, "gmail-offer", &hit.message_id, &hit)?;
+        }
+
+        let mut updated_config = read_config(&tx)?;
+        updated_config.last_scan_at = Some(Utc::now());
+        store::put(&tx, "settings", "gmail", &updated_config)?;
+        tx.commit()?;
+        (new_offers, auto_added_offers, auto_added_tasks, to_delete_ids)
+    };
+
+    let mut deleted_emails = 0usize;
+    for msg_id in to_delete_ids {
+        if let Ok(uid) = parse_imap_uid(&msg_id)
+            && imap::delete_message(&creds, uid).await.is_ok()
+        {
+            let mut db = app.store.open()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(mut saved) = store::get::<OfferHit>(&tx, "gmail-offer", &msg_id)? {
+                saved.dismissed = true;
+                store::put(&tx, "gmail-offer", &msg_id, &saved)?;
+            }
+            tx.commit()?;
+            deleted_emails += 1;
+        }
+    }
+
+    let offers = {
+        let db = app.store.open()?;
+        list_active_offers(&db)?
+    };
     let matched = offers.len();
+
     Ok(Json(ScanReport {
         scanned,
         matched,
         new_offers,
+        auto_added_offers,
+        auto_added_tasks,
+        deleted_emails,
+        skipped_bet_builder,
+        skipped_non_sports,
+        skipped_format,
         offers,
     }))
 }
 
-/// HTTP handler for `POST /api/gmail/offers/{id}/add-todo`; converts a scanned offer into To-dos atomically.
+/// HTTP handler for `POST /api/gmail/offers/{id}/add-todo`; converts a scanned offer into qualifying + reward To-dos atomically.
 pub async fn add_todo(
     State(app): State<Shared>,
     Path(id): Path<String>,
     Json(input): Json<AddTodoInput>,
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
-    let qual_count = input.qualifying_count.unwrap_or(1);
-    let free_count = input.free_count.unwrap_or(1);
-    let total = u16::from(qual_count) + u16::from(free_count);
-    if total == 0 || total > 10 {
-        return Err(Error::bad("Choose between 1 and 10 bets to add."));
-    }
-    if qual_count > 0 && input.qualifying_stake.is_some_and(|s| !valid_stake(s)) {
-        return Err(Error::bad("Enter a positive qualifying stake up to £10,000."));
-    }
-    if free_count > 0 && input.free_stake.is_some_and(|s| !valid_stake(s)) {
-        return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
-    }
-
     let (first_id, created) = {
         let mut db = app.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -525,61 +822,25 @@ pub async fn add_todo(
             StatusCode::NOT_FOUND,
             "That email offer was not found.",
         ))?;
-        books::active(&tx, &input.book)?;
 
-        let mut plan = Plan {
-            filters: Filters {
-                min_back: input.min_back.filter(|v| (1.01..=10_000.0).contains(v)),
-                ..Filters::default()
-            },
-            ..Plan::default()
+        let default_spec = batch_from_hit(input.book.clone(), &hit);
+        let spec = PlannedTodoBatch {
+            book: input.book,
+            qual_count: input.qualifying_count.unwrap_or(default_spec.qual_count),
+            qual_stake: input.qualifying_stake.or(default_spec.qual_stake),
+            qual_format: input.qualifying_format.unwrap_or(default_spec.qual_format),
+            qual_acca: input.qualifying_acca.or(default_spec.qual_acca),
+            qual_min_back: input.min_back.or(default_spec.qual_min_back),
+            free_count: input.free_count.unwrap_or(default_spec.free_count),
+            free_stake: input.free_stake.or(default_spec.free_stake),
+            reward_format: input.reward_format.unwrap_or(default_spec.reward_format),
+            reward_acca: input.reward_acca.or(default_spec.reward_acca),
+            reward_min_back: input.reward_min_back.or(default_spec.reward_min_back),
+            free_stake_returned: input
+                .free_stake_returned
+                .unwrap_or(default_spec.free_stake_returned),
         };
-        let note = format!("From Email ({}): {}", hit.from, hit.snippet);
-        let note = truncate_chars(&note, 3_500);
-        let mut first_id = None;
-        let mut created = 0usize;
-
-        for i in 1..=qual_count {
-            plan.free_stake_returned = false;
-            let task = Task {
-                book: input.book.clone(),
-                title: tasks::batch_title(&hit.subject, Mode::Qualifying, i, qual_count, total),
-                mode: Mode::Qualifying,
-                stake: input.qualifying_stake,
-                format: Format::Single,
-                acca: None,
-                mixed_formats: false,
-                note: note.clone(),
-                plan: plan.clone(),
-                club_id: None,
-            };
-            let task_id = store::id();
-            store::put(&tx, "task", &task_id, &task)?;
-            if first_id.is_none() {
-                first_id = Some(task_id);
-            }
-            created += 1;
-        }
-        for i in 1..=free_count {
-            let task = Task {
-                book: input.book.clone(),
-                title: tasks::batch_title(&hit.subject, Mode::Freebet, i, free_count, total),
-                mode: Mode::Freebet,
-                stake: input.free_stake,
-                format: Format::Single,
-                acca: None,
-                mixed_formats: false,
-                note: note.clone(),
-                plan: plan.clone(),
-                club_id: None,
-            };
-            let task_id = store::id();
-            store::put(&tx, "task", &task_id, &task)?;
-            if first_id.is_none() {
-                first_id = Some(task_id);
-            }
-            created += 1;
-        }
+        let (first_id, created) = insert_offer_todos(&tx, &hit, &spec)?;
         hit.added_task_id = first_id.clone();
         store::put(&tx, "gmail-offer", &id, &hit)?;
         tx.commit()?;

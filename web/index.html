@@ -616,7 +616,7 @@
         <header class="page-title">
           <div>
             <h1>Email reload offers</h1>
-            <p class="subtitle">Scan recent inbox emails over IMAP for bookmaker free-bet reload keywords, add them to To-dos, and optionally move processed emails to Trash/Bin.</p>
+            <p class="subtitle">Filter inbox emails for singles &amp; accas (no bet builders), extract qualifying conditions + rewards, and add them to To-dos.</p>
           </div>
           <a class="inline-link" href="#tasks">Open To-dos</a>
         </header>
@@ -633,13 +633,20 @@
                 <button id="gmail-scan" type="button" class="primary">Scan inbox for offers</button>
                 <button id="gmail-open-settings" type="button">Email settings</button>
               </div>
-              <label class="check"><input id="gmail-delete-after-add" type="checkbox"> Move email to Trash/Bin automatically after adding to To-dos</label>
               <small id="gmail-last-scan" class="muted"></small>
             </section>
 
             <section class="panel">
-              <h2>Offer keywords &amp; scan window</h2>
+              <h2>Reload filters &amp; auto-ingest</h2>
               <form id="gmail-config-form" method="post">
+                <div class="stack">
+                  <label class="check"><input id="gmail-allow-singles" type="checkbox" checked> Include Singles</label>
+                  <label class="check"><input id="gmail-allow-accas" type="checkbox" checked> Include Accas (2–6 legs)</label>
+                  <label class="check"><input id="gmail-exclude-bet-builders" type="checkbox" checked> Exclude Bet Builders (Bet Builder, Same Game Multi, #YourOdds…)</label>
+                  <label class="check"><input id="gmail-exclude-non-sports" type="checkbox" checked> Exclude Casino, Free Spins &amp; racing-only promos</label>
+                  <label class="check"><input id="gmail-auto-add" type="checkbox"> Automatically add qualifying conditions &amp; rewards to To-dos when scanning</label>
+                  <label class="check"><input id="gmail-delete-after-add" type="checkbox"> Move email to Trash/Bin automatically after adding to To-dos</label>
+                </div>
                 <label>Reload offer keywords (one per line or comma-separated)
                   <textarea id="gmail-keywords" rows="5" maxlength="2000" required></textarea>
                 </label>
@@ -647,7 +654,7 @@
                   <label>Lookback window (days) <input id="gmail-lookback-days" type="number" min="1" max="90" step="1" required></label>
                   <label>Max emails per scan <input id="gmail-max-messages" type="number" min="5" max="100" step="1" required></label>
                 </div>
-                <button class="primary small" type="submit">Save scan rules</button>
+                <button class="primary small" type="submit">Save filter rules</button>
               </form>
               <p class="notice" id="gmail-config-status" role="status"></p>
             </section>
@@ -657,6 +664,11 @@
             <div class="panel-head">
               <h2>Detected reload offers</h2>
               <span class="count-pill" id="gmail-offer-count" hidden></span>
+            </div>
+            <div class="bookie-tabs" id="gmail-format-filter" role="tablist" aria-label="Filter detected offers by format">
+              <button type="button" role="tab" data-offer-filter="all" aria-pressed="true" aria-selected="true">All</button>
+              <button type="button" role="tab" data-offer-filter="single" aria-pressed="false" aria-selected="false">Singles</button>
+              <button type="button" role="tab" data-offer-filter="accumulator" aria-pressed="false" aria-selected="false">Accas</button>
             </div>
             <ul class="rows" id="gmail-offer-list"></ul>
           </section>

@@ -19,7 +19,7 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, clubs, external_api, ledger, maintenance, odds,
+    auth::Auth, books, calculator, clubs, external_api, gmail, ledger, maintenance, odds,
     secrets::Secrets, settings, store::Store, tasks,
 };
 
@@ -34,6 +34,7 @@ pub struct App {
     pub secrets: Secrets,
     pub auth: Auth,
     pub external_api: external_api::ExternalApi,
+    pub gmail: gmail::Gmail,
     pub refresh: odds::refresh::Refresh,
     pub maintenance: maintenance::Maintenance,
 }
@@ -94,6 +95,14 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/clubs", get(clubs::list).post(clubs::add))
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
+        .route("/api/gmail", get(gmail::status))
+        .route("/api/gmail/credentials", put(gmail::save_credentials))
+        .route("/api/gmail/config", put(gmail::save_config))
+        .route("/api/gmail/auth/start", post(gmail::start_auth))
+        .route("/api/gmail/disconnect", post(gmail::disconnect))
+        .route("/api/gmail/scan", post(gmail::scan))
+        .route("/api/gmail/offers/{id}/add-todo", post(gmail::add_todo))
+        .route("/api/gmail/offers/{id}/dismiss", post(gmail::dismiss))
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/bets/acca", post(ledger::accas::log))
         .route("/api/ledger", get(ledger::review::report))
@@ -155,6 +164,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/setup/status", get(crate::auth::setup_status))
         .route("/api/setup", post(crate::auth::complete_setup))
         .route("/api/login", post(crate::auth::login))
+        .route("/api/gmail/callback", get(gmail::callback))
         .merge(crate::web::routes())
         .merge(private)
         .merge(external)
@@ -220,6 +230,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new().unwrap(),
             refresh,
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -1853,6 +1864,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new().unwrap(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -1986,6 +1998,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new().unwrap(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -2081,6 +2094,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new().unwrap(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -2146,6 +2160,341 @@ mod tests {
         assert_eq!(replay.status(), StatusCode::FORBIDDEN);
 
         handle.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn gmail_oauth_scan_and_add_todo_flow() {
+        use axum::{
+            extract::Path as AxumPath,
+            http::HeaderMap,
+            routing::{get as axum_get, post as axum_post},
+        };
+
+        let offer_body = gmail::test_base64url_encode(
+            b"Exclusive Coral reload offer! Bet \xc2\xa310 on football at min odds 1.5 and get a \xc2\xa35 Free Bet.",
+        );
+        let noise_body =
+            gmail::test_base64url_encode(b"Your supermarket receipt is ready to view online.");
+        let mock_google = Router::new()
+            .route(
+                "/token",
+                axum_post(|body: String| async move {
+                    assert!(body.contains("grant_type=authorization_code"));
+                    assert!(body.contains("code=mock-auth-code"));
+                    assert!(body.contains("code_verifier="));
+                    assert!(body.contains("client_secret=mock-client-secret"));
+                    axum::Json(json!({
+                        "access_token": "mock-access-token",
+                        "refresh_token": "mock-refresh-token",
+                        "expires_in": 3600
+                    }))
+                }),
+            )
+            .route("/revoke", axum_post(|| async { StatusCode::OK }))
+            .route(
+                "/gmail/profile",
+                axum_get(|headers: HeaderMap| async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    assert_eq!(auth, "Bearer mock-access-token");
+                    axum::Json(json!({ "emailAddress": "bettor@example.com" }))
+                }),
+            )
+            .route(
+                "/gmail/messages",
+                axum_get(|| async {
+                    axum::Json(json!({
+                        "messages": [
+                            { "id": "msg-offer" },
+                            { "id": "msg-noise" }
+                        ]
+                    }))
+                }),
+            )
+            .route(
+                "/gmail/messages/{id}",
+                axum_get(move |AxumPath(id): AxumPath<String>| {
+                    let offer_body = offer_body.clone();
+                    let noise_body = noise_body.clone();
+                    async move {
+                        if id == "msg-offer" {
+                            axum::Json(json!({
+                                "id": "msg-offer",
+                                "snippet": "Bet £10 get a £5 Free Bet with Coral",
+                                "internalDate": "1735689600000",
+                                "payload": {
+                                    "mimeType": "text/plain",
+                                    "headers": [
+                                        { "name": "From", "value": "Coral Offers <offers@coral.co.uk>" },
+                                        { "name": "Subject", "value": "Weekend £5 Free Bet Reload Offer" }
+                                    ],
+                                    "body": { "data": offer_body }
+                                }
+                            }))
+                        } else {
+                            axum::Json(json!({
+                                "id": "msg-noise",
+                                "snippet": "Your supermarket receipt",
+                                "internalDate": "1735689600000",
+                                "payload": {
+                                    "mimeType": "text/plain",
+                                    "headers": [
+                                        { "name": "From", "value": "Grocer <receipts@shop.test>" },
+                                        { "name": "Subject", "value": "Weekly receipt" }
+                                    ],
+                                    "body": { "data": noise_body }
+                                }
+                            }))
+                        }
+                    }
+                }),
+            );
+
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_base = format!("http://{}", mock_listener.local_addr().unwrap());
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_google).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("dockodds-gmail-test-{}", store::id()));
+        let password = "gmail-flow-test-password-123";
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        secrets
+            .save("app-password", Some(&hash_password(password).unwrap()))
+            .unwrap();
+        let auth = Auth::new(&secrets, &dir.join("local-settings"), false, false).unwrap();
+        let endpoints = gmail::Endpoints {
+            auth_url: format!("{mock_base}/oauth/auth"),
+            token_url: format!("{mock_base}/token"),
+            revoke_url: format!("{mock_base}/revoke"),
+            api_base: format!("{mock_base}/gmail"),
+        };
+        let app = Arc::new(App {
+            store,
+            secrets,
+            auth,
+            external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::with_endpoints(endpoints).unwrap(),
+            refresh: odds::refresh::Refresh::new().unwrap(),
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes(app)).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let cookie = sign_in(&client, &base, password).await;
+
+        let add_book = client
+            .post(format!("{base}/api/books"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let save_creds = client
+            .put(format!("{base}/api/gmail/credentials"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "client_id": "1234567890-test.apps.googleusercontent.com",
+                "client_secret": "mock-client-secret"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_creds.status(), StatusCode::NO_CONTENT);
+
+        let initial: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial["oauth_configured"], true);
+        assert_eq!(initial["has_client_secret"], true);
+        assert_eq!(initial["connected"], false);
+        assert!(!initial.to_string().contains("mock-client-secret"));
+
+        let started: Value = client
+            .post(format!("{base}/api/gmail/auth/start"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let auth_url = started["url"].as_str().unwrap();
+        assert!(auth_url.contains("code_challenge_method=S256"));
+        assert!(auth_url.contains("gmail.readonly"));
+        let state = auth_url
+            .split("state=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap();
+
+        // Cross-site OAuth callback arrives without SameSite=Strict session cookie.
+        let callback = client
+            .get(format!(
+                "{base}/api/gmail/callback?code=mock-auth-code&state={state}"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            callback
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "/#gmail?status=connected"
+        );
+
+        // Single-use state replay is rejected.
+        let replay = client
+            .get(format!(
+                "{base}/api/gmail/callback?code=mock-auth-code&state={state}"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            replay
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "/#gmail?status=expired"
+        );
+
+        let connected: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(connected["connected"], true);
+        assert_eq!(connected["email"], "bettor@example.com");
+
+        let scanned: Value = client
+            .post(format!("{base}/api/gmail/scan"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(scanned["scanned"], 2);
+        assert_eq!(scanned["matched"], 1);
+        assert_eq!(scanned["new_offers"], 1);
+        let offer = &scanned["offers"][0];
+        assert_eq!(offer["message_id"], "msg-offer");
+        assert_eq!(offer["detected_book"], "coral");
+        assert_eq!(offer["qualifying_stake"], 10.0);
+        assert_eq!(offer["free_stake"], 5.0);
+        assert_eq!(offer["min_odds"], 1.5);
+
+        let add_todo = client
+            .post(format!("{base}/api/gmail/offers/msg-offer/add-todo"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "qualifying_count": 1,
+                "qualifying_stake": 10.0,
+                "free_count": 1,
+                "free_stake": 5.0,
+                "min_back": 1.5
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_todo.status(), StatusCode::CREATED);
+        let add_body: Value = add_todo.json().await.unwrap();
+        assert_eq!(add_body["added"], 2);
+
+        let tasks: Value = client
+            .get(format!("{base}/api/tasks"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tasks.as_array().unwrap().len(), 2);
+
+        let dismiss = client
+            .post(format!("{base}/api/gmail/offers/msg-offer/dismiss"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dismiss.status(), StatusCode::NO_CONTENT);
+
+        let after_dismiss: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after_dismiss["offers"].as_array().unwrap().len(), 0);
+
+        let disconnect = client
+            .post(format!("{base}/api/gmail/disconnect"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disconnect.status(), StatusCode::NO_CONTENT);
+
+        let disconnected: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(disconnected["connected"], false);
+        assert_eq!(disconnected["oauth_configured"], true);
+        assert!(disconnected["email"].is_null());
+
+        handle.abort();
+        mock_handle.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

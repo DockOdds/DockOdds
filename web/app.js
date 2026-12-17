@@ -338,7 +338,7 @@ async function enter() {
   $("signin").hidden = true;
   $("workspace").hidden = false;
   $("nav").hidden = false;
-  $("logout").hidden = access.gateway || access.local;
+  $("logout").hidden = access.gateway || access.local || access.open;
   await showPage();
 }
 

@@ -47,6 +47,7 @@ const MAX_USERNAME_BYTES: usize = 64;
 struct Credentials {
     username: Option<String>,
     password_hash: Option<String>,
+    open_access: bool,
 }
 
 pub struct Auth {
@@ -72,11 +73,14 @@ impl Auth {
         let env_password = std::env::var("APP_PASSWORD").ok();
         let password_hash = bootstrap_password(secrets, env_password.as_deref())?;
         let username = secrets.get("app-username")?;
+        let open_access = password_hash.is_none()
+            && secrets.get("app-open-access")?.as_deref() == Some("true");
         let gateway_hash = gateway_hash(local_settings)?;
         Ok(Self {
             credentials: RwLock::new(Credentials {
                 username,
                 password_hash,
+                open_access,
             }),
             gateway_hash,
             local_enabled,
@@ -100,11 +104,18 @@ impl Auth {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns `true` when first-run browser setup is required before sign-in.
+    /// Returns `true` when first-run browser setup is required before entering the workspace.
     pub fn needs_setup(&self) -> bool {
-        self.read_credentials().password_hash.is_none()
+        let creds = self.read_credentials();
+        creds.password_hash.is_none()
+            && !creds.open_access
             && self.gateway_hash.is_none()
             && !self.local_enabled
+    }
+
+    /// Returns `true` when the user opted into password-free workspace access.
+    pub fn is_open_access(&self) -> bool {
+        self.read_credentials().open_access
     }
 
     /// Returns `true` when a workspace username is configured alongside the password.
@@ -257,6 +268,7 @@ fn web_request(headers: &HeaderMap) -> bool {
 /// Middleware enforcing authentication and the `x-matched-better: web` CSRF header.
 pub async fn require(State(app): State<Shared>, request: Request, next: Next) -> Response {
     if request.extensions().get::<LocalAccess>().is_none()
+        && !app.auth.is_open_access()
         && !app.auth.signed_in(request.headers())
         && !app.auth.gateway(request.headers())
     {
@@ -277,7 +289,9 @@ pub struct Login {
 
 #[derive(Deserialize)]
 pub struct SetupInput {
+    #[serde(default)]
     username: String,
+    #[serde(default)]
     password: String,
     #[serde(default)]
     currency: Currency,
@@ -319,13 +333,8 @@ pub async fn complete_setup(
         ));
     }
     let username = input.username.trim().to_owned();
-    if username.is_empty()
-        || username.len() > MAX_USERNAME_BYTES
-        || username.chars().any(char::is_control)
-    {
-        return Err(Error::bad(
-            "Enter a username of 1 to 64 characters.",
-        ));
+    if username.len() > MAX_USERNAME_BYTES || username.chars().any(char::is_control) {
+        return Err(Error::bad("Keep the username within 64 characters."));
     }
     let commission = input
         .commission
@@ -342,20 +351,36 @@ pub async fn complete_setup(
         ));
     }
     let password = input.password;
-    let hash = tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Setup failed."))?
-        .map_err(|_| Error::bad("Use a workspace password of 16–256 bytes."))?;
+    let hash = if password.is_empty() {
+        None
+    } else {
+        let hashed = tokio::task::spawn_blocking(move || hash_password(&password))
+            .await
+            .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "Setup failed."))?
+            .map_err(|_| Error::bad("Keep the workspace password within 256 bytes."))?;
+        Some(hashed)
+    };
 
     let mut creds = app.auth.write_credentials();
-    if creds.password_hash.is_some() || app.auth.gateway_hash.is_some() || app.auth.local_enabled {
+    if creds.password_hash.is_some()
+        || creds.open_access
+        || app.auth.gateway_hash.is_some()
+        || app.auth.local_enabled
+    {
         return Err(Error(
             StatusCode::FORBIDDEN,
             "Workspace setup has already been completed.",
         ));
     }
-    app.secrets.save("app-username", Some(&username))?;
-    app.secrets.save("app-password", Some(&hash))?;
+    let stored_username = if hash.is_some() && !username.is_empty() {
+        Some(username)
+    } else {
+        None
+    };
+    app.secrets.save("app-username", stored_username.as_deref())?;
+    app.secrets.save("app-password", hash.as_deref())?;
+    app.secrets
+        .save("app-open-access", if hash.is_none() { Some("true") } else { None })?;
     if !api_key.is_empty()
         && let Some(key_name) = input.provider.key_name()
     {
@@ -380,10 +405,15 @@ pub async fn complete_setup(
     store::put(&tx, "settings", "maintenance", &maint)?;
     tx.commit()?;
 
-    creds.username = Some(username);
-    creds.password_hash = Some(hash);
+    let open = hash.is_none();
+    creds.username = stored_username;
+    creds.password_hash = hash;
+    creds.open_access = open;
     drop(creds);
 
+    if open {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     let cookie = app.auth.start_session()?;
     Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
 }
@@ -405,13 +435,17 @@ pub async fn login(
     Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response())
 }
 
-/// Reports whether the caller authenticated via gateway token or local listener.
+/// Reports whether the caller authenticated via gateway token, local listener, or open access.
 pub async fn session(
     State(app): State<Shared>,
     headers: HeaderMap,
     local: Option<Extension<LocalAccess>>,
 ) -> Json<Value> {
-    Json(json!({ "gateway": app.auth.gateway(&headers), "local": local.is_some() }))
+    Json(json!({
+        "gateway": app.auth.gateway(&headers),
+        "local": local.is_some(),
+        "open": app.auth.is_open_access(),
+    }))
 }
 
 #[derive(Clone)]
@@ -539,9 +573,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dockodds-auth-env-{}", crate::store::id()));
         let secrets = Secrets::open(&dir).unwrap();
 
-        assert!(bootstrap_password(&secrets, Some("too-short")).is_err());
+        assert!(bootstrap_password(&secrets, Some(&"x".repeat(257))).is_err());
 
-        let first = "first-railway-password-1234";
+        let first = "short";
         let hash1 = bootstrap_password(&secrets, Some(first)).unwrap().unwrap();
         assert!(verify_password(&hash1, first));
 

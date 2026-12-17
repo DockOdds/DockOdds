@@ -1972,4 +1972,97 @@ mod tests {
         handle.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn first_run_setup_allows_no_password_open_workspace() {
+        let dir = std::env::temp_dir().join(format!("dockodds-open-setup-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        let auth = Auth::new(&secrets, &dir.join("local-settings"), false, false).unwrap();
+        assert!(auth.needs_setup());
+
+        let app = Arc::new(App {
+            store,
+            secrets,
+            auth,
+            external_api: external_api::ExternalApi::default(),
+            refresh: odds::refresh::Refresh::new().unwrap(),
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes(app)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let setup_res = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "username": "",
+                "password": "",
+                "currency": "USD",
+                "exchange": "smarkets",
+                "commission": 2.0,
+                "provider": "manual",
+                "auto_log_profit": false
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::NO_CONTENT);
+
+        let status: Value = client
+            .get(format!("{base}/api/setup/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["setup_required"], false);
+
+        // Setup is permanently locked after completion.
+        let replay = client
+            .post(format!("{base}/api/setup"))
+            .header("x-matched-better", "web")
+            .json(&json!({ "password": "late" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::FORBIDDEN);
+
+        // Workspace is accessible without a cookie, with CSRF guard still enforced.
+        let session: Value = client
+            .get(format!("{base}/api/session"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(session["open"], true);
+
+        let settings: Value = client
+            .get(format!("{base}/api/settings"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings["value"]["currency"], "USD");
+
+        let no_csrf = client
+            .post(format!("{base}/api/books"))
+            .json(&json!({ "name": "Test", "feed": "", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

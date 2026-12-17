@@ -59,7 +59,7 @@
         <div class="setup-group">
           <h2>1. Your account &amp; currency</h2>
           <div class="fields">
-            <label>Username <input id="setup-username" maxlength="64" autocomplete="username" placeholder="e.g. alex" required></label>
+            <label>Username <input id="setup-username" maxlength="64" autocomplete="username" placeholder="Optional — e.g. alex"></label>
             <label>Currency
               <select id="setup-currency">
                 <option value="GBP" selected>GBP (£)</option>
@@ -71,9 +71,10 @@
             </label>
           </div>
           <div class="fields">
-            <label>Workspace password <input id="setup-password" type="password" minlength="16" maxlength="256" autocomplete="new-password" placeholder="At least 16 characters" required></label>
-            <label>Confirm password <input id="setup-password-confirm" type="password" minlength="16" maxlength="256" autocomplete="new-password" required></label>
+            <label>Workspace password <input id="setup-password" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional — leave blank for no password"></label>
+            <label>Confirm password <input id="setup-password-confirm" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional"></label>
           </div>
+          <small>Leave password blank if you prefer opening your workspace without a sign-in screen.</small>
         </div>
         <div class="setup-group">
           <h2>2. Vital matching settings</h2>
@@ -133,7 +134,7 @@
       </p>
       <details class="sign-in-guide">
         <summary>Set up or reset your password</summary>
-        <p>On the PC running DockOdds, the desktop shortcut can open the workspace without a password. To set up password sign-in, choose a password of at least 16 characters.</p>
+        <p>On the PC running DockOdds, the desktop shortcut can open the workspace without a password. To set or reset password sign-in:</p>
         <ol>
           <li>Open a terminal in the DockOdds project folder.</li>
           <li>Set your password at the hidden prompt.<code>docker compose run --rm matchedbetter secret set app-password</code></li>

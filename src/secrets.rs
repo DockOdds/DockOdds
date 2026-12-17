@@ -19,8 +19,8 @@ use crate::StartupResult;
 
 /// Maximum byte length permitted for workspace passwords.
 const MAX_PASSWORD_BYTES: usize = 256;
-/// Minimum byte length required for workspace passwords.
-const MIN_PASSWORD_BYTES: usize = 16;
+/// Minimum byte length required for non-empty workspace passwords.
+const MIN_PASSWORD_BYTES: usize = 1;
 /// Maximum byte length permitted for third-party API keys.
 const MAX_PROVIDER_KEY_BYTES: usize = 4096;
 
@@ -137,7 +137,7 @@ fn is_private(_: &fs::Metadata) -> bool {
 /// - `Ok(String)` PHC-encoded Argon2 hash, or an error if bounds fail.
 pub fn hash_password(password: &str) -> StartupResult<String> {
     if !(MIN_PASSWORD_BYTES..=MAX_PASSWORD_BYTES).contains(&password.len()) {
-        return Err("Use a workspace password of 16–256 bytes.".into());
+        return Err("Use a workspace password of 1–256 bytes.".into());
     }
     let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>())
         .map_err(|_| "Could not create a password salt.")?;
@@ -170,7 +170,11 @@ mod tests {
 
     #[test]
     fn hashes_verifies_and_enforces_password_length() {
-        assert!(hash_password("too-short").is_err());
+        assert!(hash_password("").is_err());
+        assert!(hash_password(&"x".repeat(257)).is_err());
+        let short = "pass";
+        let short_hash = hash_password(short).unwrap();
+        assert!(verify_password(&short_hash, short));
         let password = "a-sufficiently-long-test-password";
         let hash = hash_password(password).unwrap();
         assert!(verify_password(&hash, password));

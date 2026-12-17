@@ -19,11 +19,11 @@ trap 'echo "Container smoke test failed at line $LINENO" >&2' ERR
 
 docker volume create "$name" >/dev/null
 docker network create --internal "$name" >/dev/null
-printf '%s\n' "$password" | docker run --rm -i --network none -v "$name:/data" "$image" secret set app-password --stdin >/dev/null
+printf '%s\n' "$password" | docker run --rm -i --user 10001:10001 --network none -v "$name:/data" "$image" secret set app-password --stdin >/dev/null
 docker run --rm -i --network none -v "$name:/data" python:3.13-alpine \
     python - < "$(dirname "$0")/seed.py"
 docker run -d --name "$name" --network "$name" \
-    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
     -e APP_LOCAL_BIND=0.0.0.0:8081 \
     -e ODDS_MONTHLY_LIMIT=0 -e ODDSPAPI_MONTHLY_LIMIT=0 -v "$name:/data" "$image" >/dev/null
 address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
@@ -324,14 +324,15 @@ wait_for_app
 test "$(status "$base/api/settings")" = 401
 curl -fsS -H 'Host: localhost' "$local_base/api/settings" | jq -e '.value' >/dev/null
 
-# Verify zero-config PaaS first-run browser setup (no APP_PASSWORD, no prior CLI secret setup).
+# Verify zero-config PaaS first-run browser setup (simulating Railway root-mounted /data volume, dropping to UID 10001).
 paas_name="${name}-paas"
 paas_vol="${name}-paas-vol"
 paas_cookie="$scratch/paas-session"
 paas_password='Synthetic PaaS setup password'
 docker volume create "$paas_vol" >/dev/null
+docker run --rm --network none -v "$paas_vol:/data" debian:bookworm-slim sh -c 'chown 0:0 /data && chmod 0755 /data' >/dev/null
 docker run -d --name "$paas_name" --network "$name" \
-    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --read-only --security-opt no-new-privileges \
     -e PORT=9090 -e APP_SECURE_COOKIE=false \
     -v "$paas_vol:/data" "$image" >/dev/null
 paas_addr=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$paas_name")

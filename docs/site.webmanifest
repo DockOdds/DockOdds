@@ -1,0 +1,16 @@
+{
+  "name": "DockOdds",
+  "short_name": "DockOdds",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0e2c23",
+  "theme_color": "#0e2c23",
+  "icons": [
+    {
+      "src": "/dockodds.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

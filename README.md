@@ -4,7 +4,7 @@
   <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
   <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
   <p>
-    <a href="https://railway.com/deploy/hVrZr5"><strong>Deploy on Railway (1-Click)</strong></a> ·
+    <a href="https://railway.com/deploy/kMG_79"><strong>Deploy on Railway (1-Click)</strong></a> ·
     <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
     <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
     <a href="LICENSE"><strong>Licence</strong></a>
@@ -25,9 +25,9 @@
 
 Don't want to install anything or touch a terminal? Launch your own isolated DockOdds workspace in one click:
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/hVrZr5)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/kMG_79)
 
-- **1-Click Template URL:** [https://railway.com/deploy/hVrZr5](https://railway.com/deploy/hVrZr5)
+- **1-Click Template URL:** [https://railway.com/deploy/kMG_79](https://railway.com/deploy/kMG_79)
 - **What it does:** Spins up your own private DockOdds container with a persistent `/data` volume and HTTPS URL inside your own Railway account.
 - **1-minute welcome setup:** Open your new URL to choose your username, workspace password, currency (`GBP`/`EUR`/`USD`/`AUD`/`CAD`), lay exchange, and optional odds API key.
 - **Private to you:** Your password, API key, and bet history stay in your own private instance.

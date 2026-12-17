@@ -200,6 +200,8 @@ pub struct AddTodoInput {
     pub free_count: Option<u8>,
     pub free_stake: Option<f64>,
     pub min_back: Option<f64>,
+    #[serde(default)]
+    pub delete_email: bool,
 }
 
 fn read_config(db: &rusqlite::Connection) -> Result<Config> {
@@ -382,7 +384,7 @@ pub async fn test_connection(State(app): State<Shared>) -> Result<Json<serde_jso
     Ok(Json(serde_json::json!({
         "ok": true,
         "message": format!(
-            "Connected to {} as {} ({}, read-only).",
+            "Connected to {} as {} ({}).",
             creds.host, creds.email, creds.mailbox
         )
     })))
@@ -516,75 +518,144 @@ pub async fn add_todo(
         return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
     }
 
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut hit: OfferHit = store::get(&tx, "gmail-offer", &id)?.ok_or(Error(
-        StatusCode::NOT_FOUND,
-        "That email offer was not found.",
-    ))?;
-    books::active(&tx, &input.book)?;
+    let (first_id, created) = {
+        let mut db = app.store.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut hit: OfferHit = store::get(&tx, "gmail-offer", &id)?.ok_or(Error(
+            StatusCode::NOT_FOUND,
+            "That email offer was not found.",
+        ))?;
+        books::active(&tx, &input.book)?;
 
-    let mut plan = Plan {
-        filters: Filters {
-            min_back: input.min_back.filter(|v| (1.01..=10_000.0).contains(v)),
-            ..Filters::default()
-        },
-        ..Plan::default()
+        let mut plan = Plan {
+            filters: Filters {
+                min_back: input.min_back.filter(|v| (1.01..=10_000.0).contains(v)),
+                ..Filters::default()
+            },
+            ..Plan::default()
+        };
+        let note = format!("From Email ({}): {}", hit.from, hit.snippet);
+        let note = truncate_chars(&note, 3_500);
+        let mut first_id = None;
+        let mut created = 0usize;
+
+        for i in 1..=qual_count {
+            plan.free_stake_returned = false;
+            let task = Task {
+                book: input.book.clone(),
+                title: tasks::batch_title(&hit.subject, Mode::Qualifying, i, qual_count, total),
+                mode: Mode::Qualifying,
+                stake: input.qualifying_stake,
+                format: Format::Single,
+                acca: None,
+                mixed_formats: false,
+                note: note.clone(),
+                plan: plan.clone(),
+                club_id: None,
+            };
+            let task_id = store::id();
+            store::put(&tx, "task", &task_id, &task)?;
+            if first_id.is_none() {
+                first_id = Some(task_id);
+            }
+            created += 1;
+        }
+        for i in 1..=free_count {
+            let task = Task {
+                book: input.book.clone(),
+                title: tasks::batch_title(&hit.subject, Mode::Freebet, i, free_count, total),
+                mode: Mode::Freebet,
+                stake: input.free_stake,
+                format: Format::Single,
+                acca: None,
+                mixed_formats: false,
+                note: note.clone(),
+                plan: plan.clone(),
+                club_id: None,
+            };
+            let task_id = store::id();
+            store::put(&tx, "task", &task_id, &task)?;
+            if first_id.is_none() {
+                first_id = Some(task_id);
+            }
+            created += 1;
+        }
+        hit.added_task_id = first_id.clone();
+        store::put(&tx, "gmail-offer", &id, &hit)?;
+        tx.commit()?;
+        (first_id, created)
     };
-    let note = format!("From Email ({}): {}", hit.from, hit.snippet);
-    let note = truncate_chars(&note, 3_500);
-    let mut first_id = None;
-    let mut created = 0usize;
 
-    for i in 1..=qual_count {
-        plan.free_stake_returned = false;
-        let task = Task {
-            book: input.book.clone(),
-            title: tasks::batch_title(&hit.subject, Mode::Qualifying, i, qual_count, total),
-            mode: Mode::Qualifying,
-            stake: input.qualifying_stake,
-            format: Format::Single,
-            acca: None,
-            mixed_formats: false,
-            note: note.clone(),
-            plan: plan.clone(),
-            club_id: None,
-        };
-        let task_id = store::id();
-        store::put(&tx, "task", &task_id, &task)?;
-        if first_id.is_none() {
-            first_id = Some(task_id);
+    let mut email_deleted = false;
+    let mut deleted_destination: Option<String> = None;
+    let mut delete_error: Option<&'static str> = None;
+    if input.delete_email {
+        match delete_from_mailbox(&app, &id).await {
+            Ok(destination) => {
+                email_deleted = true;
+                deleted_destination = destination;
+                let mut db = app.store.open()?;
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                if let Some(mut saved) = store::get::<OfferHit>(&tx, "gmail-offer", &id)? {
+                    saved.dismissed = true;
+                    store::put(&tx, "gmail-offer", &id, &saved)?;
+                }
+                tx.commit()?;
+            }
+            Err(err) => {
+                delete_error = Some(err.1);
+            }
         }
-        created += 1;
     }
-    for i in 1..=free_count {
-        let task = Task {
-            book: input.book.clone(),
-            title: tasks::batch_title(&hit.subject, Mode::Freebet, i, free_count, total),
-            mode: Mode::Freebet,
-            stake: input.free_stake,
-            format: Format::Single,
-            acca: None,
-            mixed_formats: false,
-            note: note.clone(),
-            plan: plan.clone(),
-            club_id: None,
-        };
-        let task_id = store::id();
-        store::put(&tx, "task", &task_id, &task)?;
-        if first_id.is_none() {
-            first_id = Some(task_id);
-        }
-        created += 1;
-    }
-    hit.added_task_id = first_id.clone();
-    store::put(&tx, "gmail-offer", &id, &hit)?;
-    tx.commit()?;
 
     Ok((
         StatusCode::CREATED,
-        Json(serde_json::json!({ "added": created, "task_id": first_id })),
+        Json(serde_json::json!({
+            "added": created,
+            "task_id": first_id,
+            "email_deleted": email_deleted,
+            "deleted_destination": deleted_destination,
+            "delete_error": delete_error,
+        })),
     ))
+}
+
+/// HTTP handler for `POST /api/gmail/offers/{id}/delete-email`; moves the email to Trash/Bin on IMAP and hides the hit.
+pub async fn delete_email(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    let destination = delete_from_mailbox(&app, &id).await?;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some(mut hit) = store::get::<OfferHit>(&tx, "gmail-offer", &id)? {
+        hit.dismissed = true;
+        store::put(&tx, "gmail-offer", &id, &hit)?;
+    }
+    tx.commit()?;
+    Ok(Json(serde_json::json!({
+        "deleted": true,
+        "destination": destination,
+    })))
+}
+
+fn parse_imap_uid(message_id: &str) -> Result<u64> {
+    message_id
+        .strip_prefix("imap-")
+        .and_then(|digits| digits.parse::<u64>().ok())
+        .ok_or_else(|| Error::bad("That email cannot be deleted over IMAP."))
+}
+
+async fn delete_from_mailbox(app: &Shared, message_id: &str) -> Result<Option<String>> {
+    let uid = parse_imap_uid(message_id)?;
+    let config = {
+        let db = app.store.open()?;
+        read_config(&db)?
+    };
+    let creds = read_imap_credentials(app, &config)?.ok_or_else(|| {
+        Error::bad("Save your email address and IMAP App Password in Settings first.")
+    })?;
+    imap::delete_message(&creds, uid).await
 }
 
 /// HTTP handler for `POST /api/gmail/offers/{id}/dismiss`; hides an email offer hit permanently.

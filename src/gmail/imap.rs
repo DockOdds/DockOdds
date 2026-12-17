@@ -1,11 +1,11 @@
 //! ============================================================================
 //! Module:      crate::gmail::imap
-//! Purpose:     Hardened, read-only pure-Rust IMAP4rev1 client over TLS.
+//! Purpose:     Hardened pure-Rust IMAP4rev1 client over TLS.
 //! Details:     Connects via `tokio-rustls` with Mozilla root certificates,
-//!              logs in with an email + App Password, opens the mailbox with
-//!              read-only `EXAMINE`, searches recent UIDs, and fetches bounded
-//!              headers and text bodies using `BODY.PEEK` so unread flags are
-//!              never altered.
+//!              scans mailboxes read-only (`EXAMINE` + `BODY.PEEK`) so unread
+//!              flags stay untouched, and supports explicit deletion via
+//!              read-write `SELECT` (moving to `\Trash` / `[Gmail]/Bin` when
+//!              available, or marking `\Deleted` + `EXPUNGE`).
 //! ============================================================================
 
 use std::{sync::Arc, time::Duration};
@@ -75,12 +75,64 @@ struct Session {
 /// Tests IMAP login and read-only `EXAMINE` on the configured mailbox.
 pub async fn test_connection(creds: &Credentials) -> Result<()> {
     timeout(SCAN_TIMEOUT, async {
-        let mut session = connect_and_examine(creds).await?;
+        let mut session = connect_and_open(creds, false).await?;
         session.logout().await;
         Ok(())
     })
     .await
     .map_err(|_| Error::bad("Timed out while connecting to the IMAP server."))?
+}
+
+/// Deletes a single email by UID using read-write `SELECT`.
+///
+/// Moves the email to the server's `\Trash` folder (e.g. `[Gmail]/Bin` or `[Gmail]/Trash`)
+/// when advertised via `LIST "" "*"`, falling back to `\Deleted` + `EXPUNGE`.
+/// Returns the Trash folder name when moved, or `None` when expunged directly.
+pub async fn delete_message(creds: &Credentials, uid: u64) -> Result<Option<String>> {
+    timeout(SCAN_TIMEOUT, async {
+        let mut session = connect_and_open(creds, true).await?;
+        let list_lines = session.command("LIST \"\" \"*\"").await.unwrap_or_default();
+        let trash = parse_trash_mailbox(&list_lines)
+            .filter(|name| !name.eq_ignore_ascii_case(&creds.mailbox));
+
+        let moved_to = if let Some(trash_box) = trash {
+            let quoted_trash = imap_quote(&trash_box);
+            let move_cmd = format!("UID MOVE {uid} {quoted_trash}");
+            if session.command(&move_cmd).await.is_err() {
+                let copy_cmd = format!("UID COPY {uid} {quoted_trash}");
+                session
+                    .command(&copy_cmd)
+                    .await
+                    .map_err(|_| Error::bad("Could not move that email to Trash on the IMAP server."))?;
+                let store_cmd = format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)");
+                session
+                    .command(&store_cmd)
+                    .await
+                    .map_err(|_| Error::bad("Could not mark that email as deleted on the IMAP server."))?;
+                session
+                    .command("EXPUNGE")
+                    .await
+                    .map_err(|_| Error::bad("Could not expunge that email from the mailbox."))?;
+            }
+            Some(trash_box)
+        } else {
+            let store_cmd = format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)");
+            session
+                .command(&store_cmd)
+                .await
+                .map_err(|_| Error::bad("Could not mark that email as deleted on the IMAP server."))?;
+            session
+                .command("EXPUNGE")
+                .await
+                .map_err(|_| Error::bad("Could not expunge that email from the mailbox."))?;
+            None
+        };
+
+        session.logout().await;
+        Ok(moved_to)
+    })
+    .await
+    .map_err(|_| Error::bad("Timed out while deleting the email from your mailbox."))?
 }
 
 /// Scans recent messages in the configured mailbox (read-only) without modifying unread state.
@@ -90,7 +142,7 @@ pub async fn fetch_recent(
     max_messages: u16,
 ) -> Result<Vec<FetchedMessage>> {
     timeout(SCAN_TIMEOUT, async {
-        let mut session = connect_and_examine(creds).await?;
+        let mut session = connect_and_open(creds, false).await?;
         let since = format_imap_date(
             Utc::now() - chrono::Duration::days(i64::from(lookback_days.clamp(1, 90))),
         );
@@ -121,7 +173,7 @@ pub async fn fetch_recent(
     .map_err(|_| Error::bad("Timed out while scanning your mailbox. Try reducing max emails or lookback days."))?
 }
 
-async fn connect_and_examine(creds: &Credentials) -> Result<Session> {
+async fn connect_and_open(creds: &Credentials, writable: bool) -> Result<Session> {
     validate_imap_string(&creds.host, "IMAP host")?;
     validate_imap_string(&creds.email, "email address")?;
     validate_imap_string(&creds.password, "App Password")?;
@@ -174,8 +226,9 @@ async fn connect_and_examine(creds: &Credentials) -> Result<Session> {
         )
     })?;
 
-    let examine_cmd = format!("EXAMINE {}", imap_quote(&creds.mailbox));
-    session.command(&examine_cmd).await.map_err(|_| {
+    let verb = if writable { "SELECT" } else { "EXAMINE" };
+    let open_cmd = format!("{verb} {}", imap_quote(&creds.mailbox));
+    session.command(&open_cmd).await.map_err(|_| {
         Error::bad("Signed in, but could not open that mailbox folder. Try INBOX.")
     })?;
 
@@ -358,6 +411,60 @@ fn parse_search_uids(lines: &[String]) -> Vec<u64> {
         }
     }
     uids
+}
+
+/// Finds the mailbox carrying the RFC 6154 `\Trash` special-use attribute (e.g. `[Gmail]/Bin` or `[Gmail]/Trash`).
+fn parse_trash_mailbox(lines: &[String]) -> Option<String> {
+    for line in lines {
+        let Some(rest) = line.strip_prefix("* LIST (") else {
+            continue;
+        };
+        let Some((attrs, after_attrs)) = rest.split_once(") ") else {
+            continue;
+        };
+        if !attrs
+            .split_whitespace()
+            .any(|attr| attr.eq_ignore_ascii_case("\\Trash"))
+        {
+            continue;
+        }
+        // Format after attributes: `<delimiter> <mailbox>` where delimiter is `"/"` or `NIL`.
+        let after_delim = if let Some(tail) = after_attrs.strip_prefix('"') {
+            let Some((_, tail)) = tail.split_once("\" ") else {
+                continue;
+            };
+            tail.trim()
+        } else if let Some((_, tail)) = after_attrs.split_once(' ') {
+            tail.trim()
+        } else {
+            continue;
+        };
+        let name = imap_unquote(after_delim);
+        if !name.is_empty() && !name.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn imap_unquote(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 fn parse_fetch_response(uid: u64, chunks: &[ResponseChunk]) -> Option<FetchedMessage> {
@@ -570,5 +677,14 @@ mod tests {
 
         assert_eq!(trailing_literal_size("* 1 FETCH (BODY[TEXT] {42}"), Some(42));
         assert!(extract_internal_date("* 1 FETCH (INTERNALDATE \"17-Dec-2026 14:30:00 +0000\" UID 1)").is_some());
+
+        let uk_gmail = vec![
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"".into(),
+            "* LIST (\\HasNoChildren \\Trash) \"/\" \"[Gmail]/Bin\"".into(),
+        ];
+        assert_eq!(parse_trash_mailbox(&uk_gmail).as_deref(), Some("[Gmail]/Bin"));
+
+        let simple = vec!["* LIST (\\Trash) \"/\" Trash".into()];
+        assert_eq!(parse_trash_mailbox(&simple).as_deref(), Some("Trash"));
     }
 }

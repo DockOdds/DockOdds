@@ -616,7 +616,7 @@
         <header class="page-title">
           <div>
             <h1>Email reload offers</h1>
-            <p class="subtitle">Scan recent inbox emails (read-only over IMAP) for bookmaker free-bet reload keywords.</p>
+            <p class="subtitle">Scan recent inbox emails over IMAP for bookmaker free-bet reload keywords, add them to To-dos, and optionally move processed emails to Trash/Bin.</p>
           </div>
           <a class="inline-link" href="#tasks">Open To-dos</a>
         </header>
@@ -633,6 +633,7 @@
                 <button id="gmail-scan" type="button" class="primary">Scan inbox for offers</button>
                 <button id="gmail-open-settings" type="button">Email settings</button>
               </div>
+              <label class="check"><input id="gmail-delete-after-add" type="checkbox"> Move email to Trash/Bin automatically after adding to To-dos</label>
               <small id="gmail-last-scan" class="muted"></small>
             </section>
 
@@ -901,7 +902,7 @@
             <p class="muted small">
               For Gmail, create a 16-character App Password at
               <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
-              (requires 2-Step Verification). DockOdds connects read-only over TLS and never marks emails as read.
+              (requires 2-Step Verification). Scans stay read-only (never marking emails as read); deleting an item moves it to your mailbox Trash/Bin over TLS.
             </p>
             <form id="imap-form" method="post">
               <label>Email address

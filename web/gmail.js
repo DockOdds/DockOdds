@@ -3,9 +3,21 @@ import {
   notice, run, setCountBadge, submit,
 } from "./ui.js";
 
+const deleteAfterAddKey = "dockodds.emailDeleteAfterAdd";
+
 export function setupGmail({ reload, openEmailSettings }) {
   let state = null;
   let books = [];
+
+  const deleteAfterAddBox = $("gmail-delete-after-add");
+  try {
+    deleteAfterAddBox.checked = window.localStorage.getItem(deleteAfterAddKey) === "1";
+  } catch {}
+  deleteAfterAddBox.addEventListener("change", () => {
+    try {
+      window.localStorage.setItem(deleteAfterAddKey, deleteAfterAddBox.checked ? "1" : "0");
+    } catch {}
+  });
 
   $("gmail-open-settings").addEventListener("click", () => {
     openEmailSettings?.();
@@ -44,7 +56,7 @@ export function setupGmail({ reload, openEmailSettings }) {
     );
 
     $("gmail-account").textContent = state.configured
-      ? "Reading " + state.email + " via " + state.host + " (" + state.mailbox + ", read-only TLS)."
+      ? "Connected to " + state.email + " via " + state.host + " (" + state.mailbox + ", TLS)."
       : "Enter your email address and IMAP App Password in Settings → Email (IMAP) to start scanning.";
 
     $("gmail-scan").disabled = !state.configured;
@@ -59,7 +71,12 @@ export function setupGmail({ reload, openEmailSettings }) {
     const offers = state.offers ?? [];
     setCountBadge("gmail-offer-count", offers.length);
     const goodBooks = goodBookOptions(books);
-    const rows = offers.map(offer => offerRow(offer, goodBooks, load, reload));
+    const rows = offers.map(offer => offerRow(offer, goodBooks, {
+      reloadGmail: load,
+      reloadWorkspace: reload,
+      shouldDeleteAfterAdd: () => deleteAfterAddBox.checked,
+      imapConfigured: Boolean(state.configured),
+    }));
     $("gmail-offer-list").replaceChildren(
       ...(rows.length
         ? rows
@@ -81,7 +98,7 @@ export function setupGmail({ reload, openEmailSettings }) {
   };
 }
 
-function offerRow(offer, goodBooks, reloadGmail, reloadWorkspace) {
+function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDeleteAfterAdd, imapConfigured }) {
   const detail = element("div", null, "club-detail");
   const meta = [offer.from, dateTime(offer.received_at)].filter(Boolean).join(" · ");
   detail.append(
@@ -138,6 +155,7 @@ function offerRow(offer, goodBooks, reloadGmail, reloadWorkspace) {
     () => run(addBtn, "gmail-status", async () => {
       const book = select.value;
       if (!book) throw new Error("Choose a bookmaker before adding to To-dos.");
+      const deleteEmail = shouldDeleteAfterAdd();
       const res = await api("/api/gmail/offers/" + encodeURIComponent(offer.message_id) + "/add-todo", "POST", {
         book,
         qualifying_count: offer.qualifying_stake != null ? 1 : 0,
@@ -145,19 +163,36 @@ function offerRow(offer, goodBooks, reloadGmail, reloadWorkspace) {
         free_count: 1,
         free_stake: offer.free_stake ?? null,
         min_back: offer.min_odds ?? null,
+        delete_email: deleteEmail,
       });
       await Promise.all([reloadWorkspace({ resetMatcher: false }), reloadGmail()]);
-      notice("gmail-status", "Added " + res.added + " bet(s) to To-dos.", "success");
+      if (res.email_deleted) {
+        const dest = res.deleted_destination ? "moved email to " + res.deleted_destination : "deleted email from mailbox";
+        notice("gmail-status", "Added " + res.added + " bet(s) to To-dos and " + dest + ".", "success");
+      } else if (res.delete_error) {
+        notice("gmail-status", "Added " + res.added + " bet(s) to To-dos, but could not delete the email: " + res.delete_error, true);
+      } else {
+        notice("gmail-status", "Added " + res.added + " bet(s) to To-dos.", "success");
+      }
     }),
   );
   addBtn.disabled = !goodBooks.length;
 
-  const dismissBtn = button("Dismiss", "small danger-ghost", () => run(dismissBtn, "gmail-status", async () => {
+  const deleteBtn = button("Delete email", "small danger-ghost", () => run(deleteBtn, "gmail-status", async () => {
+    if (!window.confirm("Move \"" + offer.subject + "\" to Trash/Bin in your email inbox?")) return;
+    const res = await api("/api/gmail/offers/" + encodeURIComponent(offer.message_id) + "/delete-email", "POST");
+    await reloadGmail();
+    const dest = res?.destination ? "Moved email to " + res.destination + "." : "Deleted email from mailbox.";
+    notice("gmail-status", dest, "success");
+  }));
+  deleteBtn.disabled = !imapConfigured;
+
+  const dismissBtn = button("Dismiss", "small", () => run(dismissBtn, "gmail-status", async () => {
     await api("/api/gmail/offers/" + encodeURIComponent(offer.message_id) + "/dismiss", "POST");
     await reloadGmail();
   }));
 
-  actions.append(select, addBtn, dismissBtn);
+  actions.append(select, addBtn, deleteBtn, dismissBtn);
   const li = element("li", null, "row");
   li.append(detail, actions);
   return li;

@@ -104,6 +104,10 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/gmail/config", put(gmail::save_config))
         .route("/api/gmail/scan", post(gmail::scan))
         .route("/api/gmail/offers/{id}/add-todo", post(gmail::add_todo))
+        .route(
+            "/api/gmail/offers/{id}/delete-email",
+            post(gmail::delete_email),
+        )
         .route("/api/gmail/offers/{id}/dismiss", post(gmail::dismiss))
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/bets/acca", post(ledger::accas::log))
@@ -2168,10 +2172,13 @@ mod tests {
     async fn gmail_imap_test_scan_and_add_todo_flow() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+        let moved_uids = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let moved_uids_server = moved_uids.clone();
         let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mock_port = mock_listener.local_addr().unwrap().port();
         let mock_handle = tokio::spawn(async move {
             while let Ok((stream, _)) = mock_listener.accept().await {
+                let moved_uids = moved_uids_server.clone();
                 tokio::spawn(async move {
                     let (reader, mut writer) = stream.into_split();
                     let mut lines = BufReader::new(reader).lines();
@@ -2189,6 +2196,27 @@ mod tests {
                         } else if cmd.starts_with("EXAMINE ") {
                             let _ = writer
                                 .write_all(format!("* 2 EXISTS\r\n{tag} OK [READ-ONLY] EXAMINE completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("SELECT ") {
+                            let _ = writer
+                                .write_all(format!("* 2 EXISTS\r\n{tag} OK [READ-WRITE] SELECT completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("LIST ") {
+                            let _ = writer
+                                .write_all(
+                                    format!(
+                                        "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"[Gmail]/Bin\"\r\n{tag} OK LIST completed\r\n"
+                                    )
+                                    .as_bytes(),
+                                )
+                                .await;
+                        } else if let Some(rest) = cmd.strip_prefix("UID MOVE ") {
+                            assert!(rest.contains("\"[Gmail]/Bin\""));
+                            if let Some(uid) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                                moved_uids.lock().unwrap().push(uid);
+                            }
+                            let _ = writer
+                                .write_all(format!("{tag} OK MOVE completed\r\n").as_bytes())
                                 .await;
                         } else if cmd.starts_with("UID SEARCH ") {
                             let _ = writer
@@ -2350,7 +2378,8 @@ mod tests {
                 "qualifying_stake": 10.0,
                 "free_count": 1,
                 "free_stake": 5.0,
-                "min_back": 1.5
+                "min_back": 1.5,
+                "delete_email": true
             }))
             .send()
             .await
@@ -2358,6 +2387,9 @@ mod tests {
         assert_eq!(add_todo.status(), StatusCode::CREATED);
         let add_body: Value = add_todo.json().await.unwrap();
         assert_eq!(add_body["added"], 2);
+        assert_eq!(add_body["email_deleted"], true);
+        assert_eq!(add_body["deleted_destination"], "[Gmail]/Bin");
+        assert_eq!(*moved_uids.lock().unwrap(), vec![101]);
 
         let tasks: Value = client
             .get(format!("{base}/api/tasks"))
@@ -2370,16 +2402,7 @@ mod tests {
             .unwrap();
         assert_eq!(tasks.as_array().unwrap().len(), 2);
 
-        let dismiss = client
-            .post(format!("{base}/api/gmail/offers/imap-101/dismiss"))
-            .header(header::COOKIE, &cookie)
-            .header("x-matched-better", "web")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(dismiss.status(), StatusCode::NO_CONTENT);
-
-        let after_dismiss: Value = client
+        let after_delete: Value = client
             .get(format!("{base}/api/gmail"))
             .header(header::COOKIE, &cookie)
             .send()
@@ -2388,7 +2411,21 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(after_dismiss["offers"].as_array().unwrap().len(), 0);
+        assert_eq!(after_delete["offers"].as_array().unwrap().len(), 0);
+
+        let direct_delete: Value = client
+            .post(format!("{base}/api/gmail/offers/imap-102/delete-email"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(direct_delete["deleted"], true);
+        assert_eq!(direct_delete["destination"], "[Gmail]/Bin");
+        assert_eq!(*moved_uids.lock().unwrap(), vec![101, 102]);
 
         let remove = client
             .delete(format!("{base}/api/gmail/imap"))

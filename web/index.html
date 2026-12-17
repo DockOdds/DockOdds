@@ -25,7 +25,7 @@
         <a href="#matches">Odds Search</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#clubs">Bet clubs</a>
-        <a href="#gmail">Gmail</a>
+        <a href="#gmail">Email</a>
         <a href="#history">Bet log</a>
         <a href="#settings">Settings</a>
       </nav>
@@ -615,8 +615,8 @@
       <section id="gmail" data-page hidden>
         <header class="page-title">
           <div>
-            <h1>Gmail reload offers</h1>
-            <p class="subtitle">Sign in with Google (read-only) to scan recent emails for free-bet reload keywords.</p>
+            <h1>Email reload offers</h1>
+            <p class="subtitle">Scan recent inbox emails (read-only over IMAP) for bookmaker free-bet reload keywords.</p>
           </div>
           <a class="inline-link" href="#tasks">Open To-dos</a>
         </header>
@@ -625,38 +625,15 @@
           <div class="stack">
             <section class="panel">
               <div class="panel-head">
-                <h2>Google account</h2>
+                <h2>Inbox scanner</h2>
                 <span id="gmail-connection-badge"></span>
               </div>
-              <p class="muted" id="gmail-account">Not connected to Gmail yet.</p>
+              <p class="muted" id="gmail-account">Configure your email and IMAP App Password in Settings to start scanning.</p>
               <div class="actions">
-                <button id="gmail-signin" type="button" class="google-btn">
-                  <svg class="google-icon" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
-                    <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/>
-                    <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z"/>
-                    <path fill="#FBBC05" d="M3.96 10.71A5.41 5.41 0 0 1 3.68 9c0-.59.1-1.17.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3-2.33z"/>
-                    <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z"/>
-                  </svg>
-                  <span>Sign in with Google</span>
-                </button>
-                <button id="gmail-scan" type="button" class="primary" hidden>Scan Gmail for offers</button>
-                <button id="gmail-disconnect" type="button" class="danger-ghost" hidden>Disconnect</button>
+                <button id="gmail-scan" type="button" class="primary">Scan inbox for offers</button>
+                <button id="gmail-open-settings" type="button">Email settings</button>
               </div>
               <small id="gmail-last-scan" class="muted"></small>
-              <details class="subpanel" id="gmail-oauth-setup">
-                <summary>Google OAuth setup (Client ID &amp; Secret)</summary>
-                <p class="muted small">Create a free OAuth 2.0 Web Client in Google Cloud Console with the <strong>Gmail API</strong> enabled, add this redirect URI, and save your credentials privately in your vault:</p>
-                <div class="inline-form">
-                  <code id="gmail-redirect-uri" class="token-code"></code>
-                  <button id="gmail-copy-redirect" type="button" class="small">Copy URI</button>
-                </div>
-                <form id="gmail-creds-form" method="post">
-                  <label>Google OAuth Client ID <input id="gmail-client-id" maxlength="256" autocapitalize="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" required></label>
-                  <label>Google OAuth Client Secret <input id="gmail-client-secret" type="password" maxlength="256" autocomplete="off" placeholder="Optional — leave blank to keep existing"></label>
-                  <button class="primary small" type="submit">Save Google credentials</button>
-                </form>
-                <p class="notice" id="gmail-creds-status" role="status"></p>
-              </details>
             </section>
 
             <section class="panel">
@@ -771,6 +748,7 @@
         <div class="bookie-tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
           <button type="button" role="tab" data-settings-tab="matching" aria-pressed="true" aria-selected="true">Matching</button>
           <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
+          <button type="button" role="tab" data-settings-tab="email" aria-pressed="false" aria-selected="false">Email (IMAP)</button>
           <button type="button" role="tab" data-settings-tab="sports" aria-pressed="false" aria-selected="false">Sports</button>
           <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log</button>
           <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
@@ -912,6 +890,46 @@
               </section>
             </div>
           </div>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="email" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Email inbox (IMAP)</h2>
+              <span id="imap-badge"></span>
+            </div>
+            <p class="muted small">
+              For Gmail, create a 16-character App Password at
+              <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
+              (requires 2-Step Verification). DockOdds connects read-only over TLS and never marks emails as read.
+            </p>
+            <form id="imap-form" method="post">
+              <label>Email address
+                <input id="imap-email" type="email" maxlength="254" autocomplete="username" placeholder="you@gmail.com" required>
+              </label>
+              <label>IMAP App Password
+                <input id="imap-password" type="password" maxlength="256" autocomplete="new-password" placeholder="16-character App Password (leave blank to keep existing)">
+              </label>
+              <div class="fields">
+                <label>IMAP server
+                  <input id="imap-host" maxlength="253" autocapitalize="off" spellcheck="false" value="imap.gmail.com" required>
+                </label>
+                <label>Port (TLS)
+                  <input id="imap-port" type="number" min="1" max="65535" step="1" value="993" required>
+                </label>
+              </div>
+              <label>Mailbox folder
+                <input id="imap-mailbox" maxlength="64" autocapitalize="off" spellcheck="false" value="INBOX" required>
+              </label>
+              <small>Stored privately in your local <code>secrets.sqlite</code> vault — never committed or logged.</small>
+              <div class="actions">
+                <button type="submit" class="primary">Save email settings</button>
+                <button type="button" id="imap-test">Test connection</button>
+                <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
+              </div>
+            </form>
+            <p class="notice" id="imap-status" role="status"></p>
+          </section>
         </div>
 
         <div class="settings-panel-group" data-settings-panel="sports" hidden>

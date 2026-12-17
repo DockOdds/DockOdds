@@ -1,45 +1,15 @@
 //! ============================================================================
 //! Module:      crate::gmail::encoding
-//! Purpose:     Bounded Base64url encoding/decoding and URL percent-encoding.
-//! Details:     Zero-dependency RFC 4648 URL-safe Base64 for PKCE S256
-//!              challenges and Gmail MIME payloads, plus RFC 3986 query encoding.
+//! Purpose:     Bounded Base64, quoted-printable, and RFC 2047 header decoding.
+//! Details:     Zero-dependency decoders used by the IMAP client to turn raw
+//!              MIME headers and message bodies into readable UTF-8 text.
 //! ============================================================================
 
-/// Maximum decoded payload size accepted from a single Gmail MIME body (256 KiB).
+/// Maximum decoded payload size accepted from a single MIME body (256 KiB).
 const MAX_DECODED_BYTES: usize = 256 * 1024;
 
-const B64URL_ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/// Encodes `input` into unpadded URL-safe Base64 (RFC 4648 §5).
-pub fn base64url_encode(input: &[u8]) -> String {
-    let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
-    let mut i = 0usize;
-    while i < input.len() {
-        let b0 = input[i];
-        let b1 = input.get(i + 1).copied();
-        let b2 = input.get(i + 2).copied();
-
-        let n0 = usize::from(b0 >> 2);
-        let n1 = usize::from(((b0 & 0x03) << 4) | (b1.unwrap_or(0) >> 4));
-        out.push(char::from(B64URL_ALPHABET[n0]));
-        out.push(char::from(B64URL_ALPHABET[n1]));
-
-        if let Some(v1) = b1 {
-            let n2 = usize::from(((v1 & 0x0f) << 2) | (b2.unwrap_or(0) >> 6));
-            out.push(char::from(B64URL_ALPHABET[n2]));
-        }
-        if let Some(v2) = b2 {
-            let n3 = usize::from(v2 & 0x3f);
-            out.push(char::from(B64URL_ALPHABET[n3]));
-        }
-        i += 3;
-    }
-    out
-}
-
 /// Decodes standard or URL-safe Base64 into bytes, capped at `MAX_DECODED_BYTES`.
-pub fn base64url_decode(input: &str) -> Option<Vec<u8>> {
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     let mut vals = Vec::with_capacity(input.len().min(MAX_DECODED_BYTES * 4 / 3 + 4));
     for byte in input.bytes() {
         if byte.is_ascii_whitespace() || byte == b'=' {
@@ -77,47 +47,109 @@ pub fn base64url_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Percent-encodes a string for URL query parameters (RFC 3986 unreserved characters kept raw).
-pub fn url_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 16);
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            let hi = HEX[(byte >> 4) as usize];
-            let lo = HEX[(byte & 0x0f) as usize];
-            out.push(char::from(hi));
-            out.push(char::from(lo));
+/// Decodes MIME quoted-printable text (or RFC 2047 Q-encoding when `header_mode` is true).
+pub fn decode_quoted_printable(input: &str, header_mode: bool) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len().min(MAX_DECODED_BYTES));
+    let mut i = 0usize;
+    while i < bytes.len() && out.len() < MAX_DECODED_BYTES {
+        if header_mode && bytes[i] == b'_' {
+            out.push(b' ');
+            i += 1;
+            continue;
         }
+        if bytes[i] == b'=' {
+            if i + 2 < bytes.len() && bytes[i + 1] == b'\r' && bytes[i + 2] == b'\n' {
+                i += 3;
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 2;
+                continue;
+            }
+            if i + 2 < bytes.len()
+                && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+            {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
     }
     out
 }
 
-const HEX: &[u8; 16] = b"0123456789ABCDEF";
+/// Decodes RFC 2047 encoded-words (`=?charset?B?...?=` and `=?charset?Q?...?=`) inside a header value.
+pub fn decode_mime_header(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("=?") {
+        let prefix = &rest[..start];
+        // RFC 2047 §6.2: whitespace solely between adjacent encoded-words is ignored.
+        if !(out.ends_with(|_: char| true) && prefix.chars().all(char::is_whitespace) && start > 0 && !out.is_empty()) {
+            out.push_str(prefix);
+        }
+        let after_start = &rest[start + 2..];
+        if let Some((decoded, consumed)) = parse_encoded_word(after_start) {
+            out.push_str(&decoded);
+            rest = &after_start[consumed..];
+        } else {
+            out.push_str("=?");
+            rest = after_start;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+fn parse_encoded_word(after_start: &str) -> Option<(String, usize)> {
+    let q1 = after_start.find('?')?;
+    let rest1 = &after_start[q1 + 1..];
+    let q2 = rest1.find('?')?;
+    let encoding = &rest1[..q2];
+    let rest2 = &rest1[q2 + 1..];
+    let end = rest2.find("?=")?;
+    let payload = &rest2[..end];
+    let consumed = q1 + 1 + q2 + 1 + end + 2;
+
+    let bytes = if encoding.eq_ignore_ascii_case("B") {
+        base64_decode(payload)?
+    } else if encoding.eq_ignore_ascii_case("Q") {
+        decode_quoted_printable(payload, true)
+    } else {
+        return None;
+    };
+    Some((String::from_utf8_lossy(&bytes).into_owned(), consumed))
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn encodes_and_decodes_base64url_roundtrip() {
-        let samples: &[&[u8]] = &[b"", b"f", b"fo", b"foo", b"Bet \xc2\xa310 get \xc2\xa35 free bet!"];
-        for sample in samples {
-            let encoded = base64url_encode(sample);
-            assert!(!encoded.contains('='));
-            assert!(!encoded.contains('+'));
-            assert!(!encoded.contains('/'));
-            let decoded = base64url_decode(&encoded).unwrap();
-            assert_eq!(decoded.as_slice(), *sample);
-        }
-    }
-
-    #[test]
-    fn encodes_url_query_parameters() {
+    fn decodes_base64_and_quoted_printable_headers() {
         assert_eq!(
-            url_encode("https://example.com/api/gmail/callback?a=1 2"),
-            "https%3A%2F%2Fexample.com%2Fapi%2Fgmail%2Fcallback%3Fa%3D1%202"
+            decode_mime_header("=?UTF-8?Q?Weekend_=C2=A35_Free_Bet?= Offer"),
+            "Weekend £5 Free Bet Offer"
+        );
+        assert_eq!(
+            decode_mime_header("=?UTF-8?B?QmV0IMKjMTAgZ2V0IMKjNQ==?="),
+            "Bet £10 get £5"
+        );
+        assert_eq!(
+            String::from_utf8(decode_quoted_printable("Bet =C2=A310=\r\n get =C2=A35", false)).unwrap(),
+            "Bet £10 get £5"
         );
     }
 }

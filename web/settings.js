@@ -58,8 +58,62 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
 
   $("settings-tabs").addEventListener("click", event => {
     const btn = event.target.closest("button[data-settings-tab]");
-    if (btn) showTab(btn.dataset.settingsTab);
+    if (btn) {
+      showTab(btn.dataset.settingsTab);
+      if (btn.dataset.settingsTab === "email") loadImap();
+    }
   });
+
+  function showImap(info) {
+    const configured = Boolean(info?.configured);
+    $("imap-email").value = info?.email ?? "";
+    $("imap-host").value = info?.host || "imap.gmail.com";
+    $("imap-port").value = info?.port || 993;
+    $("imap-mailbox").value = info?.mailbox || "INBOX";
+    $("imap-password").placeholder = info?.has_password
+      ? "Saved — leave blank to keep existing App Password"
+      : "16-character Google App Password";
+    $("imap-remove").hidden = !configured && !info?.has_password;
+    $("imap-test").disabled = !configured;
+    $("imap-badge").replaceChildren(
+      configured ? badge("Configured", "good") : badge("Not configured", "neutral"),
+    );
+  }
+
+  async function loadImap() {
+    try {
+      const info = await api("/api/gmail");
+      showImap(info);
+    } catch {
+      // Surface errors only when the user explicitly interacts with the IMAP form.
+    }
+  }
+
+  submit("imap-form", "imap-status", async () => {
+    await api("/api/gmail/imap", "PUT", {
+      email: $("imap-email").value,
+      password: $("imap-password").value,
+      host: $("imap-host").value,
+      port: Math.trunc(number("imap-port") ?? 993),
+      mailbox: $("imap-mailbox").value,
+    });
+    $("imap-password").value = "";
+    await loadImap();
+    notice("imap-status", "Email IMAP settings saved. Click Test connection to verify.", "success");
+  });
+
+  $("imap-test").addEventListener("click", () => run($("imap-test"), "imap-status", async () => {
+    const res = await api("/api/gmail/test", "POST");
+    notice("imap-status", res?.message || "IMAP connection succeeded.", "success");
+  }));
+
+  $("imap-remove").addEventListener("click", () => run($("imap-remove"), "imap-status", async () => {
+    if (!window.confirm("Remove your saved email address and IMAP App Password from DockOdds?")) return;
+    await api("/api/gmail/imap", "DELETE");
+    $("imap-password").value = "";
+    await loadImap();
+    notice("imap-status", "Email credentials removed.", "success");
+  }));
 
   $("exchange").addEventListener("change", () => {
     $("commission").value = workspace.settings.commission_rates[$("exchange").value];
@@ -433,8 +487,12 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       showApiUsage(data.settings);
       showMaintenance(data.maintenance);
       showSports(data.settings.sports);
+      loadImap();
     },
     renderUsage: showApiUsage,
-    openTab: showTab,
+    openTab(tab) {
+      showTab(tab);
+      if (tab === "email") loadImap();
+    },
   };
 }

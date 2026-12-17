@@ -1,44 +1,17 @@
 //! ============================================================================
 //! Module:      crate::gmail::parser
 //! Purpose:     Email text extraction, keyword matching, and reload-offer parsing.
-//! Details:     Decodes Gmail MIME payloads, strips HTML cleanly, matches user
-//!              keywords against subject and body, detects bookmakers, and
-//!              extracts qualifying/free-bet stakes and minimum odds hints.
+//! Details:     Strips HTML cleanly, matches user keywords against subject and
+//!              body, detects bookmakers, and extracts qualifying/free-bet stakes
+//!              and minimum odds hints.
 //! ============================================================================
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::{books::Book, gmail::encoding::base64url_decode, store::Row};
+use crate::{books::Book, store::Row};
 
 /// Maximum characters scanned from a single email body to bound CPU work.
 const MAX_SCAN_CHARS: usize = 32_768;
-
-/// Gmail MIME payload node returned by `users.messages.get?format=full`.
-#[derive(Debug, Default, Deserialize)]
-pub struct MimePart {
-    #[serde(default, rename = "mimeType")]
-    pub mime_type: String,
-    #[serde(default)]
-    pub headers: Vec<Header>,
-    #[serde(default)]
-    pub body: Option<BodyData>,
-    #[serde(default)]
-    pub parts: Vec<MimePart>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct Header {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub value: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct BodyData {
-    #[serde(default)]
-    pub data: Option<String>,
-}
 
 /// Extracted offer details from a matching email.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -49,54 +22,6 @@ pub struct ParsedOffer {
     pub qualifying_stake: Option<f64>,
     pub free_stake: Option<f64>,
     pub min_odds: Option<f64>,
-}
-
-/// Finds the first header value matching `name` case-insensitively.
-pub fn header_value<'a>(part: &'a MimePart, name: &str) -> &'a str {
-    part.headers
-        .iter()
-        .find(|header| header.name.eq_ignore_ascii_case(name))
-        .map(|header| header.value.trim())
-        .unwrap_or("")
-}
-
-/// Extracts readable plain text from a Gmail MIME tree (preferring `text/plain`, falling back to stripped `text/html`).
-pub fn extract_body_text(root: &MimePart) -> String {
-    let mut plain = String::new();
-    let mut html = String::new();
-    collect_parts(root, &mut plain, &mut html, 0);
-    let raw = if !plain.trim().is_empty() {
-        plain
-    } else {
-        strip_html(&html)
-    };
-    collapse_whitespace(&raw, MAX_SCAN_CHARS)
-}
-
-fn collect_parts(part: &MimePart, plain: &mut String, html: &mut String, depth: u8) {
-    if depth > 8 || (plain.len() >= MAX_SCAN_CHARS && html.len() >= MAX_SCAN_CHARS) {
-        return;
-    }
-    if let Some(data) = part.body.as_ref().and_then(|body| body.data.as_deref())
-        && let Some(bytes) = base64url_decode(data)
-    {
-        let text = String::from_utf8_lossy(&bytes);
-        let mime = part.mime_type.to_ascii_lowercase();
-        if mime.starts_with("text/plain") && plain.len() < MAX_SCAN_CHARS {
-            if !plain.is_empty() {
-                plain.push('\n');
-            }
-            plain.push_str(&text);
-        } else if mime.starts_with("text/html") && html.len() < MAX_SCAN_CHARS {
-            if !html.is_empty() {
-                html.push('\n');
-            }
-            html.push_str(&text);
-        }
-    }
-    for child in &part.parts {
-        collect_parts(child, plain, html, depth + 1);
-    }
 }
 
 /// Strips HTML tags, style/script blocks, and decodes common HTML entities.
@@ -146,7 +71,8 @@ pub fn strip_html(input: &str) -> String {
         .replace("&#39;", "'")
 }
 
-fn collapse_whitespace(input: &str, max_chars: usize) -> String {
+/// Collapses consecutive whitespace into single spaces, bounded to `max_chars`.
+pub fn collapse_whitespace(input: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(input.len().min(max_chars));
     let mut prev_space = true;
     for ch in input.chars() {

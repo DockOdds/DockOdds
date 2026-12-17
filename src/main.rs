@@ -76,7 +76,7 @@ async fn main() -> StartupResult<()> {
         secrets,
         auth,
         external_api: external_api::ExternalApi::default(),
-        gmail: gmail::Gmail::new()?,
+        gmail: gmail::Gmail::new(),
         refresh: odds::refresh::Refresh::new()?,
         maintenance: maintenance::Maintenance::from_env()?,
     });

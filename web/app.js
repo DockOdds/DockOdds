@@ -306,7 +306,6 @@ const renderClubs = setupClubs({
     window.scrollTo(0, 0);
   },
 });
-const gmailView = setupGmail({ reload });
 const settingsView = setupSettings(reload, {
   onThemePreview(theme) {
     applyTheme(theme);
@@ -314,6 +313,14 @@ const settingsView = setupSettings(reload, {
   },
   onThemeSaved(theme) {
     applyTheme(theme, { reloadSheet: true });
+  },
+});
+const gmailView = setupGmail({
+  reload,
+  openEmailSettings: () => {
+    settingsView.openTab("email");
+    location.hash = "settings";
+    window.scrollTo(0, 0);
   },
 });
 

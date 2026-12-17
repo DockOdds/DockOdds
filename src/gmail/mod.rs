@@ -1,44 +1,31 @@
 //! ============================================================================
 //! Module:      crate::gmail
-//! Purpose:     Google Sign-In (OAuth 2.0 PKCE) and Gmail reload-offer scanner.
-//! Details:     Stores OAuth credentials and refresh tokens privately in
-//!              `secrets.sqlite`, scans recent Gmail messages on demand for
-//!              free-bet reload keywords, and converts matches into To-dos.
+//! Purpose:     Read-only IMAP email scanner for bookmaker reload offers.
+//! Details:     Stores IMAP email and App Password privately in `secrets.sqlite`,
+//!              scans recent mailbox messages on explicit user action over TLS
+//!              using read-only `EXAMINE` + `BODY.PEEK`, persists matching offer
+//!              hits, and converts selected hits directly into To-dos.
 //! ============================================================================
 
-mod client;
 mod encoding;
+mod imap;
 pub mod parser;
-
-pub(crate) use client::Endpoints;
-#[cfg(test)]
-pub use encoding::base64url_encode as test_base64url_encode;
-
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
-};
 
 use axum::{
     Json,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    extract::{Path, State},
+    http::StatusCode,
 };
 use chrono::{DateTime, Utc};
-use reqwest::Client;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{
-    StartupResult,
     books::{self, Book},
     calculator::Mode,
     gmail::{
-        encoding::base64url_encode,
-        parser::{analyse_email, extract_body_text, header_value},
+        imap::Credentials,
+        parser::analyse_email,
     },
     server::{Error, Result, Shared},
     settings::valid_stake,
@@ -46,66 +33,65 @@ use crate::{
     tasks::{self, Filters, Format, Plan, Task},
 };
 
-/// Maximum concurrent pending Google OAuth sign-in flows kept in memory.
-const MAX_PENDING_FLOWS: usize = 16;
-/// Expiration lifetime for an in-flight OAuth `state` + PKCE verifier.
-const PENDING_FLOW_TTL: Duration = Duration::from_secs(10 * 60);
+/// Default Gmail IMAP server hostname.
+const DEFAULT_IMAP_HOST: &str = "imap.gmail.com";
+/// Default IMAPS TLS port.
+const DEFAULT_IMAP_PORT: u16 = 993;
+/// Default mailbox folder scanned in read-only mode.
+const DEFAULT_MAILBOX: &str = "INBOX";
 /// Maximum number of custom offer keywords a user may configure.
 const MAX_KEYWORDS: usize = 40;
 /// Maximum byte length of a single keyword phrase.
 const MAX_KEYWORD_BYTES: usize = 64;
-/// Maximum Gmail messages fetched in a single scan.
+/// Maximum messages fetched in a single IMAP scan.
 const MAX_SCAN_MESSAGES: u16 = 100;
-/// Maximum lookback days for a Gmail scan.
+/// Maximum lookback days for an IMAP scan.
 const MAX_LOOKBACK_DAYS: u16 = 90;
 
-const SECRET_CLIENT_ID: &str = "gmail-client-id";
-const SECRET_CLIENT_SECRET: &str = "gmail-client-secret";
-const SECRET_REFRESH_TOKEN: &str = "gmail-refresh-token";
-const SECRET_ACCESS_TOKEN: &str = "gmail-access-token";
-const SECRET_ACCESS_EXPIRY: &str = "gmail-access-expiry";
-const SECRET_ACCOUNT_EMAIL: &str = "gmail-account-email";
+const SECRET_IMAP_EMAIL: &str = "imap-email";
+const SECRET_IMAP_PASSWORD: &str = "imap-password";
 
-struct PendingFlow {
-    verifier: String,
-    redirect_uri: String,
-    expires_at: Instant,
-}
+// Legacy Google OAuth keys cleaned up when the user resets email credentials.
+const LEGACY_OAUTH_SECRETS: [&str; 6] = [
+    "gmail-client-id",
+    "gmail-client-secret",
+    "gmail-refresh-token",
+    "gmail-access-token",
+    "gmail-access-expiry",
+    "gmail-account-email",
+];
 
+/// Runtime handle controlling whether IMAP connects over TLS (`true` in production).
+#[derive(Clone, Debug)]
 pub struct Gmail {
-    http: Client,
-    endpoints: Endpoints,
-    pending: Mutex<HashMap<String, PendingFlow>>,
+    use_tls: bool,
 }
 
 impl Gmail {
-    /// Creates a `Gmail` runtime handle with default Google OAuth/Gmail endpoints.
-    pub fn new() -> StartupResult<Self> {
-        Ok(Self {
-            http: client::build_http_client()?,
-            endpoints: Endpoints::default(),
-            pending: Mutex::default(),
-        })
+    /// Creates a production IMAP scanner requiring TLS.
+    pub fn new() -> Self {
+        Self { use_tls: true }
     }
 
-    /// Creates a `Gmail` handle pointed at custom endpoints (unit/integration tests only).
+    /// Creates a plaintext-capable handle for local loopback mock IMAP tests only.
     #[cfg(test)]
-    pub fn with_endpoints(endpoints: Endpoints) -> StartupResult<Self> {
-        Ok(Self {
-            http: client::build_http_client()?,
-            endpoints,
-            pending: Mutex::default(),
-        })
+    pub fn plaintext_for_tests() -> Self {
+        Self { use_tls: false }
     }
+}
 
-    fn lock_pending(&self) -> MutexGuard<'_, HashMap<String, PendingFlow>> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+impl Default for Gmail {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub mailbox: String,
     pub keywords: Vec<String>,
     pub lookback_days: u16,
     pub max_messages: u16,
@@ -115,6 +101,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            host: DEFAULT_IMAP_HOST.into(),
+            port: DEFAULT_IMAP_PORT,
+            mailbox: DEFAULT_MAILBOX.into(),
             keywords: default_keywords(),
             lookback_days: 7,
             max_messages: 50,
@@ -127,16 +116,15 @@ fn default_keywords() -> Vec<String> {
     [
         "free bet",
         "free bets",
-        "freebet",
         "reload",
         "bet & get",
         "bet and get",
+        "bet club",
         "money back",
         "risk free",
         "bonus bet",
-        "bet club",
         "price boost",
-        "odds boost",
+        "refund as a free bet",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -164,20 +152,27 @@ pub struct OfferHit {
 
 #[derive(Debug, Serialize)]
 pub struct StatusReport {
-    pub oauth_configured: bool,
-    pub client_id_hint: Option<String>,
-    pub has_client_secret: bool,
-    pub connected: bool,
+    pub configured: bool,
     pub email: Option<String>,
+    pub has_password: bool,
+    pub host: String,
+    pub port: u16,
+    pub mailbox: String,
     pub config: Config,
     pub offers: Vec<OfferHit>,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CredentialsInput {
-    pub client_id: String,
+pub struct ImapCredentialsInput {
+    pub email: String,
     #[serde(default)]
-    pub client_secret: String,
+    pub password: String,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub mailbox: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -185,13 +180,6 @@ pub struct ConfigInput {
     pub keywords: Vec<String>,
     pub lookback_days: u16,
     pub max_messages: u16,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CallbackQuery {
-    pub code: Option<String>,
-    pub state: Option<String>,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -214,33 +202,41 @@ pub struct AddTodoInput {
     pub min_back: Option<f64>,
 }
 
-fn read_oauth_credentials(app: &Shared) -> Result<(Option<String>, Option<String>)> {
-    let client_id = app
-        .secrets
-        .get(SECRET_CLIENT_ID)?
-        .or_else(|| std::env::var("GOOGLE_OAUTH_CLIENT_ID").ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let client_secret = app
-        .secrets
-        .get(SECRET_CLIENT_SECRET)?
-        .or_else(|| std::env::var("GOOGLE_OAUTH_CLIENT_SECRET").ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    Ok((client_id, client_secret))
-}
-
-fn mask_client_id(id: &str) -> String {
-    if id.len() <= 14 {
-        return id.to_owned();
-    }
-    let start = &id[..8];
-    let end = &id[id.len() - 6..];
-    format!("{start}…{end}")
-}
-
 fn read_config(db: &rusqlite::Connection) -> Result<Config> {
-    Ok(store::get::<Config>(db, "settings", "gmail")?.unwrap_or_default())
+    let mut cfg = store::get::<Config>(db, "settings", "gmail")?.unwrap_or_default();
+    if cfg.host.trim().is_empty() {
+        cfg.host = DEFAULT_IMAP_HOST.into();
+    }
+    if cfg.port == 0 {
+        cfg.port = DEFAULT_IMAP_PORT;
+    }
+    if cfg.mailbox.trim().is_empty() {
+        cfg.mailbox = DEFAULT_MAILBOX.into();
+    }
+    Ok(cfg)
+}
+
+fn read_imap_credentials(app: &Shared, cfg: &Config) -> Result<Option<Credentials>> {
+    let email = app
+        .secrets
+        .get(SECRET_IMAP_EMAIL)?
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let password = app
+        .secrets
+        .get(SECRET_IMAP_PASSWORD)?
+        .filter(|s| !s.is_empty());
+    match (email, password) {
+        (Some(email), Some(password)) => Ok(Some(Credentials {
+            host: cfg.host.clone(),
+            port: cfg.port,
+            email,
+            password,
+            mailbox: cfg.mailbox.clone(),
+            use_tls: app.gmail.use_tls,
+        })),
+        _ => Ok(None),
+    }
 }
 
 fn list_active_offers(db: &rusqlite::Connection) -> Result<Vec<OfferHit>> {
@@ -254,355 +250,215 @@ fn list_active_offers(db: &rusqlite::Connection) -> Result<Vec<OfferHit>> {
     Ok(offers)
 }
 
-/// HTTP handler for `GET /api/gmail`; returns Google connection state, keywords, and detected offers.
+fn valid_hostname(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+}
+
+fn normalise_app_password(host: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if host.eq_ignore_ascii_case("imap.gmail.com") {
+        let compact: String = trimmed.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        if compact.len() == 16 && compact.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return compact;
+        }
+    }
+    trimmed.to_owned()
+}
+
+/// HTTP handler for `GET /api/gmail`; returns IMAP configuration status, keywords, and detected offers.
 pub async fn status(State(app): State<Shared>) -> Result<Json<StatusReport>> {
-    let (client_id, client_secret) = read_oauth_credentials(&app)?;
-    let refresh_token = app.secrets.get(SECRET_REFRESH_TOKEN)?;
-    let email = app.secrets.get(SECRET_ACCOUNT_EMAIL)?;
+    let email = app
+        .secrets
+        .get(SECRET_IMAP_EMAIL)?
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let has_password = app
+        .secrets
+        .get(SECRET_IMAP_PASSWORD)?
+        .is_some_and(|s| !s.is_empty());
     let db = app.store.open()?;
     let config = read_config(&db)?;
     let offers = list_active_offers(&db)?;
     Ok(Json(StatusReport {
-        oauth_configured: client_id.is_some(),
-        client_id_hint: client_id.as_deref().map(mask_client_id),
-        has_client_secret: client_secret.is_some(),
-        connected: refresh_token.is_some(),
+        configured: email.is_some() && has_password,
         email,
+        has_password,
+        host: config.host.clone(),
+        port: config.port,
+        mailbox: config.mailbox.clone(),
         config,
         offers,
     }))
 }
 
-/// HTTP handler for `PUT /api/gmail/credentials`; saves Google OAuth Client ID and optional Secret privately.
-pub async fn save_credentials(
+/// HTTP handler for `PUT /api/gmail/imap`; saves IMAP host/mailbox settings and stores email + App Password privately.
+pub async fn save_imap(
     State(app): State<Shared>,
-    Json(input): Json<CredentialsInput>,
+    Json(input): Json<ImapCredentialsInput>,
 ) -> Result<StatusCode> {
-    let client_id = input.client_id.trim();
-    let client_secret = input.client_secret.trim();
-    if client_id.is_empty()
-        || client_id.len() > 256
-        || !client_id.bytes().all(|b| b.is_ascii_graphic())
+    let email = input.email.trim();
+    if email.is_empty()
+        || email.len() > 254
+        || !email.contains('@')
+        || email.bytes().any(|b| b < 0x20 || b == 0x7f || b.is_ascii_whitespace())
     {
-        return Err(Error::bad(
-            "Enter a valid Google OAuth Client ID without spaces.",
-        ));
+        return Err(Error::bad("Enter a valid email address."));
     }
-    if client_secret.len() > 256 || !client_secret.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(Error::bad(
-            "Enter a valid Google OAuth Client Secret without spaces.",
-        ));
+    let host = input
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_IMAP_HOST);
+    if !valid_hostname(host) {
+        return Err(Error::bad("Enter a valid IMAP server hostname (e.g. imap.gmail.com)."));
     }
-    app.secrets.save(SECRET_CLIENT_ID, Some(client_id))?;
-    if !client_secret.is_empty() {
-        app.secrets.save(SECRET_CLIENT_SECRET, Some(client_secret))?;
+    let port = input.port.unwrap_or(DEFAULT_IMAP_PORT);
+    if port == 0 {
+        return Err(Error::bad("Enter an IMAP port between 1 and 65535."));
+    }
+    let mailbox = input
+        .mailbox
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_MAILBOX);
+    if mailbox.len() > 64 || mailbox.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(Error::bad("Enter a valid mailbox folder name (e.g. INBOX)."));
+    }
+
+    let existing_password = app.secrets.get(SECRET_IMAP_PASSWORD)?;
+    let password = normalise_app_password(host, &input.password);
+    if password.is_empty() && existing_password.as_deref().unwrap_or("").is_empty() {
+        return Err(Error::bad("Enter your IMAP App Password."));
+    }
+    if password.len() > 256 || password.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(Error::bad("App Password is invalid or too long."));
+    }
+
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut cfg = read_config(&tx)?;
+    cfg.host = host.to_owned();
+    cfg.port = port;
+    cfg.mailbox = mailbox.to_owned();
+    store::put(&tx, "settings", "gmail", &cfg)?;
+    tx.commit()?;
+
+    app.secrets.save(SECRET_IMAP_EMAIL, Some(email))?;
+    if !password.is_empty() {
+        app.secrets.save(SECRET_IMAP_PASSWORD, Some(&password))?;
+    }
+    for legacy in LEGACY_OAUTH_SECRETS {
+        let _ = app.secrets.save(legacy, None);
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// HTTP handler for `PUT /api/gmail/config`; validates and saves offer keywords and scan bounds.
+/// HTTP handler for `DELETE /api/gmail/imap`; removes stored IMAP email and App Password from the private vault.
+pub async fn remove_imap(State(app): State<Shared>) -> Result<StatusCode> {
+    app.secrets.save(SECRET_IMAP_EMAIL, None)?;
+    app.secrets.save(SECRET_IMAP_PASSWORD, None)?;
+    for legacy in LEGACY_OAUTH_SECRETS {
+        let _ = app.secrets.save(legacy, None);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP handler for `POST /api/gmail/test`; verifies IMAP TLS login and read-only mailbox access.
+pub async fn test_connection(State(app): State<Shared>) -> Result<Json<serde_json::Value>> {
+    let config = {
+        let db = app.store.open()?;
+        read_config(&db)?
+    };
+    let creds = read_imap_credentials(&app, &config)?.ok_or_else(|| {
+        Error::bad("Save your email address and IMAP App Password in Settings first.")
+    })?;
+    imap::test_connection(&creds).await?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "message": format!(
+            "Connected to {} as {} ({}, read-only).",
+            creds.host, creds.email, creds.mailbox
+        )
+    })))
+}
+
+/// HTTP handler for `PUT /api/gmail/config`; updates keyword list and scan lookback/message bounds.
 pub async fn save_config(
     State(app): State<Shared>,
     Json(input): Json<ConfigInput>,
-) -> Result<StatusCode> {
+) -> Result<Json<Config>> {
     if !(1..=MAX_LOOKBACK_DAYS).contains(&input.lookback_days) {
-        return Err(Error::bad(
-            "Choose a lookback window between 1 and 90 days.",
-        ));
+        return Err(Error::bad("Lookback window must be between 1 and 90 days."));
     }
     if !(5..=MAX_SCAN_MESSAGES).contains(&input.max_messages) {
-        return Err(Error::bad(
-            "Choose between 5 and 100 emails per scan.",
-        ));
+        return Err(Error::bad("Max emails per scan must be between 5 and 100."));
     }
     let mut cleaned = Vec::new();
     for raw in input.keywords {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+        let kw = raw.trim();
+        if kw.is_empty() {
             continue;
         }
-        if trimmed.len() > MAX_KEYWORD_BYTES || trimmed.chars().any(char::is_control) {
-            return Err(Error::bad(
-                "Keep each keyword phrase within 64 printable characters.",
-            ));
+        if kw.len() > MAX_KEYWORD_BYTES {
+            return Err(Error::bad("Keep each keyword phrase under 64 characters."));
         }
-        if !cleaned
-            .iter()
-            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
-        {
-            cleaned.push(trimmed.to_owned());
+        if !cleaned.iter().any(|existing: &String| existing.eq_ignore_ascii_case(kw)) {
+            cleaned.push(kw.to_owned());
         }
-        if cleaned.len() > MAX_KEYWORDS {
-            return Err(Error::bad("Configure at most 40 keywords."));
+        if cleaned.len() >= MAX_KEYWORDS {
+            break;
         }
     }
     if cleaned.is_empty() {
-        return Err(Error::bad("Add at least one offer keyword to scan for."));
+        return Err(Error::bad("Add at least one reload offer keyword to scan for."));
     }
+
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let existing = read_config(&tx)?;
-    let next = Config {
-        keywords: cleaned,
-        lookback_days: input.lookback_days,
-        max_messages: input.max_messages,
-        last_scan_at: existing.last_scan_at,
-    };
-    store::put(&tx, "settings", "gmail", &next)?;
+    let mut current = read_config(&tx)?;
+    current.keywords = cleaned;
+    current.lookback_days = input.lookback_days;
+    current.max_messages = input.max_messages;
+    store::put(&tx, "settings", "gmail", &current)?;
     tx.commit()?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(current))
 }
 
-fn infer_redirect_uri(headers: &HeaderMap) -> Result<String> {
-    if let Ok(explicit) = std::env::var("GOOGLE_OAUTH_REDIRECT_URI")
-        && !explicit.trim().is_empty()
-    {
-        return Ok(explicit.trim().to_owned());
-    }
-    let host = headers
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| Error::bad("Could not determine the app host for Google Sign-In."))?;
-    let proto = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(',').next().unwrap_or("").trim())
-        .filter(|value| matches!(*value, "http" | "https"))
-        .unwrap_or_else(|| {
-            if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
-                "http"
-            } else {
-                "https"
-            }
-        });
-    Ok(format!("{proto}://{host}/api/gmail/callback"))
-}
-
-/// HTTP handler for `POST /api/gmail/auth/start`; mints a PKCE state and returns the Google Sign-In URL.
-pub async fn start_auth(
-    State(app): State<Shared>,
-    headers: HeaderMap,
-) -> Result<Json<serde_json::Value>> {
-    let (client_id, _) = read_oauth_credentials(&app)?;
-    let client_id = client_id.ok_or_else(|| {
-        Error::bad("Save your Google OAuth Client ID first before signing in with Google.")
-    })?;
-    let redirect_uri = infer_redirect_uri(&headers)?;
-
-    let state = format!(
-        "{:032x}{:032x}",
-        rand::random::<u128>(),
-        rand::random::<u128>()
-    );
-    let verifier_bytes: [u8; 32] = rand::random();
-    let verifier = base64url_encode(&verifier_bytes);
-    let challenge = base64url_encode(&Sha256::digest(verifier.as_bytes()));
-
-    let mut pending = app.gmail.lock_pending();
-    let now = Instant::now();
-    pending.retain(|_, flow| flow.expires_at > now);
-    if pending.len() >= MAX_PENDING_FLOWS {
-        return Err(Error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many Google sign-in attempts in progress. Wait a moment and try again.",
-        ));
-    }
-    pending.insert(
-        state.clone(),
-        PendingFlow {
-            verifier,
-            redirect_uri: redirect_uri.clone(),
-            expires_at: now + PENDING_FLOW_TTL,
-        },
-    );
-    drop(pending);
-
-    let url = client::authorization_url(
-        &app.gmail.endpoints,
-        &client_id,
-        &redirect_uri,
-        &state,
-        &challenge,
-    );
-    Ok(Json(serde_json::json!({ "url": url, "redirect_uri": redirect_uri })))
-}
-
-/// Public OAuth callback handler for `GET /api/gmail/callback`; authenticated via single-use 256-bit `state`.
-pub async fn callback(
-    State(app): State<Shared>,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
-    if query.error.is_some() {
-        return Redirect::to("/#gmail?status=cancelled").into_response();
-    }
-    let (Some(state), Some(code)) = (query.state.as_deref(), query.code.as_deref()) else {
-        return Redirect::to("/#gmail?status=error").into_response();
-    };
-    let flow = {
-        let mut pending = app.gmail.lock_pending();
-        let now = Instant::now();
-        pending.retain(|_, item| item.expires_at > now);
-        pending.remove(state)
-    };
-    let Some(flow) = flow else {
-        return Redirect::to("/#gmail?status=expired").into_response();
-    };
-
-    let Ok((Some(client_id), client_secret)) = read_oauth_credentials(&app) else {
-        return Redirect::to("/#gmail?status=error").into_response();
-    };
-    let Ok(tokens) = client::exchange_code(
-        &app.gmail.http,
-        &app.gmail.endpoints,
-        &client_id,
-        client_secret.as_deref(),
-        &flow.redirect_uri,
-        code,
-        &flow.verifier,
-    )
-    .await
-    else {
-        return Redirect::to("/#gmail?status=exchange_failed").into_response();
-    };
-
-    let Ok(profile) =
-        client::fetch_profile(&app.gmail.http, &app.gmail.endpoints, &tokens.access_token).await
-    else {
-        return Redirect::to("/#gmail?status=profile_failed").into_response();
-    };
-
-    let expiry = Utc::now() + chrono::Duration::seconds(tokens.expires_in.saturating_sub(60).max(0));
-    let save_result = (|| -> rusqlite::Result<()> {
-        app.secrets
-            .save(SECRET_ACCESS_TOKEN, Some(&tokens.access_token))?;
-        app.secrets
-            .save(SECRET_ACCESS_EXPIRY, Some(&expiry.to_rfc3339()))?;
-        if let Some(refresh) = tokens.refresh_token.as_deref() {
-            app.secrets.save(SECRET_REFRESH_TOKEN, Some(refresh))?;
-        }
-        app.secrets
-            .save(SECRET_ACCOUNT_EMAIL, Some(&profile.email_address))?;
-        Ok(())
-    })();
-    if save_result.is_err() {
-        return Redirect::to("/#gmail?status=storage_error").into_response();
-    }
-    Redirect::to("/#gmail?status=connected").into_response()
-}
-
-/// HTTP handler for `POST /api/gmail/disconnect`; revokes and deletes stored Google tokens.
-pub async fn disconnect(State(app): State<Shared>) -> Result<StatusCode> {
-    let token = app
-        .secrets
-        .get(SECRET_REFRESH_TOKEN)?
-        .or(app.secrets.get(SECRET_ACCESS_TOKEN)?);
-    if let Some(token) = token {
-        client::revoke_token(&app.gmail.http, &app.gmail.endpoints, &token).await;
-    }
-    app.secrets.save(SECRET_REFRESH_TOKEN, None)?;
-    app.secrets.save(SECRET_ACCESS_TOKEN, None)?;
-    app.secrets.save(SECRET_ACCESS_EXPIRY, None)?;
-    app.secrets.save(SECRET_ACCOUNT_EMAIL, None)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn valid_access_token(app: &Shared) -> Result<String> {
-    let cached_token = app.secrets.get(SECRET_ACCESS_TOKEN)?;
-    let cached_expiry = app.secrets.get(SECRET_ACCESS_EXPIRY)?;
-    if let (Some(token), Some(expiry_raw)) = (cached_token, cached_expiry)
-        && let Ok(expiry) = DateTime::parse_from_rfc3339(&expiry_raw)
-        && expiry.with_timezone(&Utc) > Utc::now()
-    {
-        return Ok(token);
-    }
-    let (Some(client_id), client_secret) = read_oauth_credentials(app)? else {
-        return Err(Error::bad("Configure your Google OAuth Client ID first."));
-    };
-    let refresh_token = app
-        .secrets
-        .get(SECRET_REFRESH_TOKEN)?
-        .ok_or_else(|| Error::bad("Sign in with Google first before scanning Gmail."))?;
-    let refreshed = client::refresh_access_token(
-        &app.gmail.http,
-        &app.gmail.endpoints,
-        &client_id,
-        client_secret.as_deref(),
-        &refresh_token,
-    )
-    .await?;
-    let expiry =
-        Utc::now() + chrono::Duration::seconds(refreshed.expires_in.saturating_sub(60).max(0));
-    app.secrets
-        .save(SECRET_ACCESS_TOKEN, Some(&refreshed.access_token))?;
-    app.secrets
-        .save(SECRET_ACCESS_EXPIRY, Some(&expiry.to_rfc3339()))?;
-    Ok(refreshed.access_token)
-}
-
-fn build_gmail_query(config: &Config) -> String {
-    let mut terms = Vec::new();
-    for kw in config.keywords.iter().take(15) {
-        let clean = kw.replace('"', "").trim().to_owned();
-        if !clean.is_empty() {
-            terms.push(format!("\"{clean}\""));
-        }
-    }
-    if terms.is_empty() {
-        format!("newer_than:{}d", config.lookback_days)
-    } else {
-        format!(
-            "newer_than:{}d ({})",
-            config.lookback_days,
-            terms.join(" OR ")
-        )
-    }
-}
-
-/// HTTP handler for `POST /api/gmail/scan`; explicitly scans recent Gmail messages for reload offers.
+/// HTTP handler for `POST /api/gmail/scan`; explicitly scans recent IMAP emails in read-only mode.
 pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
-    let access_token = valid_access_token(&app).await?;
     let (config, books) = {
         let db = app.store.open()?;
         (read_config(&db)?, store::list::<Book>(&db, "book")?)
     };
-    let query = build_gmail_query(&config);
-    let refs = client::list_messages(
-        &app.gmail.http,
-        &app.gmail.endpoints,
-        &access_token,
-        &query,
-        config.max_messages,
-    )
-    .await?;
+    let creds = read_imap_credentials(&app, &config)?.ok_or_else(|| {
+        Error::bad("Save your email address and IMAP App Password in Settings first.")
+    })?;
+
+    let fetched = imap::fetch_recent(&creds, config.lookback_days, config.max_messages).await?;
+    let scanned = fetched.len();
 
     let mut parsed_hits = Vec::new();
-    for item in &refs {
-        let Ok(detail) =
-            client::fetch_message(&app.gmail.http, &app.gmail.endpoints, &access_token, &item.id)
-                .await
-        else {
+    for msg in fetched {
+        let Some(parsed) = analyse_email(&msg.from, &msg.subject, &msg.body, &config.keywords, &books) else {
             continue;
         };
-        let subject = header_value(&detail.payload, "Subject");
-        let from = header_value(&detail.payload, "From");
-        let body = extract_body_text(&detail.payload);
-        let Some(parsed) = analyse_email(from, subject, &body, &config.keywords, &books) else {
-            continue;
+        let subject = if msg.subject.is_empty() {
+            "(No subject)"
+        } else {
+            &msg.subject
         };
-        let received_at = detail
-            .internal_date
-            .as_deref()
-            .and_then(|ms| ms.parse::<i64>().ok())
-            .and_then(DateTime::from_timestamp_millis)
-            .unwrap_or_else(Utc::now);
         parsed_hits.push(OfferHit {
-            message_id: detail.id,
-            subject: truncate_chars(if subject.is_empty() { "(No subject)" } else { subject }, 200),
-            from: truncate_chars(from, 160),
-            received_at,
-            snippet: truncate_chars(&detail.snippet, 240),
+            message_id: msg.uid,
+            subject: truncate_chars(subject, 200),
+            from: truncate_chars(&msg.from, 160),
+            received_at: msg.received_at,
+            snippet: truncate_chars(&msg.snippet, 240),
             matched_keywords: parsed.matched_keywords,
             detected_book: parsed.detected_book,
             detected_book_name: parsed.detected_book_name,
@@ -634,14 +490,14 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
 
     let matched = offers.len();
     Ok(Json(ScanReport {
-        scanned: refs.len(),
+        scanned,
         matched,
         new_offers,
         offers,
     }))
 }
 
-/// HTTP handler for `POST /api/gmail/offers/{id}/add-todo`; converts a scanned Gmail offer into To-dos atomically.
+/// HTTP handler for `POST /api/gmail/offers/{id}/add-todo`; converts a scanned offer into To-dos atomically.
 pub async fn add_todo(
     State(app): State<Shared>,
     Path(id): Path<String>,
@@ -664,7 +520,7 @@ pub async fn add_todo(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut hit: OfferHit = store::get(&tx, "gmail-offer", &id)?.ok_or(Error(
         StatusCode::NOT_FOUND,
-        "That Gmail offer was not found.",
+        "That email offer was not found.",
     ))?;
     books::active(&tx, &input.book)?;
 
@@ -675,7 +531,7 @@ pub async fn add_todo(
         },
         ..Plan::default()
     };
-    let note = format!("From Gmail ({}): {}", hit.from, hit.snippet);
+    let note = format!("From Email ({}): {}", hit.from, hit.snippet);
     let note = truncate_chars(&note, 3_500);
     let mut first_id = None;
     let mut created = 0usize;
@@ -731,7 +587,7 @@ pub async fn add_todo(
     ))
 }
 
-/// HTTP handler for `POST /api/gmail/offers/{id}/dismiss`; hides a Gmail offer hit permanently.
+/// HTTP handler for `POST /api/gmail/offers/{id}/dismiss`; hides an email offer hit permanently.
 pub async fn dismiss(State(app): State<Shared>, Path(id): Path<String>) -> Result<StatusCode> {
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -759,15 +615,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_bounded_gmail_search_query_and_masks_client_id() {
-        let cfg = Config {
-            keywords: vec!["free bet".into(), "reload \"promo\"".into()],
-            lookback_days: 14,
-            max_messages: 25,
-            last_scan_at: None,
-        };
-        let query = build_gmail_query(&cfg);
-        assert_eq!(query, "newer_than:14d (\"free bet\" OR \"reload promo\")");
-        assert_eq!(mask_client_id("1234567890-abcdef.apps.googleusercontent.com"), "12345678…nt.com");
+    fn normalises_gmail_app_password_and_validates_hostnames() {
+        assert_eq!(
+            normalise_app_password("imap.gmail.com", "abcd efgh ijkl mnop"),
+            "abcdefghijklmnop"
+        );
+        assert_eq!(
+            normalise_app_password("imap.fastmail.com", "my pass word"),
+            "my pass word"
+        );
+        assert!(valid_hostname("imap.gmail.com"));
+        assert!(valid_hostname("127.0.0.1"));
+        assert!(!valid_hostname("imap.gmail.com\r\nLOGOUT"));
     }
 }

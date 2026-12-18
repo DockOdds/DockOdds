@@ -1,7 +1,7 @@
 import { accaRules } from "./accas.js";
 import {
   $, api, badge, bookName, button, dueBadge, element, goodBookOptions, modeName, money,
-  notice, number, options, run, setCountBadge, submit,
+  notice, number, options, run, setCountBadge, signedMoney, submit,
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
@@ -38,9 +38,65 @@ export function setupTasks({ open, reload }) {
     notice("task-status", count === 1 ? "To-do added." : "Added " + count + " to-dos.", "success");
   });
 
+  let latestWorkspace = null;
+  let evByTaskId = new Map();
+  let evRevision = 0;
+
+  function renderTaskList(workspace) {
+    const rows = workspace.tasks.map(row => taskRow(row, workspace, evByTaskId.get(row.id) ?? null, open, reload));
+    $("task-list").replaceChildren(...(rows.length ? rows : [element("li", "No open to-dos. Add an offer on the right to start.", "empty-row")]));
+  }
+
+  function applyEvReport(report) {
+    evByTaskId = new Map();
+    for (const offer of report?.offers ?? []) {
+      for (const id of offer.task_ids ?? []) {
+        evByTaskId.set(id, offer.ev);
+      }
+    }
+    const ratesNode = $("tasks-ev-rates");
+    if (ratesNode && report?.rates) {
+      ratesNode.textContent = formatEvRates(report.rates);
+    }
+    if (latestWorkspace) renderTaskList(latestWorkspace);
+  }
+
+  async function refreshEv() {
+    const started = ++evRevision;
+    try {
+      const report = await api("/api/tasks/ev");
+      if (started !== evRevision) return;
+      applyEvReport(report);
+    } catch {
+      // Non-fatal: task list still renders normally without EV overlay.
+    }
+  }
+
+  $("tasks-validate-ev")?.addEventListener("click", () => run($("tasks-validate-ev"), "task-ev-status", async () => {
+    const report = await api("/api/tasks/validate-ev", "POST");
+    applyEvReport(report);
+    if (report.removed_tasks > 0) {
+      await reload({ resetMatcher: false });
+      notice(
+        "task-ev-status",
+        "Removed " + report.removed_tasks + " negative-EV to-do(s) across " + report.removed_offers + " offer(s).",
+        "success",
+      );
+    } else {
+      notice(
+        "task-ev-status",
+        report.evaluated_offers > 0
+          ? "Checked " + report.evaluated_offers + " offer(s): all have positive true EV."
+          : "No linked offers with complete stakes to prune.",
+        "info",
+      );
+    }
+  }));
+
   syncBetGroups();
 
   return workspace => {
+    latestWorkspace = workspace;
     const book = $("task-book").value;
     const league = $("task-league").value;
     const bookies = goodBookOptions(workspace.books);
@@ -48,12 +104,30 @@ export function setupTasks({ open, reload }) {
     options("task-league", workspace.settings.leagues, "Any league", league);
     setCountBadge("task-count", workspace.tasks.length);
     setCountBadge("nav-tasks-count", workspace.tasks.length);
-    const rows = workspace.tasks.map(row => taskRow(row, workspace, open, reload));
-    $("task-list").replaceChildren(...(rows.length ? rows : [element("li", "No open to-dos. Add an offer on the right to start.", "empty-row")]));
+    renderTaskList(workspace);
+    refreshEv();
   };
 }
 
-function taskRow(row, workspace, open, reload) {
+function formatBucketRate(label, bucket) {
+  if (!bucket) return null;
+  const sign = bucket.rate_pct > 0 ? "+" : "";
+  const basis = bucket.from_history ? bucket.sample_size + " logged" : "default";
+  return label + " " + sign + bucket.rate_pct.toFixed(1) + "% (" + basis + ")";
+}
+
+function formatEvRates(rates) {
+  const parts = [
+    formatBucketRate("Quali single", rates.qualifying_single),
+    formatBucketRate("Quali acca", rates.qualifying_acca),
+    formatBucketRate("Free SNR", rates.freebet_single_snr),
+    formatBucketRate("Free SR", rates.freebet_single_sr),
+    formatBucketRate("Free acca", rates.freebet_acca),
+  ].filter(Boolean);
+  return "True EV rates: " + parts.join(" · ");
+}
+
+function taskRow(row, workspace, offerEv, open, reload) {
   const task = row.value;
   const acca = task.format === "accumulator";
   const openable = (task.format === "single" || acca) && task.mode !== "manual";
@@ -75,6 +149,9 @@ function taskRow(row, workspace, open, reload) {
   }
   if (task.offer_group) {
     badges.append(badge("Linked offer", "good"));
+  }
+  if (offerEv?.evaluable) {
+    badges.append(badge("True EV " + signedMoney(offerEv.true_ev), offerEv.profitable ? "good" : "bad"));
   }
   const dueInfo = dueBadge(due);
   if (dueInfo) badges.append(badge(dueInfo.text, dueInfo.tone));

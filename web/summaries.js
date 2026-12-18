@@ -11,12 +11,15 @@ export function setupSummaries(workspace) {
   return async function load() {
     const started = ++revision;
     try {
-      const report = await api("/api/ledger");
+      const [report, evReport] = await Promise.all([
+        api("/api/ledger"),
+        api("/api/tasks/ev").catch(() => null),
+      ]);
       const current = workspace();
       if (revision !== started || !current) return;
       renderTotals(report);
       renderActivity(report);
-      renderOffers(current, report.offers ?? []);
+      renderOffers(current, report.offers ?? [], evReport?.rates ?? null);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
       renderManual(current, report.manual);
@@ -75,7 +78,29 @@ function renderActivity(report) {
   }));
 }
 
-function renderOffers(workspace, offers) {
+function formatEvBucket(label, bucket) {
+  if (!bucket) return null;
+  const sign = bucket.rate_pct > 0 ? "+" : "";
+  const basis = bucket.from_history ? bucket.sample_size + " logged" : "default";
+  return label + " " + sign + bucket.rate_pct.toFixed(1) + "% (" + basis + ")";
+}
+
+function renderOffers(workspace, offers, rates) {
+  const ratesNode = $("summary-ev-rates");
+  if (ratesNode) {
+    if (rates) {
+      const parts = [
+        formatEvBucket("Quali single", rates.qualifying_single),
+        formatEvBucket("Quali acca", rates.qualifying_acca),
+        formatEvBucket("Free SNR", rates.freebet_single_snr),
+        formatEvBucket("Free SR", rates.freebet_single_sr),
+        formatEvBucket("Free acca", rates.freebet_acca),
+      ].filter(Boolean);
+      ratesNode.textContent = "Your empirical EV model: " + parts.join(" · ");
+    } else {
+      ratesNode.textContent = "";
+    }
+  }
   const totalNet = offers.reduce((sum, item) => sum + item.net_pence, 0);
   const completed = offers.filter(item => item.status === "complete");
   const completedNet = completed.reduce((sum, item) => sum + item.net_pence, 0);

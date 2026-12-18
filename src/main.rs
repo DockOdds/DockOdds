@@ -24,6 +24,7 @@ mod auth;
 mod books;
 mod calculator;
 mod clubs;
+mod ev;
 mod external_api;
 mod football;
 mod gmail;

@@ -1,6 +1,6 @@
 import {
   $, api, badge, button, dateTime, element, goodBookOptions, money,
-  notice, run, setCountBadge, submit,
+  notice, run, setCountBadge, signedMoney, submit,
 } from "./ui.js";
 
 export function setupGmail({ reload, openEmailSettings }) {
@@ -41,6 +41,7 @@ export function setupGmail({ reload, openEmailSettings }) {
     if (res.skipped_bet_builder > 0) skipped.push(res.skipped_bet_builder + " bet builder(s)");
     if (res.skipped_non_sports > 0) skipped.push(res.skipped_non_sports + " casino/other");
     if (res.skipped_format > 0) skipped.push(res.skipped_format + " filtered format");
+    if (res.skipped_negative_ev > 0) skipped.push(res.skipped_negative_ev + " negative EV");
     if (skipped.length) {
       parts.push("skipped " + skipped.join(", "));
     }
@@ -200,6 +201,9 @@ function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDelete
     tags.append(badge(qualText, "neutral"));
   }
   tags.append(badge(formatRewardSummary(offer), "good"));
+  if (offer.ev?.evaluable) {
+    tags.append(badge("True EV " + signedMoney(offer.ev.true_ev), offer.ev.profitable ? "good" : "bad"));
+  }
   if (offer.score > 0) {
     tags.append(badge("Match " + offer.score + "%", "neutral"));
   }

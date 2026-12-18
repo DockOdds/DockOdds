@@ -19,10 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    calculator::pence,
+    calculator::{Mode, pence},
     server::{Error, Result, Shared},
-    settings,
+    settings::{self, valid_stake},
     store::{self, Row},
+    tasks::{self, Filters, Format, Plan, Task},
 };
 
 
@@ -96,6 +97,28 @@ pub struct BalanceInput {
     pub note: String,
 }
 
+/// Structured sign-up / welcome offer attached to a prospective or active bookmaker.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WelcomeOffer {
+    pub title: String,
+    #[serde(default)]
+    pub qualifying_count: u8,
+    #[serde(default)]
+    pub qualifying_stake: Option<f64>,
+    #[serde(default)]
+    pub qualifying_min_odds: Option<f64>,
+    #[serde(default)]
+    pub free_count: u8,
+    #[serde(default)]
+    pub free_stake: Option<f64>,
+    #[serde(default)]
+    pub stake_returned: bool,
+    #[serde(default)]
+    pub terms: String,
+    #[serde(default)]
+    pub completed: bool,
+}
+
 #[derive(Serialize)]
 pub struct DirectoryEntry {
     #[serde(flatten)]
@@ -104,6 +127,142 @@ pub struct DirectoryEntry {
     balance: Option<f64>,
     free_bet_balance: Option<f64>,
     balance_updated_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    welcome_offer: Option<WelcomeOffer>,
+}
+
+/// Loads all saved bookmaker welcome offers keyed by bookmaker ID.
+pub fn all_welcome_offers(db: &Connection) -> Result<BTreeMap<String, WelcomeOffer>> {
+    let rows = store::list::<WelcomeOffer>(db, "book-welcome")?;
+    Ok(rows.into_iter().map(|row| (row.id, row.value)).collect())
+}
+
+/// HTTP handler for `PUT /api/books/{id}/welcome-offer`; saves or updates a bookmaker's welcome offer.
+pub async fn put_welcome_offer(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(mut input): Json<WelcomeOffer>,
+) -> Result<Json<WelcomeOffer>> {
+    input.title = input.title.trim().to_owned();
+    input.terms = input.terms.trim().to_owned();
+    if input.title.is_empty() || input.title.len() > 200 || input.terms.len() > 2_000 {
+        return Err(Error::bad("Enter a welcome offer title (1–200 chars) and keep terms within 2,000 bytes."));
+    }
+    if input.qualifying_count > 10 || input.free_count > 10 {
+        return Err(Error::bad("Use up to 10 qualifying and 10 free bets per welcome offer."));
+    }
+    if input.qualifying_stake.is_some_and(|s| !valid_stake(s))
+        || input.free_stake.is_some_and(|s| !valid_stake(s))
+    {
+        return Err(Error::bad("Enter positive stakes up to £10,000."));
+    }
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    store::get::<Book>(&tx, "book", &id)?
+        .ok_or(Error(StatusCode::NOT_FOUND, "Choose a saved bookmaker."))?;
+    store::put(&tx, "book-welcome", &id, &input)?;
+    tx.commit()?;
+    Ok(Json(input))
+}
+
+/// HTTP handler for `DELETE /api/books/{id}/welcome-offer`; removes a bookmaker's saved welcome offer.
+pub async fn delete_welcome_offer(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    store::remove(&app.store.open()?, "book-welcome", &id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP handler for `POST /api/books/{id}/welcome-offer/start`; creates linked qualifying + free-bet To-dos for the welcome offer.
+pub async fn start_welcome_offer(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut book = active(&tx, &id)?;
+    let mut welcome: WelcomeOffer = store::get(&tx, "book-welcome", &id)?.ok_or(Error(
+        StatusCode::NOT_FOUND,
+        "No welcome offer is saved for this bookmaker.",
+    ))?;
+    // Promote a Prospective bookie to Good when starting its welcome offer so Odds Search can match it immediately.
+    if book.status == Status::Prospect {
+        book.status = Status::Known;
+        store::put(&tx, "book", &id, &book)?;
+    }
+    let q_count = welcome.qualifying_count;
+    let f_count = welcome.free_count;
+    let total = u16::from(q_count) + u16::from(f_count);
+    if total == 0 || total > 20 {
+        return Err(Error::bad(
+            "This welcome offer has no structured qualifying/free bet counts yet — add it manually in To-dos.",
+        ));
+    }
+    let offer_group = format!("welcome-{id}-{}", &store::id()[..8]);
+    let offer_label = format!("{} — {}", book.name, welcome.title);
+    let mut created = 0usize;
+    let qual_plan = Plan {
+        filters: Filters {
+            min_back: welcome.qualifying_min_odds.filter(|v| (1.01..=10_000.0).contains(v)),
+            ..Filters::default()
+        },
+        free_stake_returned: false,
+        ..Plan::default()
+    };
+    for i in 1..=q_count {
+        let task = Task {
+            book: id.clone(),
+            title: tasks::batch_title(&offer_label, Mode::Qualifying, i, q_count, total),
+            mode: Mode::Qualifying,
+            stake: welcome.qualifying_stake,
+            format: Format::Single,
+            acca: None,
+            mixed_formats: false,
+            note: welcome.terms.clone(),
+            plan: qual_plan.clone(),
+            club_id: None,
+            offer_group: Some(offer_group.clone()),
+            offer_label: Some(offer_label.clone()),
+        };
+        let task_id = store::id();
+        store::put(&tx, "task", &task_id, &task)?;
+        created += 1;
+    }
+    let free_plan = Plan {
+        free_stake_returned: welcome.stake_returned,
+        ..Plan::default()
+    };
+    for i in 1..=f_count {
+        let task = Task {
+            book: id.clone(),
+            title: tasks::batch_title(&offer_label, Mode::Freebet, i, f_count, total),
+            mode: Mode::Freebet,
+            stake: welcome.free_stake,
+            format: Format::Single,
+            acca: None,
+            mixed_formats: false,
+            note: welcome.terms.clone(),
+            plan: free_plan.clone(),
+            club_id: None,
+            offer_group: Some(offer_group.clone()),
+            offer_label: Some(offer_label.clone()),
+        };
+        let task_id = store::id();
+        store::put(&tx, "task", &task_id, &task)?;
+        created += 1;
+    }
+    welcome.completed = true;
+    store::put(&tx, "book-welcome", &id, &welcome)?;
+    tx.commit()?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "book": id,
+            "offer_group": offer_group,
+            "added": created,
+        })),
+    ))
 }
 
 /// Loads all saved bookmaker balances keyed by bookmaker ID.
@@ -181,6 +340,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
     let tx = db.transaction()?;
     let books = store::list::<Book>(&tx, "book")?;
     let balances = all_balances(&tx)?;
+    let welcomes = all_welcome_offers(&tx)?;
     let blocked = blocked(&books, settings::read(&tx)?.share_linked_blocks);
     let mut rows: Vec<_> = books
         .iter()
@@ -207,6 +367,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
                         .and_then(|b| b.free_bet_pence)
                         .map(|p| p as f64 / 100.0),
                     balance_updated_at: bal.map(|b| b.updated_at),
+                    welcome_offer: welcomes.get(&row.id).cloned(),
                 },
             }
         })

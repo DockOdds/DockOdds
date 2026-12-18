@@ -89,6 +89,14 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/books/{id}/balance", put(books::put_balance))
+        .route(
+            "/api/books/{id}/welcome-offer",
+            put(books::put_welcome_offer).delete(books::delete_welcome_offer),
+        )
+        .route(
+            "/api/books/{id}/welcome-offer/start",
+            post(books::start_welcome_offer),
+        )
         .route("/api/calculate", post(calculator::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))

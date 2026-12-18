@@ -583,6 +583,8 @@ struct ExternalBookmaker {
     balance: Option<f64>,
     free_bet_balance: Option<f64>,
     balance_updated_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    welcome_offer: Option<books::WelcomeOffer>,
 }
 
 /// Resolves any saved bookmaker by ID or display name (including gubbed/prospective for balances).
@@ -617,11 +619,13 @@ fn resolve_any_book(db: &Connection, query: &str) -> Result<(String, Book)> {
 pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
     let balances = books::all_balances(&db)?;
+    let welcomes = books::all_welcome_offers(&db)?;
     let mut items: Vec<ExternalBookmaker> = store::list::<Book>(&db, "book")?
         .into_iter()
         .filter(|row| books::active(&db, &row.id).is_ok())
         .map(|row| {
             let bal = balances.get(&row.id);
+            let welcome_offer = welcomes.get(&row.id).cloned();
             ExternalBookmaker {
                 id: row.id,
                 category: Category::from(&row.value.status),
@@ -631,6 +635,7 @@ pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
                     .and_then(|b| b.free_bet_pence)
                     .map(|p| p as f64 / 100.0),
                 balance_updated_at: bal.map(|b| b.updated_at),
+                welcome_offer,
             }
         })
         .collect();

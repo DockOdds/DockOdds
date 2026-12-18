@@ -90,6 +90,14 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/books/{id}/balance", put(books::put_balance))
         .route(
+            "/api/books/{id}/welcome-offer",
+            put(books::put_welcome_offer).delete(books::delete_welcome_offer),
+        )
+        .route(
+            "/api/books/{id}/welcome-offer/start",
+            post(books::start_welcome_offer),
+        )
+        .route(
             "/api/books/{id}/credentials",
             get(books::get_credentials_meta)
                 .put(books::put_credentials)

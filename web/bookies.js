@@ -108,6 +108,9 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
 
   function statusPill(row) {
     if (row.value.category === "gubbed") return badge("Gubbed", "bad");
+    if (row.value.category === "prospective" && row.value.welcome_offer && !row.value.welcome_offer.completed) {
+      return badge(row.value.welcome_offer.title, "good");
+    }
     const count = fixtures(row.id);
     if (count > 0) return badge(count + (count === 1 ? " match" : " matches"), "good");
     return badge("No odds", "neutral");
@@ -159,6 +162,7 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("bookie-actions").hidden = row.value.category === "gubbed";
     $("bookie-open-matcher").hidden = row.value.category !== "good";
     updateQuickCategory(row);
+    showWelcomeOffer(row);
     showAccountPanel(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
@@ -290,6 +294,43 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     chooseCategory(directory.find(row => row.id === id)?.value.category ?? savedCategory);
     notice("book-status", "Bookmaker saved.", "success");
   });
+  function showWelcomeOffer(row) {
+    const offer = row.value.welcome_offer;
+    $("bookie-welcome").hidden = !offer || row.value.category === "gubbed";
+    if (!offer) return;
+    $("bookie-welcome-title").textContent = "Welcome offer · " + offer.title;
+    $("bookie-welcome-badge").replaceChildren(
+      offer.completed ? badge("Started", "neutral") : badge("Available", "good"),
+    );
+    const details = [];
+    if (offer.qualifying_count > 0 && offer.qualifying_stake != null) {
+      details.push("Qualify: " + (offer.qualifying_count > 1 ? offer.qualifying_count + " × " : "") + money(offer.qualifying_stake) + (offer.qualifying_min_odds ? " (min " + offer.qualifying_min_odds.toFixed(2) + ")" : ""));
+    }
+    if (offer.free_count > 0 && offer.free_stake != null) {
+      details.push("Reward: " + (offer.free_count > 1 ? offer.free_count + " × " : "") + money(offer.free_stake) + " free bet");
+    }
+    $("bookie-welcome-terms").textContent = [details.join(" · "), offer.terms].filter(Boolean).join(" — ");
+    const hasBets = (offer.qualifying_count || 0) + (offer.free_count || 0) > 0;
+    $("bookie-welcome-start").hidden = !hasBets;
+    $("bookie-welcome-start").textContent = offer.completed
+      ? "Add welcome offer again"
+      : "Start welcome offer (Add to To-dos)";
+    notice("bookie-welcome-status");
+  }
+
+  $("bookie-welcome-start").addEventListener("click", () => run($("bookie-welcome-start"), "bookie-welcome-status", async () => {
+    const row = book();
+    if (!row) return;
+    const res = await api("/api/books/" + encodeURIComponent(row.id) + "/welcome-offer/start", "POST");
+    await reload({ resetMatcher: true });
+    await load();
+    notice(
+      "bookie-welcome-status",
+      "Added " + res.added + " linked welcome bet(s) to To-dos and moved " + row.value.name + " to Good.",
+      "success",
+    );
+  }));
+
   async function showAccountPanel(row) {
     const bookId = row.id;
     const summaryParts = [];

@@ -99,6 +99,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))
         .route("/api/tasks/{id}", delete(tasks::remove))
+        .route("/api/tasks/{id}/offer", put(tasks::link_offer))
         .route("/api/clubs", get(clubs::list).post(clubs::add))
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
@@ -120,6 +121,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/bets/acca", post(ledger::accas::log))
         .route("/api/ledger", get(ledger::review::report))
         .route("/api/bets/{id}/settlement", put(ledger::review::settle))
+        .route("/api/bets/{id}/offer", put(ledger::review::link_offer))
         .route(
             "/api/bets/{id}/withdrawals/{venue}",
             put(ledger::review::withdraw),
@@ -173,6 +175,11 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/todos/{id}",
             get(external_api::get_todo).delete(external_api::delete_todo),
         )
+        .route("/api/v1/todos/{id}/offer", put(tasks::link_offer))
+        .route(
+            "/api/v1/offers",
+            get(external_api::list_offers).post(external_api::create_offer),
+        )
         .route("/api/v1/bookmakers", get(external_api::list_bookmakers))
         .route("/api/v1/balances", get(external_api::list_balances))
         .route(
@@ -189,6 +196,7 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/bets",
             get(external_api::list_bets).post(external_api::log_bet),
         )
+        .route("/api/v1/bets/{id}/offer", put(ledger::review::link_offer))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             external_api::require_bearer,
@@ -2828,5 +2836,104 @@ mod tests {
             .unwrap();
         assert_eq!(bets_list["count"], 1);
         assert_eq!(bets_list["bets"][0]["value"]["event"], "Arsenal v Chelsea");
+
+        // Linked offer bundle: create 1 qualifying + 1 free bet, log both, and verify net profit per offer.
+        let offer_res: Value = client
+            .post(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "title": "Coral Bet £10 Get £5",
+                "qualifying_count": 1,
+                "qualifying_stake": 10.0,
+                "qualifying_min_odds": 1.5,
+                "free_count": 1,
+                "free_stake": 5.0
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let offer_group = offer_res["offer_group"].as_str().unwrap().to_owned();
+        let offer_todos = offer_res["todos"].as_array().unwrap();
+        assert_eq!(offer_todos.len(), 2);
+        let linked_qual_id = offer_todos[0]["id"].as_str().unwrap().to_owned();
+        let linked_free_id = offer_todos[1]["id"].as_str().unwrap().to_owned();
+        assert_eq!(offer_todos[0]["offer_group"], offer_group);
+        assert_eq!(offer_todos[1]["offer_group"], offer_group);
+
+        let log_q: Value = client
+            .post(format!("{}/api/v1/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "event": "Liverpool v Spurs",
+                "selection": "Liverpool",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "back": 2.0,
+                "lay": 2.04,
+                "task_id": linked_qual_id
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let q_pence = log_q["expected_pence"].as_i64().unwrap();
+
+        // While free bet is still pending, offer status is in_progress with pending_todos = 1.
+        let mid_offers: Value = client
+            .get(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(mid_offers["count"], 1);
+        assert_eq!(mid_offers["offers"][0]["status"], "in_progress");
+        assert_eq!(mid_offers["offers"][0]["pending_todos"], 1);
+        assert_eq!(mid_offers["offers"][0]["qualifying_pence"], q_pence);
+
+        let log_f: Value = client
+            .post(format!("{}/api/v1/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "event": "Everton v Villa",
+                "selection": "Draw",
+                "mode": "freebet",
+                "stake": 5.0,
+                "back": 5.0,
+                "lay": 5.2,
+                "task_id": linked_free_id
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let f_pence = log_f["expected_pence"].as_i64().unwrap();
+
+        let done_offers: Value = client
+            .get(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(done_offers["offers"][0]["pending_todos"], 0);
+        assert_eq!(done_offers["offers"][0]["qualifying_pence"], q_pence);
+        assert_eq!(done_offers["offers"][0]["freebet_pence"], f_pence);
+        assert_eq!(done_offers["offers"][0]["net_pence"], q_pence + f_pence);
+        assert!(done_offers["offers"][0]["net_pence"].as_i64().unwrap() > 0);
     }
 }

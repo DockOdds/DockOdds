@@ -6,7 +6,7 @@
 //!              in signed integer pence.
 //! ============================================================================
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json,
@@ -22,6 +22,7 @@ use crate::{
     calculator::{Mode, pence},
     server::{Error, Result, Shared},
     store::{self, Row},
+    tasks::{self, LinkOfferInput, Task},
 };
 
 use super::Bet;
@@ -170,6 +171,28 @@ pub async fn withdraw(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// HTTP handler for `PUT /api/bets/{id}/offer`; links or unlinks a logged bet to an offer group.
+pub async fn link_offer(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<LinkOfferInput>,
+) -> Result<StatusCode> {
+    let offer_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
+    let offer_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut bet = find(&tx, &id)?;
+    bet.offer_group = offer_group;
+    bet.offer_label = if bet.offer_group.is_some() {
+        offer_label.or(bet.offer_label)
+    } else {
+        None
+    };
+    store::put(&tx, "bet", &id, &bet)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn find(db: &Connection, id: &str) -> Result<Bet> {
     let bet: Bet =
         store::get(db, "bet", id)?.ok_or(Error(StatusCode::NOT_FOUND, "Bet not found."))?;
@@ -274,6 +297,147 @@ struct ActivitySummary {
     last_logged_at: Option<DateTime<Utc>>,
 }
 
+/// Profit-and-loss rollup for a linked qualifying + free-bet offer group.
+#[derive(Clone, Debug, Serialize)]
+pub struct OfferProfit {
+    pub offer_group: String,
+    pub title: String,
+    pub book: String,
+    pub qualifying_pence: i64,
+    pub freebet_pence: i64,
+    pub net_pence: i64,
+    pub settled_pence: i64,
+    pub open_pence: i64,
+    pub qualifying_bets: usize,
+    pub freebet_bets: usize,
+    pub pending_todos: usize,
+    pub status: &'static str,
+    pub last_activity_at: DateTime<Utc>,
+}
+
+/// Computes per-offer profit rollups across linked qualifying and free bets plus pending to-dos.
+pub fn summarize_offers(bets: &[Row<Bet>], pending_tasks: &[Row<Task>]) -> Vec<OfferProfit> {
+    struct Acc {
+        title: String,
+        book: String,
+        qualifying_pence: i64,
+        freebet_pence: i64,
+        net_pence: i64,
+        settled_pence: i64,
+        open_pence: i64,
+        qualifying_bets: usize,
+        freebet_bets: usize,
+        open_bets: usize,
+        pending_todos: usize,
+        last_activity_at: DateTime<Utc>,
+    }
+
+    let mut groups: BTreeMap<String, Acc> = BTreeMap::new();
+    for row in bets {
+        let Some(ref group) = row.value.offer_group else {
+            continue;
+        };
+        let amount = row
+            .value
+            .settlement
+            .as_ref()
+            .map(|s| s.net_pence)
+            .or(row.value.expected_pence)
+            .unwrap_or(0);
+        let is_settled = row.value.settlement.is_some() || row.value.mode == Mode::Manual;
+        let fallback_title = row
+            .value
+            .offer_label
+            .clone()
+            .or_else(|| row.value.task_title.clone())
+            .unwrap_or_else(|| row.value.event.clone());
+
+        let entry = groups.entry(group.clone()).or_insert_with(|| Acc {
+            title: fallback_title.clone(),
+            book: row.value.book.clone(),
+            qualifying_pence: 0,
+            freebet_pence: 0,
+            net_pence: 0,
+            settled_pence: 0,
+            open_pence: 0,
+            qualifying_bets: 0,
+            freebet_bets: 0,
+            open_bets: 0,
+            pending_todos: 0,
+            last_activity_at: row.value.logged_at,
+        });
+        if let Some(ref label) = row.value.offer_label
+            && !label.is_empty()
+        {
+            entry.title = label.clone();
+        }
+        if entry.book.is_empty() && !row.value.book.is_empty() {
+            entry.book = row.value.book.clone();
+        }
+        if row.value.logged_at > entry.last_activity_at {
+            entry.last_activity_at = row.value.logged_at;
+        }
+        entry.net_pence = entry.net_pence.saturating_add(amount);
+        if is_settled {
+            entry.settled_pence = entry.settled_pence.saturating_add(amount);
+        } else {
+            entry.open_pence = entry.open_pence.saturating_add(amount);
+            entry.open_bets += 1;
+        }
+        match row.value.mode {
+            Mode::Qualifying => {
+                entry.qualifying_pence = entry.qualifying_pence.saturating_add(amount);
+                entry.qualifying_bets += 1;
+            }
+            Mode::Freebet => {
+                entry.freebet_pence = entry.freebet_pence.saturating_add(amount);
+                entry.freebet_bets += 1;
+            }
+            Mode::Manual => {}
+        }
+    }
+
+    for task in pending_tasks {
+        let Some(ref group) = task.value.offer_group else {
+            continue;
+        };
+        if let Some(entry) = groups.get_mut(group) {
+            entry.pending_todos += 1;
+        }
+    }
+
+    let mut out: Vec<OfferProfit> = groups
+        .into_iter()
+        .map(|(offer_group, acc)| {
+            let status = if acc.pending_todos > 0 {
+                "in_progress"
+            } else if acc.open_bets > 0 {
+                "open"
+            } else {
+                "complete"
+            };
+            OfferProfit {
+                offer_group,
+                title: acc.title,
+                book: acc.book,
+                qualifying_pence: acc.qualifying_pence,
+                freebet_pence: acc.freebet_pence,
+                net_pence: acc.net_pence,
+                settled_pence: acc.settled_pence,
+                open_pence: acc.open_pence,
+                qualifying_bets: acc.qualifying_bets,
+                freebet_bets: acc.freebet_bets,
+                pending_todos: acc.pending_todos,
+                status,
+                last_activity_at: acc.last_activity_at,
+            }
+        })
+        .collect();
+    out.sort_by_key(|item| std::cmp::Reverse(item.last_activity_at));
+    out.truncate(100);
+    out
+}
+
 #[derive(Serialize, Default)]
 pub struct Report {
     open: Vec<Row<Bet>>,
@@ -291,6 +455,7 @@ pub struct Report {
     months: Vec<Month>,
     manual: ManualSummary,
     activity: ActivitySummary,
+    offers: Vec<OfferProfit>,
 }
 
 pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
@@ -313,7 +478,9 @@ pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     let mut bets = store::list::<Bet>(&tx, "bet")?;
     bets.retain(|row| !row.value.archived);
     bets.sort_by_key(|row| std::cmp::Reverse(row.value.logged_at));
+    let pending_tasks = store::list::<Task>(&tx, "task")?;
     report.activity = summarize_activity(&bets, today);
+    report.offers = summarize_offers(&bets, &pending_tasks);
     for row in bets {
         report.add(row);
     }

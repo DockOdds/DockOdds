@@ -155,25 +155,30 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
 
   function showExternalApi(info) {
     const enabled = Boolean(info?.enabled);
+    const allowCreds = Boolean(info?.allow_credentials);
     const hasToken = Boolean(info?.token_configured);
     $("external-api-enabled").checked = enabled;
+    $("external-api-allow-creds").checked = allowCreds;
     $("revoke-external-token").hidden = !hasToken;
     $("generate-external-token").textContent = hasToken ? "Rotate token" : "Generate token";
     const [label, tone] = !enabled
       ? ["Disabled", "neutral"]
       : hasToken
-        ? ["Enabled · Token active", "good"]
+        ? [allowCreds ? "Enabled · Vault access ON" : "Enabled · Token active", "good"]
         : ["Enabled · No token", "warn"];
     $("external-api-badge").replaceChildren(badge(label, tone));
   }
 
   submit("external-api-form", "external-api-status", async () => {
     const enabled = $("external-api-enabled").checked;
-    await api("/api/settings/external-api", "PUT", { enabled });
+    const allow_credentials = $("external-api-allow-creds").checked;
+    await api("/api/settings/external-api", "PUT", { enabled, allow_credentials });
     await reload({ resetMatcher: false });
     notice(
       "external-api-status",
-      enabled ? "External Free-Bet REST API enabled." : "External Free-Bet REST API disabled.",
+      enabled
+        ? (allow_credentials ? "Agent REST API enabled with bookie vault access." : "Agent REST API enabled (bookie vault access off).")
+        : "Agent REST API disabled.",
       "success",
     );
   });

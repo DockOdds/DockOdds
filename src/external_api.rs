@@ -16,12 +16,12 @@ use std::{
 
 use axum::{
     Json,
-    extract::{Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,12 +29,13 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    books::{self, Book, Category},
-    calculator::Mode,
+    books::{self, BalanceInput, Book, Category, CredentialsInput},
+    calculator::{Mode, Prices},
+    ledger,
     server::{App, Error, Result, Shared},
-    settings::{self, valid_stake},
+    settings::{self, Exchange, valid_stake},
     store,
-    tasks::{self, Details, Filters, Format, Plan, Task},
+    tasks::{self, AccaRules, Details, Filters, Format, Plan, Task},
 };
 
 /// Secret vault key storing the lowercase 64-hex SHA-256 hash of the bearer token.
@@ -219,9 +220,11 @@ pub async fn require_bearer(State(app): State<Shared>, request: Request, next: N
 #[derive(Deserialize)]
 pub struct ToggleInput {
     enabled: bool,
+    #[serde(default)]
+    allow_credentials: Option<bool>,
 }
 
-/// HTTP handler for `PUT /api/settings/external-api`; enables or disables the external REST API.
+/// HTTP handler for `PUT /api/settings/external-api`; enables or disables the external REST API and credential scope.
 pub async fn set_enabled(
     State(app): State<Shared>,
     Json(input): Json<ToggleInput>,
@@ -230,10 +233,14 @@ pub async fn set_enabled(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut current = settings::read(&tx)?;
     current.external_api_enabled = input.enabled;
+    if let Some(allow_creds) = input.allow_credentials {
+        current.external_api_allow_credentials = allow_creds;
+    }
     store::put(&tx, "settings", "default", &current)?;
     tx.commit()?;
     Ok(Json(json!({
         "enabled": current.external_api_enabled,
+        "allow_credentials": current.external_api_allow_credentials,
         "token_configured": has_token(&app)?,
     })))
 }
@@ -565,18 +572,74 @@ struct ExternalBookmaker {
     id: String,
     name: String,
     category: Category,
+    balance: Option<f64>,
+    free_bet_balance: Option<f64>,
+    balance_updated_at: Option<DateTime<Utc>>,
+    has_credentials: bool,
 }
 
-/// HTTP handler for `GET /api/v1/bookmakers`; lists active (non-gubbed) bookmakers.
+/// Resolves any saved bookmaker by ID or display name (including gubbed/prospective for balances or credentials).
+fn resolve_any_book(db: &Connection, query: &str) -> Result<(String, Book)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 {
+        return Err(Error::bad("Provide a valid bookmaker ID or name."));
+    }
+    if let Some(book) = store::get::<Book>(db, "book", trimmed)? {
+        return Ok((trimmed.to_owned(), book));
+    }
+    let wanted_lower = trimmed.to_ascii_lowercase();
+    let wanted_norm = normalise_book_token(trimmed);
+    let all = store::list::<Book>(db, "book")?;
+    let row = all
+        .into_iter()
+        .find(|row| {
+            row.id.eq_ignore_ascii_case(&wanted_lower)
+                || row.value.name.eq_ignore_ascii_case(&wanted_lower)
+                || (!wanted_norm.is_empty()
+                    && (normalise_book_token(&row.id) == wanted_norm
+                        || normalise_book_token(&row.value.name) == wanted_norm))
+        })
+        .ok_or(Error(
+            StatusCode::NOT_FOUND,
+            "Bookmaker not found. Call GET /api/v1/bookmakers to list valid bookmaker IDs.",
+        ))?;
+    Ok((row.id, row.value))
+}
+
+fn require_credentials_scope(db: &Connection) -> Result<()> {
+    if !settings::read(db)?.external_api_allow_credentials {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "Bookmaker credential access via API is disabled in Settings.",
+        ));
+    }
+    Ok(())
+}
+
+/// HTTP handler for `GET /api/v1/bookmakers`; lists active (non-gubbed) bookmakers with balance and vault summaries.
 pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
+    let balances = books::all_balances(&db)?;
     let mut items: Vec<ExternalBookmaker> = store::list::<Book>(&db, "book")?
         .into_iter()
         .filter(|row| books::active(&db, &row.id).is_ok())
-        .map(|row| ExternalBookmaker {
-            id: row.id,
-            category: Category::from(&row.value.status),
-            name: row.value.name,
+        .map(|row| {
+            let bal = balances.get(&row.id);
+            let has_credentials = books::read_credentials(&app.secrets, &row.id)
+                .ok()
+                .flatten()
+                .is_some();
+            ExternalBookmaker {
+                id: row.id,
+                category: Category::from(&row.value.status),
+                name: row.value.name,
+                balance: bal.map(|b| b.balance_pence as f64 / 100.0),
+                free_bet_balance: bal
+                    .and_then(|b| b.free_bet_pence)
+                    .map(|p| p as f64 / 100.0),
+                balance_updated_at: bal.map(|b| b.updated_at),
+                has_credentials,
+            }
         })
         .collect();
     items.sort_by_key(|item| item.name.to_lowercase());
@@ -584,6 +647,568 @@ pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
         "count": items.len(),
         "bookmakers": items,
     })))
+}
+
+/// HTTP handler for `GET /api/v1/balances`; lists recorded balances across all bookmakers with totals.
+pub async fn list_balances(State(app): State<Shared>) -> Result<Json<Value>> {
+    let db = app.store.open()?;
+    let all_books: std::collections::HashMap<String, Book> = store::list::<Book>(&db, "book")?
+        .into_iter()
+        .map(|row| (row.id, row.value))
+        .collect();
+    let balances = books::all_balances(&db)?;
+    let mut total_pence: i64 = 0;
+    let mut total_free_pence: i64 = 0;
+    let mut items = Vec::with_capacity(balances.len());
+    for (id, bal) in balances {
+        total_pence = total_pence.saturating_add(bal.balance_pence);
+        total_free_pence = total_free_pence.saturating_add(bal.free_bet_pence.unwrap_or(0));
+        let name = all_books
+            .get(&id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| id.clone());
+        items.push(json!({
+            "book": id,
+            "book_name": name,
+            "balance": bal.balance_pence as f64 / 100.0,
+            "balance_pence": bal.balance_pence,
+            "free_bet_balance": bal.free_bet_pence.map(|p| p as f64 / 100.0),
+            "note": bal.note,
+            "updated_at": bal.updated_at,
+        }));
+    }
+    items.sort_by(|a, b| {
+        a["book_name"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b["book_name"].as_str().unwrap_or("").to_lowercase())
+    });
+    Ok(Json(json!({
+        "count": items.len(),
+        "total_balance": total_pence as f64 / 100.0,
+        "total_balance_pence": total_pence,
+        "total_free_bet_balance": total_free_pence as f64 / 100.0,
+        "balances": items,
+    })))
+}
+
+/// HTTP handler for `GET /api/v1/bookmakers/{id}/balance`; returns a bookmaker's current recorded balance.
+pub async fn get_book_balance(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let db = app.store.open()?;
+    let (book_id, book) = resolve_any_book(&db, &id)?;
+    let bal = books::read_balance(&db, &book_id)?;
+    Ok(Json(match bal {
+        Some(b) => json!({
+            "book": book_id,
+            "book_name": book.name,
+            "recorded": true,
+            "balance": b.balance_pence as f64 / 100.0,
+            "balance_pence": b.balance_pence,
+            "free_bet_balance": b.free_bet_pence.map(|p| p as f64 / 100.0),
+            "note": b.note,
+            "updated_at": b.updated_at,
+        }),
+        None => json!({
+            "book": book_id,
+            "book_name": book.name,
+            "recorded": false,
+            "balance": null,
+            "balance_pence": null,
+            "free_bet_balance": null,
+            "note": "",
+            "updated_at": null,
+        }),
+    }))
+}
+
+/// HTTP handler for `PUT /api/v1/bookmakers/{id}/balance`; records how much is in a bookmaker account.
+pub async fn set_book_balance(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<BalanceInput>,
+) -> Result<Json<Value>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (book_id, book) = resolve_any_book(&tx, &id)?;
+    let saved = books::save_balance(&tx, &book_id, &input)?;
+    tx.commit()?;
+    Ok(Json(json!({
+        "book": book_id,
+        "book_name": book.name,
+        "balance": saved.balance_pence as f64 / 100.0,
+        "balance_pence": saved.balance_pence,
+        "free_bet_balance": saved.free_bet_pence.map(|p| p as f64 / 100.0),
+        "note": saved.note,
+        "updated_at": saved.updated_at,
+    })))
+}
+
+/// HTTP handler for `GET /api/v1/bookmakers/{id}/credentials`; returns saved bookmaker login credentials when enabled.
+pub async fn get_book_credentials(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let db = app.store.open()?;
+    require_credentials_scope(&db)?;
+    let (book_id, book) = resolve_any_book(&db, &id)?;
+    let cred = books::read_credentials(&app.secrets, &book_id)?.ok_or(Error(
+        StatusCode::NOT_FOUND,
+        "No login credentials are saved for that bookmaker.",
+    ))?;
+    Ok(Json(json!({
+        "book": book_id,
+        "book_name": book.name,
+        "username": cred.username,
+        "password": cred.password,
+        "url": cred.url,
+        "notes": cred.notes,
+    })))
+}
+
+/// HTTP handler for `PUT /api/v1/bookmakers/{id}/credentials`; stores bookmaker login credentials into `secrets.sqlite`.
+pub async fn set_book_credentials(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<CredentialsInput>,
+) -> Result<StatusCode> {
+    let db = app.store.open()?;
+    require_credentials_scope(&db)?;
+    let (book_id, _) = resolve_any_book(&db, &id)?;
+    books::store_credentials(&app.secrets, &book_id, &input)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// HTTP handler for `DELETE /api/v1/bookmakers/{id}/credentials`; removes stored bookmaker credentials.
+pub async fn delete_book_credentials(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let db = app.store.open()?;
+    require_credentials_scope(&db)?;
+    let (book_id, _) = resolve_any_book(&db, &id)?;
+    books::clear_credentials(&app.secrets, &book_id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Query filters for `GET /api/v1/todos`.
+#[derive(Debug, Default, Deserialize)]
+pub struct TodoListQuery {
+    pub book: Option<String>,
+    pub mode: Option<Mode>,
+}
+
+/// Full to-do record returned by `/api/v1/todos`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct TodoRecord {
+    pub id: String,
+    pub book: String,
+    pub book_name: String,
+    pub title: String,
+    pub mode: Mode,
+    pub format: Format,
+    pub stake: Option<f64>,
+    pub stake_returned: bool,
+    pub due: Option<NaiveDate>,
+    pub league: Option<String>,
+    pub min_odds: Option<f64>,
+    pub max_odds: Option<f64>,
+    pub max_liability: Option<f64>,
+    pub min_liquidity: Option<f64>,
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acca: Option<AccaRules>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_formats: bool,
+}
+
+fn to_todo_record(id: String, book_name: String, task: &Task) -> TodoRecord {
+    TodoRecord {
+        id,
+        book: task.book.clone(),
+        book_name,
+        title: task.title.clone(),
+        mode: task.mode,
+        format: task.format,
+        stake: task.stake,
+        stake_returned: task.plan.free_stake_returned,
+        due: task.plan.due,
+        league: task.plan.league.clone(),
+        min_odds: task.plan.filters.min_back,
+        max_odds: task.plan.filters.max_back,
+        max_liability: task.plan.filters.max_liability,
+        min_liquidity: task.plan.filters.min_liquidity,
+        note: task.note.clone(),
+        acca: task.acca,
+        mixed_formats: task.mixed_formats,
+    }
+}
+
+/// HTTP handler for `GET /api/v1/todos`; lists all pending to-dos (qualifying and free bets) with optional filters.
+pub async fn list_todos(
+    State(app): State<Shared>,
+    Query(query): Query<TodoListQuery>,
+) -> Result<Json<Value>> {
+    let db = app.store.open()?;
+    let book_filter = match query.book.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(resolve_any_book(&db, raw)?.0),
+        None => None,
+    };
+    let books_map: std::collections::HashMap<String, String> = store::list::<Book>(&db, "book")?
+        .into_iter()
+        .map(|row| (row.id, row.value.name))
+        .collect();
+    let mut items: Vec<TodoRecord> = store::list::<Task>(&db, "task")?
+        .into_iter()
+        .filter(|row| {
+            book_filter
+                .as_deref()
+                .is_none_or(|b| row.value.book == b)
+                && query.mode.is_none_or(|m| row.value.mode == m)
+        })
+        .map(|row| {
+            let book_name = books_map
+                .get(&row.value.book)
+                .cloned()
+                .unwrap_or_else(|| row.value.book.clone());
+            to_todo_record(row.id, book_name, &row.value)
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        let rank = |mode: Mode| match mode {
+            Mode::Qualifying => 0u8,
+            Mode::Freebet => 1u8,
+            Mode::Manual => 2u8,
+        };
+        a.due
+            .unwrap_or(NaiveDate::MAX)
+            .cmp(&b.due.unwrap_or(NaiveDate::MAX))
+            .then_with(|| rank(a.mode).cmp(&rank(b.mode)))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    Ok(Json(json!({
+        "count": items.len(),
+        "todos": items,
+    })))
+}
+
+/// HTTP handler for `GET /api/v1/todos/{id}`; retrieves a single pending to-do.
+pub async fn get_todo(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<TodoRecord>> {
+    let db = app.store.open()?;
+    let details = tasks::find(&db, &id)?;
+    let book_name = store::get::<Book>(&db, "book", &details.task.book)?
+        .map(|b| b.name)
+        .unwrap_or_else(|| details.task.book.clone());
+    Ok(Json(to_todo_record(id, book_name, &details.task)))
+}
+
+/// Input payload for `POST /api/v1/todos`.
+#[derive(Deserialize)]
+pub struct CreateTodoInput {
+    book: String,
+    mode: Mode,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    stake: Option<f64>,
+    #[serde(default = "default_count")]
+    count: u8,
+    #[serde(default)]
+    format: Option<Format>,
+    #[serde(default)]
+    acca: Option<AccaRules>,
+    #[serde(default)]
+    stake_returned: bool,
+    #[serde(default)]
+    due: Option<NaiveDate>,
+    #[serde(default)]
+    league: Option<String>,
+    #[serde(default)]
+    min_odds: Option<f64>,
+    #[serde(default)]
+    max_odds: Option<f64>,
+    #[serde(default)]
+    max_liability: Option<f64>,
+    #[serde(default)]
+    min_liquidity: Option<f64>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    idempotency_key: Option<String>,
+}
+
+const TODO_IDEMPOTENCY_KIND: &str = "external_todo_req";
+
+#[derive(Deserialize, Serialize)]
+struct TodoIdempotencyReceipt {
+    todos: Vec<TodoRecord>,
+}
+
+/// HTTP handler for `POST /api/v1/todos`; creates 1–20 qualifying or free-bet to-dos (single or acca) atomically.
+pub async fn create_todos(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(input): Json<CreateTodoInput>,
+) -> Result<(StatusCode, Json<Value>)> {
+    if !matches!(input.mode, Mode::Qualifying | Mode::Freebet) {
+        return Err(Error::bad("Mode must be 'qualifying' or 'freebet'."));
+    }
+    if input.count == 0 || input.count > MAX_BATCH_COUNT {
+        return Err(Error::bad("Count must be between 1 and 20."));
+    }
+    if input.stake.is_some_and(|s| !valid_stake(s)) {
+        return Err(Error::bad("Enter a positive stake up to £10,000."));
+    }
+    if input.note.len() > 4_000 {
+        return Err(Error::bad("Keep notes within 4,000 bytes."));
+    }
+    let format = input.format.unwrap_or_else(|| {
+        if input.acca.is_some() {
+            Format::Accumulator
+        } else {
+            Format::Single
+        }
+    });
+    if format == Format::Accumulator {
+        let Some(rules) = input.acca else {
+            return Err(Error::bad("Provide 'acca' rules (legs, min_leg, min_combined) for accumulator to-dos."));
+        };
+        rules.validate()?;
+    }
+    let idempotency_key =
+        resolve_idempotency_key(&headers, input.idempotency_key.as_deref())?;
+
+    let league = input
+        .league
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let plan = Plan {
+        league,
+        due: input.due,
+        offer_id: None,
+        filters: Filters {
+            min_back: input.min_odds,
+            max_back: input.max_odds,
+            max_liability: input.max_liability,
+            min_liquidity: input.min_liquidity,
+        },
+        free_stake_returned: input.mode == Mode::Freebet && input.stake_returned,
+    };
+
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some(ref key) = idempotency_key
+        && let Some(receipt) = store::get::<TodoIdempotencyReceipt>(&tx, TODO_IDEMPOTENCY_KIND, key)?
+    {
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "duplicate": true,
+                "count": receipt.todos.len(),
+                "todos": receipt.todos,
+            })),
+        ));
+    }
+
+    let (book_id, book) = resolve_active_book(&tx, &input.book)?;
+    let base_title = match input.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => {
+            if custom.len() > 200 {
+                return Err(Error::bad("Title must be 200 bytes or fewer."));
+            }
+            custom.to_owned()
+        }
+        None => {
+            let stake_part = input
+                .stake
+                .map(|s| format!(" {}", format_stake_label(s)))
+                .unwrap_or_default();
+            let kind = match input.mode {
+                Mode::Qualifying => "qualifying bet",
+                Mode::Freebet => "free bet",
+                Mode::Manual => "bet",
+            };
+            format!("{}{stake_part} {kind}", book.name)
+        }
+    };
+
+    let total = u16::from(input.count);
+    let mut created = Vec::with_capacity(usize::from(input.count));
+    for idx in 1..=input.count {
+        let task = Task {
+            book: book_id.clone(),
+            title: tasks::batch_title(&base_title, input.mode, idx, input.count, total),
+            mode: input.mode,
+            stake: input.stake,
+            format,
+            acca: if format == Format::Accumulator {
+                input.acca
+            } else {
+                None
+            },
+            mixed_formats: false,
+            note: input.note.clone(),
+            plan: plan.clone(),
+            club_id: None,
+        };
+        let details = Details::load(&tx, task)?;
+        details.require_format_in(&tx, format)?;
+        let id = store::id();
+        store::put(&tx, "task", &id, &details.task)?;
+        created.push(to_todo_record(id, book.name.clone(), &details.task));
+    }
+
+    if let Some(ref key) = idempotency_key {
+        store::put(
+            &tx,
+            TODO_IDEMPOTENCY_KIND,
+            key,
+            &TodoIdempotencyReceipt {
+                todos: created.clone(),
+            },
+        )?;
+    }
+    tx.commit()?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "duplicate": false,
+            "count": created.len(),
+            "todos": created,
+        })),
+    ))
+}
+
+/// HTTP handler for `DELETE /api/v1/todos/{id}`; deletes a pending to-do.
+pub async fn delete_todo(State(app): State<Shared>, Path(id): Path<String>) -> Result<StatusCode> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existed = store::get::<Task>(&tx, "task", &id)?.is_some();
+    if !existed {
+        return Err(Error(
+            StatusCode::NOT_FOUND,
+            "This to-do was already logged or removed.",
+        ));
+    }
+    store::remove(&tx, "task", &id)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Input payload for `POST /api/v1/bets`.
+#[derive(Deserialize)]
+pub struct AgentLogBetInput {
+    #[serde(default)]
+    id: Option<String>,
+    book: String,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    selection: String,
+    mode: Mode,
+    stake: f64,
+    back: f64,
+    lay: f64,
+    #[serde(default)]
+    commission: Option<f64>,
+    #[serde(default)]
+    stake_returned: bool,
+    #[serde(default)]
+    exchange: Option<Exchange>,
+    #[serde(default)]
+    task_id: Option<String>,
+    #[serde(default)]
+    fixture: Option<ledger::Fixture>,
+}
+
+/// HTTP handler for `GET /api/v1/bets`; lists up to 100 recent unarchived bets.
+pub async fn list_bets(State(app): State<Shared>) -> Result<Json<Value>> {
+    let mut bets = store::list::<ledger::Bet>(&app.store.open()?, "bet")?;
+    bets.retain(|row| !row.value.archived);
+    bets.sort_by_key(|row| std::cmp::Reverse(row.value.logged_at));
+    bets.truncate(100);
+    Ok(Json(json!({
+        "count": bets.len(),
+        "bets": bets,
+    })))
+}
+
+/// HTTP handler for `POST /api/v1/bets`; logs a matched bet and atomically completes any linked to-do.
+pub async fn log_bet(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Json(input): Json<AgentLogBetInput>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let (book_id, default_exchange, default_commission) = {
+        let db = app.store.open()?;
+        let (book_id, _) = resolve_active_book(&db, &input.book)?;
+        let cfg = settings::read(&db)?;
+        let exchange = input.exchange.unwrap_or(cfg.exchange);
+        let commission = input.commission.unwrap_or_else(|| {
+            store::get::<f64>(&db, "commission", exchange.key())
+                .ok()
+                .flatten()
+                .unwrap_or(cfg.commission)
+        });
+        (book_id, exchange, commission)
+    };
+
+    let bet_id = match input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(explicit) => explicit.to_owned(),
+        None => match resolve_idempotency_key(&headers, None)? {
+            Some(key) => {
+                let digest = Sha256::digest(format!("v1-bet:{key}").as_bytes());
+                encode_sha256_hex(&digest[..16])
+            }
+            None => store::id(),
+        },
+    };
+
+    let task_linked = input.task_id.is_some();
+    let logged = ledger::record(
+        &app.store,
+        ledger::Log {
+            id: bet_id.clone(),
+            book: book_id.clone(),
+            event: input.event,
+            selection: input.selection,
+            prices: Prices {
+                mode: input.mode,
+                stake: input.stake,
+                back: input.back,
+                lay: input.lay,
+                commission: default_commission,
+                stake_returned: input.stake_returned,
+            },
+            exchange: default_exchange,
+            task_id: input.task_id,
+            league: None,
+            fixture: input.fixture,
+        },
+    )?;
+
+    let status = if logged.already_logged {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((
+        status,
+        Json(json!({
+            "id": bet_id,
+            "book": book_id,
+            "expected_pence": logged.expected_pence,
+            "expected_profit": logged.expected_pence.map(|p| p as f64 / 100.0),
+            "already_logged": logged.already_logged,
+            "auto_settled": logged.auto_settled,
+            "task_completed": task_linked,
+        })),
+    ))
 }
 
 #[cfg(test)]

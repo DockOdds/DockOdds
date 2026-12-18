@@ -155,6 +155,8 @@ pub struct Settings {
     pub freebet_max_odds: Option<f64>,
     #[serde(default)]
     pub external_api_enabled: bool,
+    #[serde(default)]
+    pub external_api_allow_credentials: bool,
 }
 
 impl Settings {
@@ -198,6 +200,7 @@ impl Default for Settings {
             freebet_min_odds: None,
             freebet_max_odds: None,
             external_api_enabled: false,
+            external_api_allow_credentials: false,
         }
     }
 }
@@ -394,6 +397,7 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "api_usage": api_usage,
         "external_api": {
             "enabled": value.external_api_enabled,
+            "allow_credentials": value.external_api_allow_credentials,
             "token_configured": crate::external_api::has_token(&app)?,
         }
     })))
@@ -522,6 +526,7 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read(&tx)?;
     value.external_api_enabled = previous.external_api_enabled;
+    value.external_api_allow_credentials = previous.external_api_allow_credentials;
     store::put(
         &tx,
         "commission",

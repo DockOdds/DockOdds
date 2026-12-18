@@ -228,6 +228,35 @@
                   <p class="notice" id="bookie-link-status" role="status"></p>
                 </div>
               </div>
+              <details class="subpanel" id="bookie-account-panel">
+                <summary>Account balance &amp; login vault <span id="bookie-account-summary" class="muted small"></span></summary>
+                <form id="book-balance-form" method="post">
+                  <div class="fields">
+                    <label>Cash balance (£) <input id="book-balance" type="number" min="0" max="10000000" step="0.01" placeholder="0.00" required></label>
+                    <label>Free bet balance (£) <input id="book-free-balance" type="number" min="0" max="10000000" step="0.01" placeholder="Optional"></label>
+                  </div>
+                  <label>Balance note <input id="book-balance-note" maxlength="500" placeholder="Optional note"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Save balance</button>
+                  </div>
+                </form>
+                <p class="notice" id="book-balance-status" role="status"></p>
+                <form id="book-cred-form" method="post">
+                  <h3>Login credentials (private vault)</h3>
+                  <div class="fields">
+                    <label>Username / email <input id="book-cred-username" maxlength="200" autocomplete="off" required></label>
+                    <label>Password <input id="book-cred-password" type="password" maxlength="256" autocomplete="new-password" placeholder="Enter password"></label>
+                  </div>
+                  <label>Login URL <input id="book-cred-url" type="url" maxlength="512" placeholder="Optional — e.g. https://sports.coral.co.uk"></label>
+                  <label>Notes <input id="book-cred-notes" maxlength="1000" placeholder="Optional — e.g. 2FA method"></label>
+                  <small>Stored only in your private <code>secrets.sqlite</code> vault. Agents can read passwords only if enabled in Settings → APIs &amp; Quota.</small>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Save login</button>
+                    <button class="small danger-ghost" type="button" id="book-cred-remove" hidden>Remove login</button>
+                  </div>
+                </form>
+                <p class="notice" id="book-cred-status" role="status"></p>
+              </details>
             </section>
             <details class="panel bookie-editor" id="book-editor">
               <summary>Add or edit a bookie</summary>
@@ -875,18 +904,22 @@
               </section>
               <section class="panel">
                 <div class="panel-head">
-                  <h2>External Free-Bet REST API</h2>
+                  <h2>Agent &amp; External REST API</h2>
                   <span id="external-api-badge"></span>
                 </div>
-                <p class="muted small">Allow external scripts, webhooks, or shortcuts to submit free bets directly into your To-dos via <code>POST /api/v1/free-bets</code>.</p>
+                <p class="muted small">Allow agents, scripts, or webhooks to manage To-dos (<code>/api/v1/todos</code>), log bets (<code>/api/v1/bets</code>), update bookie balances (<code>/api/v1/balances</code>), and optionally fetch saved bookie credentials.</p>
                 <form id="external-api-form" method="post">
                   <label class="check">
                     <input id="external-api-enabled" type="checkbox">
-                    Enable External Free-Bet REST API
+                    Enable Agent &amp; External REST API
                   </label>
-                  <small>Disabled by default. Requests require a Bearer token whose SHA-256 hash is stored privately in your vault.</small>
+                  <label class="check">
+                    <input id="external-api-allow-creds" type="checkbox">
+                    Allow API to read &amp; update saved bookie login credentials
+                  </label>
+                  <small>Both options are disabled by default. Requests require a Bearer token whose SHA-256 hash is stored privately in your vault.</small>
                   <div class="actions">
-                    <button type="submit" class="primary">Save API toggle</button>
+                    <button type="submit" class="primary">Save API settings</button>
                     <button type="button" id="generate-external-token">Generate token</button>
                     <button type="button" id="revoke-external-token" class="danger-ghost" hidden>Revoke token</button>
                   </div>

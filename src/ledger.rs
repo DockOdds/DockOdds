@@ -68,26 +68,26 @@ pub struct Bet {
 
 #[derive(Deserialize)]
 pub struct Log {
-    id: String,
+    pub(crate) id: String,
     #[serde(default)]
-    book: String,
+    pub(crate) book: String,
     #[serde(default)]
-    event: String,
+    pub(crate) event: String,
     #[serde(default)]
-    selection: String,
-    prices: Prices,
-    exchange: Exchange,
-    task_id: Option<String>,
+    pub(crate) selection: String,
+    pub(crate) prices: Prices,
+    pub(crate) exchange: Exchange,
+    pub(crate) task_id: Option<String>,
     #[allow(dead_code)]
-    league: Option<String>,
-    fixture: Option<Fixture>,
+    pub(crate) league: Option<String>,
+    pub(crate) fixture: Option<Fixture>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Logged {
-    expected_pence: Option<i64>,
-    already_logged: bool,
-    auto_settled: bool,
+    pub expected_pence: Option<i64>,
+    pub already_logged: bool,
+    pub auto_settled: bool,
 }
 
 /// HTTP handler for `GET /api/bets`; returns up to 100 most recent unarchived bets.
@@ -105,7 +105,7 @@ pub async fn log(State(app): State<Shared>, Json(input): Json<Log>) -> Result<Js
 }
 
 /// Validates and persists a bet record inside an immediate SQLite transaction.
-fn record(store: &store::Store, input: Log) -> Result<Logged> {
+pub(crate) fn record(store: &store::Store, input: Log) -> Result<Logged> {
     let book = input.book.trim();
     let event = input.event.trim();
     let selection = input.selection.trim();

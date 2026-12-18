@@ -58,6 +58,10 @@ pub struct Bet {
     fixture: Option<Fixture>,
     #[serde(default)]
     offer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) offer_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) offer_label: Option<String>,
     #[serde(default)]
     task_title: Option<String>,
     #[serde(default)]
@@ -81,6 +85,10 @@ pub struct Log {
     #[allow(dead_code)]
     pub(crate) league: Option<String>,
     pub(crate) fixture: Option<Fixture>,
+    #[serde(default)]
+    pub(crate) offer_group: Option<String>,
+    #[serde(default)]
+    pub(crate) offer_label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,6 +157,10 @@ pub(crate) fn record(store: &store::Store, input: Log) -> Result<Logged> {
     } else {
         event
     };
+    let explicit_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
+    let explicit_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
+    let offer_group = explicit_group.or_else(|| task.as_ref().and_then(|t| t.offer_group.clone()));
+    let offer_label = explicit_label.or_else(|| task.as_ref().and_then(|t| t.offer_label.clone()));
     let bet = Bet {
         book: book.into(),
         event: event_label.into(),
@@ -163,6 +175,8 @@ pub(crate) fn record(store: &store::Store, input: Log) -> Result<Logged> {
         archived: false,
         fixture: input.fixture.filter(valid_fixture),
         offer_id: task.as_ref().and_then(|task| task.plan.offer_id.clone()),
+        offer_group,
+        offer_label,
         task_title: task.map(|task| task.title),
         settlement,
         details: BTreeMap::new(),
@@ -294,6 +308,8 @@ mod tests {
                 free_stake_returned: false,
             },
             club_id: None,
+            offer_group: None,
+            offer_label: None,
         };
         store::put(&db, "task", "todo-1", &task).unwrap();
     }
@@ -319,6 +335,8 @@ mod tests {
             task_id: Some("todo-1".into()),
             league: Some("soccer_epl".into()),
             fixture: Some(fixture.clone()),
+            offer_group: None,
+            offer_label: None,
         };
 
         let first = record(&store, input).unwrap();
@@ -338,6 +356,8 @@ mod tests {
                 task_id: Some("todo-1".into()),
                 league: Some("soccer_epl".into()),
                 fixture: Some(fixture.clone()),
+                offer_group: None,
+                offer_label: None,
             },
         )
         .unwrap();
@@ -356,6 +376,8 @@ mod tests {
                 task_id: None,
                 league: Some("soccer_epl".into()),
                 fixture: Some(fixture),
+                offer_group: None,
+                offer_label: None,
             },
         );
         assert_eq!(conflict.unwrap_err().0, StatusCode::CONFLICT);
@@ -379,6 +401,8 @@ mod tests {
             task_id: Some("todo-1".into()),
             league: None,
             fixture: None,
+            offer_group: None,
+            offer_label: None,
         };
         assert_eq!(record(&store, wrong_book).unwrap_err().0, StatusCode::BAD_REQUEST);
         assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_some());
@@ -397,6 +421,8 @@ mod tests {
                 league: "soccer_efl_champ".into(),
                 starts_at: Utc.with_ymd_and_hms(2026, 12, 22, 15, 0, 0).unwrap(),
             }),
+            offer_group: None,
+            offer_label: None,
         };
         assert!(record(&store, next_3_days_fixture).is_ok());
         assert!(store::get::<Task>(&store.open().unwrap(), "task", "todo-1").unwrap().is_none());
@@ -457,6 +483,8 @@ mod tests {
                     task_id: None,
                     league: Some("soccer_epl".into()),
                     fixture: None,
+                    offer_group: None,
+                    offer_label: None,
                 },
             )
             .unwrap();
@@ -487,6 +515,8 @@ mod tests {
                 task_id: None,
                 league: None,
                 fixture: None,
+                offer_group: None,
+                offer_label: None,
             },
         )
         .unwrap();

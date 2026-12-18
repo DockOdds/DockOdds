@@ -1,5 +1,5 @@
 import {
-  $, accountName, amountClass, api, bookName, dateTime, element, money, notice, signedMoney,
+  $, accountName, amountClass, api, badge, bookName, dateTime, element, money, notice, signedMoney,
 } from "./ui.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -16,6 +16,7 @@ export function setupSummaries(workspace) {
       if (revision !== started || !current) return;
       renderTotals(report);
       renderActivity(report);
+      renderOffers(current, report.offers ?? []);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
       renderManual(current, report.manual);
@@ -72,6 +73,51 @@ function renderActivity(report) {
     cell.append(element("dt", label), value);
     return cell;
   }));
+}
+
+function renderOffers(workspace, offers) {
+  const totalNet = offers.reduce((sum, item) => sum + item.net_pence, 0);
+  const completed = offers.filter(item => item.status === "complete");
+  const completedNet = completed.reduce((sum, item) => sum + item.net_pence, 0);
+  const avgCompleted = completed.length ? Math.round(completedNet / completed.length) : 0;
+  const inProgress = offers.filter(item => item.status === "in_progress").length;
+
+  showTotals("summary-offer-totals", [
+    ["Total offer profit", totalNet, count(offers.length, "linked offer") + (inProgress ? " · " + inProgress + " in progress" : ""), true],
+    ["Completed offers profit", completedNet, count(completed.length, "completed offer"), true],
+    ["Average per completed offer", avgCompleted, completed.length ? "Across settled qualifying + free bets" : "Complete a linked offer to see average", true],
+  ]);
+
+  const statusMeta = {
+    complete: ["Complete", "good"],
+    in_progress: ["In progress", "warn"],
+    open: ["Open", "neutral"],
+  };
+  const rows = offers.map(offer => {
+    const row = element("li", null, "row");
+    const detail = element("div", null, "club-detail");
+    const head = element("div", null, "chips");
+    head.append(element("strong", offer.title));
+    const [statusLabel, statusTone] = statusMeta[offer.status] ?? [offer.status, "neutral"];
+    head.append(badge(statusLabel, statusTone));
+    detail.append(head);
+
+    const bits = [
+      offer.book && bookName(workspace, offer.book),
+      offer.qualifying_bets ? "Quali " + signedPounds(offer.qualifying_pence) + " (" + offer.qualifying_bets + ")" : null,
+      offer.freebet_bets ? "Free bet " + signedPounds(offer.freebet_pence) + " (" + offer.freebet_bets + ")" : null,
+      offer.pending_todos ? count(offer.pending_todos, "pending to-do") : null,
+      dateTime(offer.last_activity_at),
+    ].filter(Boolean);
+    detail.append(element("span", bits.join(" · "), "muted small"));
+
+    const net = element("strong", signedPounds(offer.net_pence), amountClass(offer.net_pence / 100));
+    row.append(detail, net);
+    return row;
+  });
+  $("summary-offers").replaceChildren(
+    ...(rows.length ? rows : [element("li", "No linked offers logged yet. Add a qualifying + free bet batch, email reload, or bet club to track profit per offer.", "empty-row")]),
+  );
 }
 
 function renderManual(workspace, manual) {

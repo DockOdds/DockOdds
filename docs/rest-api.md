@@ -319,6 +319,23 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
   }
   ```
 - **`DELETE /api/v1/todos/{id}`** — removes a pending To-do (`204 No Content`).
+- **`PUT /api/v1/todos/{id}/offer`** — links a pending To-do to a shared offer (`{ "offer_group": "coral-weekend", "offer_label": "Coral Bet £10 Get £5" }`).
+
+### Linked Offers & Profit Per Offer (`/api/v1/offers`)
+- **`POST /api/v1/offers`** — creates linked Qualifying + Free Bet To-dos sharing one `offer_group` and `offer_label` in one atomic call:
+  ```json
+  {
+    "book": "coral",
+    "title": "Coral Bet £10 Get £5",
+    "qualifying_count": 1,
+    "qualifying_stake": 10.0,
+    "qualifying_min_odds": 1.5,
+    "free_count": 1,
+    "free_stake": 5.0
+  }
+  ```
+- **`GET /api/v1/offers`** — returns per-offer profit rollups combining qualifying P&L + free-bet P&L (`qualifying_profit`, `freebet_profit`, `net_profit`, `pending_todos`, `status: "complete" | "in_progress" | "open"`, plus `total_net` and `avg_completed_profit`).
+- **`PUT /api/v1/bets/{id}/offer`** — links an already-logged qualifying or free bet to an `offer_group` + `offer_label` so its P&L rolls into that offer.
 
 ### Bookmaker Account Balances (`/api/v1/balances`)
 - **`GET /api/v1/balances`** — lists recorded balances across all bookmakers plus `total_balance` and `total_free_bet_balance`.

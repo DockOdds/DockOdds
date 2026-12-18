@@ -73,6 +73,9 @@ function taskRow(row, workspace, open, reload) {
   if (task.mode === "freebet" && task.plan.free_stake_returned) {
     badges.append(badge("Stake returned", "accent"));
   }
+  if (task.offer_group) {
+    badges.append(badge("Linked offer", "good"));
+  }
   const dueInfo = dueBadge(due);
   if (dueInfo) badges.append(badge(dueInfo.text, dueInfo.tone));
   for (const label of requirementLabels(task.plan.filters)) {

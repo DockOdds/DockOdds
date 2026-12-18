@@ -292,6 +292,10 @@ pub struct SubmitFreeBetInput {
     note: String,
     #[serde(default)]
     idempotency_key: Option<String>,
+    #[serde(default)]
+    offer_group: Option<String>,
+    #[serde(default)]
+    offer_label: Option<String>,
 }
 
 /// Serialised free-bet record returned by `/api/v1/free-bets`.
@@ -310,6 +314,10 @@ pub struct FreeBetRecord {
     pub note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acca: Option<tasks::AccaRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_label: Option<String>,
 }
 
 /// Response body returned by `POST /api/v1/free-bets`.
@@ -423,6 +431,8 @@ fn to_record(id: String, book_name: String, task: &Task) -> FreeBetRecord {
         max_odds: task.plan.filters.max_back,
         note: task.note.clone(),
         acca: task.acca,
+        offer_group: task.offer_group.clone(),
+        offer_label: task.offer_label.clone(),
     }
 }
 
@@ -490,6 +500,8 @@ pub async fn submit_free_bets(
         None => format!("{} {} free bet", book.name, format_stake_label(input.stake)),
     };
 
+    let offer_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
+    let offer_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
     let total = u16::from(input.count);
     let mut created = Vec::with_capacity(usize::from(input.count));
     for idx in 1..=input.count {
@@ -504,6 +516,8 @@ pub async fn submit_free_bets(
             note: input.note.clone(),
             plan: plan.clone(),
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         };
         let details = Details::load(&tx, task)?;
         details.require_single_in(&tx)?;
@@ -754,6 +768,10 @@ pub struct TodoRecord {
     pub acca: Option<AccaRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mixed_formats: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_label: Option<String>,
 }
 
 fn to_todo_record(id: String, book_name: String, task: &Task) -> TodoRecord {
@@ -775,6 +793,8 @@ fn to_todo_record(id: String, book_name: String, task: &Task) -> TodoRecord {
         note: task.note.clone(),
         acca: task.acca,
         mixed_formats: task.mixed_formats,
+        offer_group: task.offer_group.clone(),
+        offer_label: task.offer_label.clone(),
     }
 }
 
@@ -869,6 +889,10 @@ pub struct CreateTodoInput {
     note: String,
     #[serde(default)]
     idempotency_key: Option<String>,
+    #[serde(default)]
+    offer_group: Option<String>,
+    #[serde(default)]
+    offer_label: Option<String>,
 }
 
 const TODO_IDEMPOTENCY_KIND: &str = "external_todo_req";
@@ -968,6 +992,8 @@ pub async fn create_todos(
         }
     };
 
+    let offer_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
+    let offer_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
     let total = u16::from(input.count);
     let mut created = Vec::with_capacity(usize::from(input.count));
     for idx in 1..=input.count {
@@ -986,6 +1012,8 @@ pub async fn create_todos(
             note: input.note.clone(),
             plan: plan.clone(),
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         };
         let details = Details::load(&tx, task)?;
         details.require_format_in(&tx, format)?;
@@ -1055,6 +1083,10 @@ pub struct AgentLogBetInput {
     task_id: Option<String>,
     #[serde(default)]
     fixture: Option<ledger::Fixture>,
+    #[serde(default)]
+    offer_group: Option<String>,
+    #[serde(default)]
+    offer_label: Option<String>,
 }
 
 /// HTTP handler for `GET /api/v1/bets`; lists up to 100 recent unarchived bets.
@@ -1120,6 +1152,8 @@ pub async fn log_bet(
             task_id: input.task_id,
             league: None,
             fixture: input.fixture,
+            offer_group: input.offer_group,
+            offer_label: input.offer_label,
         },
     )?;
 
@@ -1140,6 +1174,219 @@ pub async fn log_bet(
             "task_completed": task_linked,
         })),
     ))
+}
+
+/// Input payload for `POST /api/v1/offers`; creates a linked qualifying + free-bet offer bundle atomically.
+#[derive(Deserialize)]
+pub struct CreateOfferInput {
+    book: String,
+    title: String,
+    #[serde(default)]
+    qualifying_count: u8,
+    #[serde(default)]
+    qualifying_stake: Option<f64>,
+    #[serde(default)]
+    qualifying_acca: Option<AccaRules>,
+    #[serde(default)]
+    qualifying_min_odds: Option<f64>,
+    #[serde(default)]
+    free_count: u8,
+    #[serde(default)]
+    free_stake: Option<f64>,
+    #[serde(default)]
+    free_acca: Option<AccaRules>,
+    #[serde(default)]
+    free_min_odds: Option<f64>,
+    #[serde(default)]
+    stake_returned: bool,
+    #[serde(default)]
+    due: Option<NaiveDate>,
+    #[serde(default)]
+    league: Option<String>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    offer_group: Option<String>,
+}
+
+/// HTTP handler for `POST /api/v1/offers`; creates linked qualifying + free-bet to-dos sharing one `offer_group`.
+pub async fn create_offer(
+    State(app): State<Shared>,
+    Json(input): Json<CreateOfferInput>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let title = input.title.trim();
+    if title.is_empty() || title.len() > 200 || input.note.len() > 4_000 {
+        return Err(Error::bad("Enter an offer title and keep notes within 4,000 bytes."));
+    }
+    let total = u16::from(input.qualifying_count) + u16::from(input.free_count);
+    if total == 0 || total > u16::from(MAX_BATCH_COUNT) {
+        return Err(Error::bad("Include between 1 and 20 total bets in an offer."));
+    }
+    if input.qualifying_count > 0 && input.qualifying_stake.is_some_and(|s| !valid_stake(s)) {
+        return Err(Error::bad("Enter a positive qualifying stake up to £10,000."));
+    }
+    if input.free_count > 0 && input.free_stake.is_some_and(|s| !valid_stake(s)) {
+        return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
+    }
+    if let Some(acca) = input.qualifying_acca {
+        acca.validate()?;
+    }
+    if let Some(acca) = input.free_acca {
+        acca.validate()?;
+    }
+    let offer_group = match tasks::normalise_offer_group(input.offer_group.as_deref())? {
+        Some(custom) => custom,
+        None => store::id(),
+    };
+    let league = input
+        .league
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mixed_formats = input.qualifying_count > 0
+        && input.free_count > 0
+        && input.qualifying_acca.is_some() != input.free_acca.is_some();
+
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (book_id, book) = resolve_active_book(&tx, &input.book)?;
+    let mut created = Vec::with_capacity(usize::from(total));
+
+    let qual_format = if input.qualifying_acca.is_some() {
+        Format::Accumulator
+    } else {
+        Format::Single
+    };
+    let qual_plan = Plan {
+        league: league.clone(),
+        due: input.due,
+        offer_id: None,
+        filters: Filters {
+            min_back: input.qualifying_min_odds,
+            ..Filters::default()
+        },
+        free_stake_returned: false,
+    };
+    for i in 1..=input.qualifying_count {
+        let task = Task {
+            book: book_id.clone(),
+            title: tasks::batch_title(title, Mode::Qualifying, i, input.qualifying_count, total),
+            mode: Mode::Qualifying,
+            stake: input.qualifying_stake,
+            format: qual_format,
+            acca: input.qualifying_acca,
+            mixed_formats,
+            note: input.note.clone(),
+            plan: qual_plan.clone(),
+            club_id: None,
+            offer_group: Some(offer_group.clone()),
+            offer_label: Some(title.to_owned()),
+        };
+        let details = Details::load(&tx, task)?;
+        details.require_format_in(&tx, qual_format)?;
+        let id = store::id();
+        store::put(&tx, "task", &id, &details.task)?;
+        created.push(to_todo_record(id, book.name.clone(), &details.task));
+    }
+
+    let free_format = if input.free_acca.is_some() {
+        Format::Accumulator
+    } else {
+        Format::Single
+    };
+    let free_plan = Plan {
+        league,
+        due: input.due,
+        offer_id: None,
+        filters: Filters {
+            min_back: input.free_min_odds,
+            ..Filters::default()
+        },
+        free_stake_returned: input.stake_returned,
+    };
+    for i in 1..=input.free_count {
+        let task = Task {
+            book: book_id.clone(),
+            title: tasks::batch_title(title, Mode::Freebet, i, input.free_count, total),
+            mode: Mode::Freebet,
+            stake: input.free_stake,
+            format: free_format,
+            acca: input.free_acca,
+            mixed_formats,
+            note: input.note.clone(),
+            plan: free_plan.clone(),
+            club_id: None,
+            offer_group: Some(offer_group.clone()),
+            offer_label: Some(title.to_owned()),
+        };
+        let details = Details::load(&tx, task)?;
+        details.require_format_in(&tx, free_format)?;
+        let id = store::id();
+        store::put(&tx, "task", &id, &details.task)?;
+        created.push(to_todo_record(id, book.name.clone(), &details.task));
+    }
+    tx.commit()?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "offer_group": offer_group,
+            "title": title,
+            "book": book_id,
+            "count": created.len(),
+            "todos": created,
+        })),
+    ))
+}
+
+/// HTTP handler for `GET /api/v1/offers`; returns profit-per-offer rollups across linked qualifying and free bets.
+pub async fn list_offers(State(app): State<Shared>) -> Result<Json<Value>> {
+    let db = app.store.open()?;
+    let mut bets = store::list::<ledger::Bet>(&db, "bet")?;
+    bets.retain(|row| !row.value.archived);
+    let pending_tasks = store::list::<Task>(&db, "task")?;
+    let offers = ledger::review::summarize_offers(&bets, &pending_tasks);
+    let total_net_pence: i64 = offers.iter().map(|o| o.net_pence).sum();
+    let completed: Vec<&ledger::review::OfferProfit> =
+        offers.iter().filter(|o| o.status == "complete").collect();
+    let completed_pence: i64 = completed.iter().map(|o| o.net_pence).sum();
+    let avg_completed = if completed.is_empty() {
+        None
+    } else {
+        Some((completed_pence as f64 / completed.len() as f64) / 100.0)
+    };
+    let rows: Vec<Value> = offers
+        .iter()
+        .map(|o| {
+            json!({
+                "offer_group": o.offer_group,
+                "title": o.title,
+                "book": o.book,
+                "qualifying_pence": o.qualifying_pence,
+                "qualifying_profit": o.qualifying_pence as f64 / 100.0,
+                "freebet_pence": o.freebet_pence,
+                "freebet_profit": o.freebet_pence as f64 / 100.0,
+                "net_pence": o.net_pence,
+                "net_profit": o.net_pence as f64 / 100.0,
+                "settled_pence": o.settled_pence,
+                "open_pence": o.open_pence,
+                "qualifying_bets": o.qualifying_bets,
+                "freebet_bets": o.freebet_bets,
+                "pending_todos": o.pending_todos,
+                "status": o.status,
+                "last_activity_at": o.last_activity_at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "count": rows.len(),
+        "completed_count": completed.len(),
+        "total_net_pence": total_net_pence,
+        "total_net": total_net_pence as f64 / 100.0,
+        "avg_completed_profit": avg_completed,
+        "offers": rows,
+    })))
 }
 
 #[cfg(test)]

@@ -602,6 +602,17 @@ fn insert_offer_todos(
         && spec.free_count > 0
         && spec.qual_format != spec.reward_format;
 
+    let offer_group = if spec.qual_count > 0 && spec.free_count > 0 {
+        Some(if hit.added_task_id.is_none() {
+            format!("email-{}", hit.message_id)
+        } else {
+            store::id()
+        })
+    } else {
+        None
+    };
+    let offer_label = offer_group.as_ref().map(|_| hit.subject.clone());
+
     let mut first_id = None;
     let mut created = 0usize;
 
@@ -633,6 +644,8 @@ fn insert_offer_todos(
             note: note.clone(),
             plan: qual_plan.clone(),
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         };
         let task_id = store::id();
         store::put(tx, "task", &task_id, &task)?;
@@ -671,6 +684,8 @@ fn insert_offer_todos(
             note: note.clone(),
             plan: reward_plan.clone(),
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         };
         let task_id = store::id();
         store::put(tx, "task", &task_id, &task)?;

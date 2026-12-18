@@ -216,8 +216,15 @@ fn validate_club(db: &Connection, input: Input) -> Result<Club> {
     })
 }
 
-fn build_club_tasks(club_id: &str, club: &Club, week_end: NaiveDate) -> Vec<Task> {
+fn build_club_tasks(
+    club_id: &str,
+    club: &Club,
+    week_start: NaiveDate,
+    week_end: NaiveDate,
+) -> Vec<Task> {
     let total = u16::from(club.qualifying) + u16::from(club.free);
+    let offer_group = Some(format!("club-{club_id}-{week_start}"));
+    let offer_label = Some(format!("{} (wk {})", club.title, week_start));
     let mut planned = Vec::with_capacity(usize::from(total));
     for i in 1..=club.qualifying {
         let mut plan = club.plan.clone();
@@ -235,6 +242,8 @@ fn build_club_tasks(club_id: &str, club: &Club, week_end: NaiveDate) -> Vec<Task
             note: club.note.clone(),
             plan,
             club_id: Some(club_id.to_owned()),
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         });
     }
     for i in 1..=club.free {
@@ -252,6 +261,8 @@ fn build_club_tasks(club_id: &str, club: &Club, week_end: NaiveDate) -> Vec<Task
             note: club.note.clone(),
             plan,
             club_id: Some(club_id.to_owned()),
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         });
     }
     planned
@@ -268,7 +279,7 @@ fn queue_club_in_tx(
     if store::get::<bool>(tx, "club-run", &key)?.unwrap_or(false) {
         return Ok((0, true));
     }
-    let planned = build_club_tasks(club_id, club, week_end);
+    let planned = build_club_tasks(club_id, club, week_start, week_end);
     for task in &planned {
         let id = store::id();
         store::put(tx, "task", &id, task)?;

@@ -321,8 +321,8 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
 - **`DELETE /api/v1/todos/{id}`** — removes a pending To-do (`204 No Content`).
 - **`PUT /api/v1/todos/{id}/offer`** — links a pending To-do to a shared offer (`{ "offer_group": "coral-weekend", "offer_label": "Coral Bet £10 Get £5" }`).
 
-### Linked Offers & Profit Per Offer (`/api/v1/offers`)
-- **`POST /api/v1/offers`** — creates linked Qualifying + Free Bet To-dos sharing one `offer_group` and `offer_label` in one atomic call:
+### Linked Offers, Profit Per Offer & True EV Validation (`/api/v1/offers`, `/api/v1/ev`)
+- **`POST /api/v1/offers`** — creates linked Qualifying + Free Bet To-dos sharing one `offer_group` and `offer_label` in one atomic call. Automatically computes **True Expected Value** from your historical qualifying loss and free-bet retention rates by bet type (Single vs Acca, SNR vs SR): if the offer's True EV is `<= £0.00`, it returns `200 OK` with `"skipped_negative_ev": true, "count": 0, "ev": { ... }` without adding any To-dos (pass `"allow_negative_ev": true` only if you want to override).
   ```json
   {
     "book": "coral",
@@ -335,6 +335,8 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
   }
   ```
 - **`GET /api/v1/offers`** — returns per-offer profit rollups combining qualifying P&L + free-bet P&L (`qualifying_profit`, `freebet_profit`, `net_profit`, `pending_todos`, `status: "complete" | "in_progress" | "open"`, plus `total_net` and `avg_completed_profit`).
+- **`GET /api/v1/ev`** — returns your personal empirical qualifying loss & free-bet extraction rates by bet type (`qualifying_single`, `qualifying_acca`, `freebet_single_snr`, `freebet_single_sr`, `freebet_acca`) plus the live True EV for every pending linked offer.
+- **`POST /api/v1/todos/validate-ev`** — evaluates all pending linked To-dos against your historical EV rates and atomically deletes any offer whose True EV is negative (`<= £0.00`), returning `{ "rates", "evaluated_offers", "removed_offers", "removed_tasks", "offers" }`.
 - **`PUT /api/v1/bets/{id}/offer`** — links an already-logged qualifying or free bet to an `offer_group` + `offer_label` so its P&L rolls into that offer.
 
 ### Bookmaker Account Balances (`/api/v1/balances`)

@@ -443,8 +443,13 @@
           <section class="panel">
             <div class="panel-head">
               <h2>Open to-dos</h2>
-              <span class="count-pill" id="task-count" hidden></span>
+              <div class="actions">
+                <button type="button" class="small" id="tasks-validate-ev">Validate EV</button>
+                <span class="count-pill" id="task-count" hidden></span>
+              </div>
             </div>
+            <p class="muted small" id="tasks-ev-rates"></p>
+            <p class="notice" id="task-ev-status" role="status"></p>
             <ul class="rows" id="task-list"></ul>
           </section>
           <section class="panel">
@@ -767,6 +772,7 @@
             <a class="inline-link" href="#tasks">Open To-dos</a>
           </div>
           <p class="muted small">Linked qualifying and free bets grouped by offer (auto-linked from batch to-dos, email offers, bet clubs, and the Agent API).</p>
+          <p class="muted small" id="summary-ev-rates"></p>
           <dl class="ledger-totals summary-totals" id="summary-offer-totals"></dl>
           <ul class="rows" id="summary-offers"></ul>
         </section>

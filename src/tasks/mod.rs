@@ -321,6 +321,8 @@ pub struct BatchInput {
     plan: Plan,
     #[serde(default)]
     offer_group: Option<String>,
+    #[serde(default)]
+    allow_negative_ev: bool,
 }
 
 pub(crate) fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) -> String {
@@ -422,6 +424,25 @@ pub async fn add_batch(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     books::active(&tx, &input.book)?;
+    if !input.allow_negative_ev && input.qualifying_count > 0 && input.free_count > 0 {
+        let rates = crate::ev::HistoricalRates::load(&tx)?;
+        let ev = crate::ev::evaluate_batch(
+            &rates,
+            input.qualifying_count,
+            input.qualifying_stake,
+            Format::for_rules(input.qualifying_acca),
+            input.free_count,
+            input.free_stake,
+            Format::for_rules(input.free_acca),
+            input.plan.free_stake_returned,
+        );
+        if ev.evaluable && !ev.profitable {
+            return Err(Error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This offer has negative expected value based on your historical qualifying loss and free-bet rates, so it was not added.",
+            ));
+        }
+    }
     let mut created = Vec::with_capacity(planned.len());
     for task in planned {
         let details = Details::load(&tx, task)?;

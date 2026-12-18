@@ -188,6 +188,8 @@ pub struct OfferHit {
     pub dismissed: bool,
     #[serde(default)]
     pub added_task_id: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub ev: Option<crate::ev::OfferEv>,
 }
 
 #[derive(Debug, Serialize)]
@@ -245,6 +247,7 @@ pub struct ScanReport {
     pub skipped_bet_builder: usize,
     pub skipped_non_sports: usize,
     pub skipped_format: usize,
+    pub skipped_negative_ev: usize,
     pub offers: Vec<OfferHit>,
 }
 
@@ -311,10 +314,36 @@ fn read_imap_credentials(app: &Shared, cfg: &Config) -> Result<Option<Credential
     }
 }
 
+fn attach_offer_ev(rates: &crate::ev::HistoricalRates, hit: &mut OfferHit) {
+    let qual_count = if hit.qualifying_count > 0 {
+        hit.qualifying_count.min(5)
+    } else if hit.qualifying_stake.is_some() {
+        1
+    } else {
+        0
+    };
+    let free_count = hit.free_count.clamp(1, 5);
+    hit.ev = Some(crate::ev::evaluate_batch(
+        rates,
+        qual_count,
+        hit.qualifying_stake,
+        hit.qualifying_format,
+        free_count,
+        hit.free_stake,
+        hit.reward_format,
+        hit.free_stake_returned,
+    ));
+}
+
 fn list_active_offers(db: &rusqlite::Connection) -> Result<Vec<OfferHit>> {
+    let rates = crate::ev::HistoricalRates::load(db)?;
     let mut offers: Vec<OfferHit> = store::list::<OfferHit>(db, "gmail-offer")?
         .into_iter()
-        .map(|row| row.value)
+        .map(|row| {
+            let mut hit = row.value;
+            attach_offer_ev(&rates, &mut hit);
+            hit
+        })
         .filter(|offer| !offer.dismissed)
         .collect();
     offers.sort_by_key(|offer| std::cmp::Reverse(offer.received_at));
@@ -815,16 +844,19 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                 score: parsed.score,
                 dismissed: false,
                 added_task_id: None,
+                ev: None,
             });
         }
     }
 
-    let (new_offers, auto_added_offers, auto_added_tasks, to_delete_ids) = {
+    let (new_offers, auto_added_offers, auto_added_tasks, skipped_negative_ev, to_delete_ids) = {
         let mut db = app.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rates = crate::ev::HistoricalRates::load(&tx)?;
         let mut new_offers = 0usize;
         let mut auto_added_offers = 0usize;
         let mut auto_added_tasks = 0usize;
+        let mut skipped_negative_ev = 0usize;
         let mut to_delete_ids = Vec::new();
 
         let fresh_ids: std::collections::HashSet<String> = parsed_hits
@@ -852,7 +884,19 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                 && books::active(&tx, &book_id).is_ok()
             {
                 let spec = batch_from_hit(book_id, &hit);
-                if let Ok((first_id, created)) = insert_offer_todos(&tx, &hit, &spec) {
+                let ev = crate::ev::evaluate_batch(
+                    &rates,
+                    spec.qual_count,
+                    spec.qual_stake,
+                    spec.qual_format,
+                    spec.free_count,
+                    spec.free_stake,
+                    spec.reward_format,
+                    spec.free_stake_returned,
+                );
+                if ev.evaluable && !ev.profitable {
+                    skipped_negative_ev += 1;
+                } else if let Ok((first_id, created)) = insert_offer_todos(&tx, &hit, &spec) {
                     hit.added_task_id = first_id;
                     auto_added_offers += 1;
                     auto_added_tasks += created;
@@ -902,7 +946,13 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
         updated_config.last_scan_at = Some(Utc::now());
         store::put(&tx, "settings", "gmail", &updated_config)?;
         tx.commit()?;
-        (new_offers, auto_added_offers, auto_added_tasks, to_delete_ids)
+        (
+            new_offers,
+            auto_added_offers,
+            auto_added_tasks,
+            skipped_negative_ev,
+            to_delete_ids,
+        )
     };
 
     let mut deleted_emails = 0usize;
@@ -934,6 +984,7 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
         skipped_bet_builder,
         skipped_non_sports,
         skipped_format,
+        skipped_negative_ev,
         offers,
     }))
 }

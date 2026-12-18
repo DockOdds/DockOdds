@@ -70,6 +70,44 @@ pub struct Bet {
     details: BTreeMap<String, serde_json::Value>,
 }
 
+impl Bet {
+    /// Returns `true` when this bet was logged as an accumulator.
+    pub(crate) fn is_acca(&self) -> bool {
+        self.details.contains_key("acca")
+    }
+
+    /// Returns the stake in pounds from single `prices` or saved `acca` metadata.
+    pub(crate) fn stake_pounds(&self) -> Option<f64> {
+        if let Some(prices) = self.prices {
+            return Some(prices.stake);
+        }
+        self.details
+            .get("acca")
+            .and_then(|v| v.get("stake"))
+            .and_then(serde_json::Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// Returns `true` for stake-returned (SR) free bets.
+    pub(crate) fn is_stake_returned(&self) -> bool {
+        self.prices.is_some_and(|p| p.stake_returned)
+            || self
+                .details
+                .get("acca")
+                .and_then(|v| v.get("stake_returned"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+    }
+
+    /// Returns settled net profit in pence, falling back to the open expected estimate.
+    pub(crate) fn effective_pence(&self) -> Option<i64> {
+        self.settlement
+            .as_ref()
+            .map(|s| s.net_pence)
+            .or(self.expected_pence)
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Log {
     pub(crate) id: String,

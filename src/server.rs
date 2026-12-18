@@ -19,7 +19,7 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, clubs, external_api, gmail, ledger, maintenance, odds,
+    auth::Auth, books, calculator, clubs, ev, external_api, gmail, ledger, maintenance, odds,
     secrets::Secrets, settings, store::Store, tasks,
 };
 
@@ -100,6 +100,8 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/calculate", post(calculator::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))
+        .route("/api/tasks/ev", get(ev::show))
+        .route("/api/tasks/validate-ev", post(ev::validate_and_prune))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/tasks/{id}/offer", put(tasks::link_offer))
         .route("/api/clubs", get(clubs::list).post(clubs::add))
@@ -174,6 +176,8 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/todos",
             get(external_api::list_todos).post(external_api::create_todos),
         )
+        .route("/api/v1/ev", get(ev::show))
+        .route("/api/v1/todos/validate-ev", post(ev::validate_and_prune))
         .route(
             "/api/v1/todos/{id}",
             get(external_api::get_todo).delete(external_api::delete_todo),
@@ -3026,5 +3030,182 @@ mod tests {
         assert_eq!(after["open"].as_array().unwrap().len(), 0);
         assert_eq!(after["recent_settled"].as_array().unwrap().len(), 1);
         assert_eq!(after["realised_pence"].as_i64().unwrap(), expected_lowest);
+    }
+
+    #[tokio::test]
+    async fn ev_validation_uses_historical_rates_and_removes_negative_ev_todos() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Enable external API and generate a Bearer token.
+        let enable = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(enable.status(), StatusCode::OK);
+        let token_res: Value = client
+            .post(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let bearer = format!("Bearer {}", token_res["token"].as_str().unwrap());
+
+        // Seed 3 historical qualifying singles (-10% average loss: stake £10, back 2.0, lay 2.22 @ 2% comm ~ -£1.00)
+        // and 3 historical free bets (~65% extraction: stake £10, back 4.0, lay 4.55 @ 2% comm).
+        for idx in 0..3 {
+            let _ = client
+                .post(format!("{}/api/v1/bets", server.base))
+                .header(header::AUTHORIZATION, &bearer)
+                .json(&json!({
+                    "book": "coral",
+                    "event": format!("Historical Quali {idx}"),
+                    "selection": "Home",
+                    "mode": "qualifying",
+                    "stake": 10.0,
+                    "back": 2.0,
+                    "lay": 2.22
+                }))
+                .send()
+                .await
+                .unwrap();
+            let _ = client
+                .post(format!("{}/api/v1/bets", server.base))
+                .header(header::AUTHORIZATION, &bearer)
+                .json(&json!({
+                    "book": "coral",
+                    "event": format!("Historical Free {idx}"),
+                    "selection": "Away",
+                    "mode": "freebet",
+                    "stake": 10.0,
+                    "back": 4.0,
+                    "lay": 4.55
+                }))
+                .send()
+                .await
+                .unwrap();
+        }
+
+        // Verify empirical rates are loaded from history (sample_size == 3, from_history == true).
+        let ev_info: Value = client
+            .get(format!("{}/api/v1/ev", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ev_info["rates"]["qualifying_single"]["from_history"], true);
+        assert_eq!(ev_info["rates"]["qualifying_single"]["sample_size"], 3);
+        assert_eq!(ev_info["rates"]["freebet_single_snr"]["from_history"], true);
+        assert_eq!(ev_info["rates"]["freebet_single_snr"]["sample_size"], 3);
+
+        // Offer: Bet £50 single (~ -£5.00 loss at -10%) to get £5 free bet (~ +£3.25 at +65%) -> negative EV (~ -£1.75).
+        // POST /api/v1/offers should skip adding to-dos automatically.
+        let skipped: Value = client
+            .post(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "title": "Bad EV Reload",
+                "qualifying_count": 1,
+                "qualifying_stake": 50.0,
+                "free_count": 1,
+                "free_stake": 5.0
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(skipped["skipped_negative_ev"], true);
+        assert_eq!(skipped["count"], 0);
+        assert!(skipped["ev"]["true_ev_pence"].as_i64().unwrap() < 0);
+
+        // Now force-create that negative-EV offer (e.g. legacy or override) alongside a profitable one.
+        let forced_bad = client
+            .post(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "title": "Forced Bad Reload",
+                "qualifying_count": 1,
+                "qualifying_stake": 50.0,
+                "free_count": 1,
+                "free_stake": 5.0,
+                "allow_negative_ev": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forced_bad.status(), StatusCode::CREATED);
+
+        let good_offer = client
+            .post(format!("{}/api/v1/offers", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "title": "Good EV Reload",
+                "qualifying_count": 1,
+                "qualifying_stake": 10.0,
+                "free_count": 1,
+                "free_stake": 5.0
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(good_offer.status(), StatusCode::CREATED);
+
+        // Validate & prune pending to-dos: removes the negative-EV offer (2 tasks) and keeps the positive-EV offer (2 tasks).
+        let prune: Value = client
+            .post(format!("{}/api/v1/todos/validate-ev", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(prune["removed_offers"], 1);
+        assert_eq!(prune["removed_tasks"], 2);
+
+        let remaining: Value = client
+            .get(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(remaining["count"], 2);
+        assert!(
+            remaining["todos"][0]["title"]
+                .as_str()
+                .unwrap()
+                .contains("Good EV Reload")
+        );
     }
 }

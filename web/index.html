@@ -202,9 +202,17 @@
                 </div>
                 <div class="actions">
                   <button class="primary small" id="bookie-open-matcher" type="button">Open matcher</button>
-                  <button class="primary small" id="bookie-promote" type="button" hidden></button>
                   <button class="small" id="bookie-edit" type="button">Edit bookie</button>
                 </div>
+              </div>
+              <div class="bookie-label-bar" id="bookie-label-bar">
+                <span class="presets-label">Mark as</span>
+                <div class="bookie-label-group" id="bookie-label-switch" role="group" aria-label="Change bookmaker label">
+                  <button type="button" class="chip bookie-label-good" data-label="good" aria-pressed="false">Good</button>
+                  <button type="button" class="chip bookie-label-prospective" data-label="prospective" aria-pressed="false">Prospective</button>
+                  <button type="button" class="chip bookie-label-gubbed" data-label="gubbed" aria-pressed="false">Gubbed</button>
+                </div>
+                <span class="muted small" id="bookie-label-note"></span>
               </div>
               <div id="bookie-welcome" class="subpanel" hidden>
                 <div class="panel-head">

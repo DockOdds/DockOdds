@@ -224,26 +224,14 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
   }
 
   function updateQuickCategory(row) {
-    const control = $("bookie-promote");
-    if (row.value.category === "prospective") {
-      control.hidden = false;
-      control.textContent = "Move to Good";
-      control.className = "primary small";
-      control.dataset.target = "good";
-    } else if (row.value.category === "good") {
-      control.hidden = false;
-      control.textContent = "Remove from Good";
-      control.className = "small";
-      control.dataset.target = "prospective";
-    } else if (row.value.saved_category === "gubbed") {
-      control.hidden = false;
-      control.textContent = "Move to Prospective";
-      control.className = "small";
-      control.dataset.target = "prospective";
-    } else {
-      control.hidden = true;
-      delete control.dataset.target;
+    const saved = row.value.saved_category ?? row.value.category;
+    for (const btn of $("bookie-label-switch").querySelectorAll("button[data-label]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.label === saved));
+      btn.disabled = false;
     }
+    $("bookie-label-note").textContent = row.value.category === "gubbed" && saved !== "gubbed"
+      ? "Currently blocked via linked bookie (saved as " + (categoryMeta[saved]?.[0] ?? saved) + ")"
+      : "";
   }
 
   function chooseCategory(next) {
@@ -266,18 +254,29 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
   $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));
-  $("bookie-promote").addEventListener("click", () => run($("bookie-promote"), "bookies-status", async () => {
+  $("bookie-label-switch").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-label]");
     const row = book();
-    const target = $("bookie-promote").dataset.target;
-    if (!row || !target) return;
-    await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
-      name: row.value.name, feed: row.value.feed, category: target,
+    const target = btn?.dataset.label;
+    if (!btn || !row || !target) return;
+    const saved = row.value.saved_category ?? row.value.category;
+    if (target === saved) return;
+    const groupButtons = [...$("bookie-label-switch").querySelectorAll("button[data-label]")];
+    run(btn, "bookies-status", async () => {
+      for (const item of groupButtons) item.disabled = true;
+      try {
+        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+          name: row.value.name, feed: row.value.feed, category: target,
+        });
+        await reload({ resetMatcher: true });
+        await load();
+        const [label] = categoryMeta[target] ?? [target];
+        notice("bookies-status", "Marked " + row.value.name + " as " + label + ".", "success");
+      } finally {
+        for (const item of groupButtons) item.disabled = false;
+      }
     });
-    await reload({ resetMatcher: true });
-    await load();
-    const [label] = categoryMeta[target] ?? [target];
-    notice("bookies-status", "Moved " + row.value.name + " to " + label + ".", "success");
-  }));
+  });
   $("bookie-add").addEventListener("click", () => openEditor(""));
   $("bookie-edit").addEventListener("click", () => openEditor(selected));
   $("settings-book").addEventListener("change", showEditor);

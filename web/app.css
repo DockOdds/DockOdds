@@ -497,6 +497,29 @@ main { max-width: 1180px; padding: 1.65rem 1.25rem 3.2rem; margin: auto; }
 }
 .title-with-badge { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
 .bookie-heading h2 { margin-bottom: .15rem; }
+.bookie-label-bar {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex-wrap: wrap;
+  padding: .65rem .85rem;
+  margin-bottom: 1rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+.bookie-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  flex-wrap: wrap;
+}
+button.chip.bookie-label-good:hover { border-color: var(--positive); background: var(--positive-bg); color: var(--positive); }
+button.chip.bookie-label-good[aria-pressed="true"] { border-color: var(--positive); background: var(--positive); color: #fff; }
+button.chip.bookie-label-prospective:hover { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+button.chip.bookie-label-prospective[aria-pressed="true"] { border-color: var(--warn); background: var(--warn); color: #fff; }
+button.chip.bookie-label-gubbed:hover { border-color: var(--negative); background: var(--negative-bg); color: var(--negative); }
+button.chip.bookie-label-gubbed[aria-pressed="true"] { border-color: var(--negative); background: var(--negative); color: #fff; }
 .bookie-editor summary { font-weight: 660; }
 .bookie-editor form { margin-top: .9rem; }
 .inline-form { display: flex; gap: .6rem; align-items: flex-end; width: 100%; }

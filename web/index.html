@@ -25,6 +25,7 @@
         <a href="#matches">Odds Search</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#clubs">Bet clubs</a>
+        <a href="#gmail">Email</a>
         <a href="#history">Bet log</a>
         <a href="#settings">Settings</a>
       </nav>
@@ -611,6 +612,69 @@
         </div>
       </section>
 
+      <section id="gmail" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Email reload offers</h1>
+            <p class="subtitle">Filter inbox emails for singles &amp; accas (no bet builders), extract qualifying conditions + rewards, and add them to To-dos.</p>
+          </div>
+          <a class="inline-link" href="#tasks">Open To-dos</a>
+        </header>
+        <p class="notice" id="gmail-status" role="status"></p>
+        <div class="columns">
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Inbox scanner</h2>
+                <span id="gmail-connection-badge"></span>
+              </div>
+              <p class="muted" id="gmail-account">Configure your email and IMAP App Password in Settings to start scanning.</p>
+              <div class="actions">
+                <button id="gmail-scan" type="button" class="primary">Scan inbox for offers</button>
+                <button id="gmail-open-settings" type="button">Email settings</button>
+              </div>
+              <small id="gmail-last-scan" class="muted"></small>
+            </section>
+
+            <section class="panel">
+              <h2>Reload filters &amp; auto-ingest</h2>
+              <form id="gmail-config-form" method="post">
+                <div class="stack">
+                  <label class="check"><input id="gmail-allow-singles" type="checkbox" checked> Include Singles</label>
+                  <label class="check"><input id="gmail-allow-accas" type="checkbox" checked> Include Accas (2–6 legs)</label>
+                  <label class="check"><input id="gmail-exclude-bet-builders" type="checkbox" checked> Exclude Bet Builders (Bet Builder, Same Game Multi, #YourOdds…)</label>
+                  <label class="check"><input id="gmail-exclude-non-sports" type="checkbox" checked> Exclude Casino, Free Spins &amp; racing-only promos</label>
+                  <label class="check"><input id="gmail-auto-add" type="checkbox"> Automatically add qualifying conditions &amp; rewards to To-dos when scanning</label>
+                  <label class="check"><input id="gmail-delete-after-add" type="checkbox"> Move email to Trash/Bin automatically after adding to To-dos</label>
+                </div>
+                <label>Reload offer keywords (one per line or comma-separated)
+                  <textarea id="gmail-keywords" rows="5" maxlength="2000" required></textarea>
+                </label>
+                <div class="fields">
+                  <label>Lookback window (days) <input id="gmail-lookback-days" type="number" min="1" max="90" step="1" required></label>
+                  <label>Max emails per scan <input id="gmail-max-messages" type="number" min="5" max="100" step="1" required></label>
+                </div>
+                <button class="primary small" type="submit">Save filter rules</button>
+              </form>
+              <p class="notice" id="gmail-config-status" role="status"></p>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Detected reload offers</h2>
+              <span class="count-pill" id="gmail-offer-count" hidden></span>
+            </div>
+            <div class="bookie-tabs" id="gmail-format-filter" role="tablist" aria-label="Filter detected offers by format">
+              <button type="button" role="tab" data-offer-filter="all" aria-pressed="true" aria-selected="true">All</button>
+              <button type="button" role="tab" data-offer-filter="single" aria-pressed="false" aria-selected="false">Singles</button>
+              <button type="button" role="tab" data-offer-filter="accumulator" aria-pressed="false" aria-selected="false">Accas</button>
+            </div>
+            <ul class="rows" id="gmail-offer-list"></ul>
+          </section>
+        </div>
+      </section>
+
       <section id="history" data-page hidden>
         <header class="page-title">
           <div>
@@ -697,6 +761,7 @@
         <div class="bookie-tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
           <button type="button" role="tab" data-settings-tab="matching" aria-pressed="true" aria-selected="true">Matching</button>
           <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
+          <button type="button" role="tab" data-settings-tab="email" aria-pressed="false" aria-selected="false">Email (IMAP)</button>
           <button type="button" role="tab" data-settings-tab="sports" aria-pressed="false" aria-selected="false">Sports</button>
           <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log</button>
           <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
@@ -838,6 +903,46 @@
               </section>
             </div>
           </div>
+        </div>
+
+        <div class="settings-panel-group" data-settings-panel="email" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Email inbox (IMAP)</h2>
+              <span id="imap-badge"></span>
+            </div>
+            <p class="muted small">
+              For Gmail, create a 16-character App Password at
+              <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
+              (requires 2-Step Verification). Scans stay read-only (never marking emails as read); deleting an item moves it to your mailbox Trash/Bin over TLS.
+            </p>
+            <form id="imap-form" method="post">
+              <label>Email address
+                <input id="imap-email" type="email" maxlength="254" autocomplete="username" placeholder="you@gmail.com" required>
+              </label>
+              <label>IMAP App Password
+                <input id="imap-password" type="password" maxlength="256" autocomplete="new-password" placeholder="16-character App Password (leave blank to keep existing)">
+              </label>
+              <div class="fields">
+                <label>IMAP server
+                  <input id="imap-host" maxlength="253" autocapitalize="off" spellcheck="false" value="imap.gmail.com" required>
+                </label>
+                <label>Port (TLS)
+                  <input id="imap-port" type="number" min="1" max="65535" step="1" value="993" required>
+                </label>
+              </div>
+              <label>Mailbox folder
+                <input id="imap-mailbox" maxlength="64" autocapitalize="off" spellcheck="false" value="INBOX" required>
+              </label>
+              <small>Stored privately in your local <code>secrets.sqlite</code> vault — never committed or logged.</small>
+              <div class="actions">
+                <button type="submit" class="primary">Save email settings</button>
+                <button type="button" id="imap-test">Test connection</button>
+                <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
+              </div>
+            </form>
+            <p class="notice" id="imap-status" role="status"></p>
+          </section>
         </div>
 
         <div class="settings-panel-group" data-settings-panel="sports" hidden>

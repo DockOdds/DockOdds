@@ -42,7 +42,7 @@ pub struct Book {
     #[serde(default)]
     pub related_to: Option<String>,
     #[serde(flatten)]
-    details: BTreeMap<String, Value>,
+    pub(crate) details: BTreeMap<String, Value>,
 }
 
 #[derive(Serialize)]

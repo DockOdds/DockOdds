@@ -26,6 +26,7 @@ mod calculator;
 mod clubs;
 mod external_api;
 mod football;
+mod gmail;
 mod ledger;
 mod maintenance;
 mod odds;
@@ -75,6 +76,7 @@ async fn main() -> StartupResult<()> {
         secrets,
         auth,
         external_api: external_api::ExternalApi::default(),
+        gmail: gmail::Gmail::new(),
         refresh: odds::refresh::Refresh::new()?,
         maintenance: maintenance::Maintenance::from_env()?,
     });

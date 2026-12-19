@@ -310,11 +310,14 @@ dependencies = [
  "reqwest",
  "rpassword",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "subtle",
  "tokio",
+ "tokio-rustls",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -19,7 +19,7 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, clubs, external_api, ledger, maintenance, odds,
+    auth::Auth, books, calculator, clubs, external_api, gmail, ledger, maintenance, odds,
     secrets::Secrets, settings, store::Store, tasks,
 };
 
@@ -34,6 +34,7 @@ pub struct App {
     pub secrets: Secrets,
     pub auth: Auth,
     pub external_api: external_api::ExternalApi,
+    pub gmail: gmail::Gmail,
     pub refresh: odds::refresh::Refresh,
     pub maintenance: maintenance::Maintenance,
 }
@@ -94,6 +95,20 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/clubs", get(clubs::list).post(clubs::add))
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
+        .route("/api/gmail", get(gmail::status))
+        .route(
+            "/api/gmail/imap",
+            put(gmail::save_imap).delete(gmail::remove_imap),
+        )
+        .route("/api/gmail/test", post(gmail::test_connection))
+        .route("/api/gmail/config", put(gmail::save_config))
+        .route("/api/gmail/scan", post(gmail::scan))
+        .route("/api/gmail/offers/{id}/add-todo", post(gmail::add_todo))
+        .route(
+            "/api/gmail/offers/{id}/delete-email",
+            post(gmail::delete_email),
+        )
+        .route("/api/gmail/offers/{id}/dismiss", post(gmail::dismiss))
         .route("/api/bets", get(ledger::list).post(ledger::log))
         .route("/api/bets/acca", post(ledger::accas::log))
         .route("/api/ledger", get(ledger::review::report))
@@ -220,6 +235,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new(),
             refresh,
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -1853,6 +1869,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -1986,6 +2003,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -2081,6 +2099,7 @@ mod tests {
             secrets,
             auth,
             external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::new(),
             refresh: odds::refresh::Refresh::new().unwrap(),
             maintenance: maintenance::Maintenance::from_env().unwrap(),
         });
@@ -2146,6 +2165,361 @@ mod tests {
         assert_eq!(replay.status(), StatusCode::FORBIDDEN);
 
         handle.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn gmail_imap_test_scan_and_add_todo_flow() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let moved_uids = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let moved_uids_server = moved_uids.clone();
+        let search_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let search_count_server = search_count.clone();
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = mock_listener.local_addr().unwrap().port();
+        let mock_handle = tokio::spawn(async move {
+            while let Ok((stream, _)) = mock_listener.accept().await {
+                let moved_uids = moved_uids_server.clone();
+                let search_count = search_count_server.clone();
+                tokio::spawn(async move {
+                    let (reader, mut writer) = stream.into_split();
+                    let mut lines = BufReader::new(reader).lines();
+                    let _ = writer.write_all(b"* OK Mock IMAP4rev1 Ready\r\n").await;
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let mut parts = line.splitn(2, ' ');
+                        let tag = parts.next().unwrap_or("A000");
+                        let cmd = parts.next().unwrap_or("");
+                        if cmd.starts_with("LOGIN ") {
+                            assert!(cmd.contains("\"bettor@example.com\""));
+                            assert!(cmd.contains("\"mock-app-password\""));
+                            let _ = writer
+                                .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("EXAMINE ") {
+                            let _ = writer
+                                .write_all(format!("* 3 EXISTS\r\n{tag} OK [READ-ONLY] EXAMINE completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("SELECT ") {
+                            let _ = writer
+                                .write_all(format!("* 3 EXISTS\r\n{tag} OK [READ-WRITE] SELECT completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("LIST ") {
+                            let _ = writer
+                                .write_all(
+                                    format!(
+                                        "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"[Gmail]/Bin\"\r\n{tag} OK LIST completed\r\n"
+                                    )
+                                    .as_bytes(),
+                                )
+                                .await;
+                        } else if let Some(rest) = cmd.strip_prefix("UID MOVE ") {
+                            assert!(rest.contains("\"[Gmail]/Bin\""));
+                            if let Some(uid) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                                moved_uids.lock().unwrap().push(uid);
+                            }
+                            let _ = writer
+                                .write_all(format!("{tag} OK MOVE completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("UID SEARCH ") {
+                            let pass = search_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let uids = if pass == 0 { "101 102 103" } else { "104" };
+                            let _ = writer
+                                .write_all(format!("* SEARCH {uids}\r\n{tag} OK SEARCH completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("UID FETCH 101 ") {
+                            let hdr = b"From: Coral Offers <offers@coral.co.uk>\r\nSubject: =?UTF-8?Q?Weekend_=C2=A35_Free_Bet_Reload_Offer?=\r\n";
+                            let body = b"Exclusive Coral reload offer! Bet \xc2\xa310 on football at min odds 1.5 and get a \xc2\xa35 Free Bet.";
+                            let resp = format!(
+                                "* 1 FETCH (UID 101 INTERNALDATE \"17-Dec-2026 14:30:00 +0000\" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n",
+                                hdr.len()
+                            );
+                            let _ = writer.write_all(resp.as_bytes()).await;
+                            let _ = writer.write_all(hdr).await;
+                            let resp2 = format!(" BODY[TEXT]<0> {{{}}}\r\n", body.len());
+                            let _ = writer.write_all(resp2.as_bytes()).await;
+                            let _ = writer.write_all(body).await;
+                            let _ = writer
+                                .write_all(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("UID FETCH 102 ") {
+                            let hdr = b"From: Grocer <receipts@shop.test>\r\nSubject: Weekly receipt\r\n";
+                            let body = b"Your supermarket receipt is ready to view online.";
+                            let resp = format!(
+                                "* 2 FETCH (UID 102 INTERNALDATE \"17-Dec-2026 12:00:00 +0000\" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n",
+                                hdr.len()
+                            );
+                            let _ = writer.write_all(resp.as_bytes()).await;
+                            let _ = writer.write_all(hdr).await;
+                            let resp2 = format!(" BODY[TEXT]<0> {{{}}}\r\n", body.len());
+                            let _ = writer.write_all(resp2.as_bytes()).await;
+                            let _ = writer.write_all(body).await;
+                            let _ = writer
+                                .write_all(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("UID FETCH 103 ") {
+                            let hdr = b"From: Coral Offers <offers@coral.co.uk>\r\nSubject: Bet Builder Free Bet\r\n";
+                            let body = b"Place a \xc2\xa310 Bet Builder on Sunday football and get a \xc2\xa35 Free Bet.";
+                            let resp = format!(
+                                "* 3 FETCH (UID 103 INTERNALDATE \"17-Dec-2026 13:00:00 +0000\" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n",
+                                hdr.len()
+                            );
+                            let _ = writer.write_all(resp.as_bytes()).await;
+                            let _ = writer.write_all(hdr).await;
+                            let resp2 = format!(" BODY[TEXT]<0> {{{}}}\r\n", body.len());
+                            let _ = writer.write_all(resp2.as_bytes()).await;
+                            let _ = writer.write_all(body).await;
+                            let _ = writer
+                                .write_all(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("UID FETCH 104 ") {
+                            let hdr = b"From: Coral Offers <offers@coral.co.uk>\r\nSubject: Football Acca Reload\r\n";
+                            let body = b"Place \xc2\xa310 on a 4-fold football acca at min odds 1.2 per leg and combined odds 3.0 to get a \xc2\xa35 Free Bet.";
+                            let resp = format!(
+                                "* 4 FETCH (UID 104 INTERNALDATE \"17-Dec-2026 15:00:00 +0000\" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n",
+                                hdr.len()
+                            );
+                            let _ = writer.write_all(resp.as_bytes()).await;
+                            let _ = writer.write_all(hdr).await;
+                            let resp2 = format!(" BODY[TEXT]<0> {{{}}}\r\n", body.len());
+                            let _ = writer.write_all(resp2.as_bytes()).await;
+                            let _ = writer.write_all(body).await;
+                            let _ = writer
+                                .write_all(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes())
+                                .await;
+                        } else if cmd.starts_with("LOGOUT") {
+                            let _ = writer
+                                .write_all(format!("* BYE\r\n{tag} OK LOGOUT completed\r\n").as_bytes())
+                                .await;
+                            break;
+                        } else {
+                            let _ = writer
+                                .write_all(format!("{tag} BAD unknown\r\n").as_bytes())
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("dockodds-imap-test-{}", store::id()));
+        let password = "imap-flow-test-password-123";
+        let store = Store::new(&dir).unwrap();
+        let secrets = Secrets::open(&dir).unwrap();
+        secrets
+            .save("app-password", Some(&hash_password(password).unwrap()))
+            .unwrap();
+        let auth = Auth::new(&secrets, &dir.join("local-settings"), false, false).unwrap();
+        let app = Arc::new(App {
+            store,
+            secrets,
+            auth,
+            external_api: external_api::ExternalApi::default(),
+            gmail: gmail::Gmail::plaintext_for_tests(),
+            refresh: odds::refresh::Refresh::new().unwrap(),
+            maintenance: maintenance::Maintenance::from_env().unwrap(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, routes(app)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &base, password).await;
+
+        let add_book = client
+            .post(format!("{base}/api/books"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        let save_imap = client
+            .put(format!("{base}/api/gmail/imap"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "email": "bettor@example.com",
+                "password": "mock-app-password",
+                "host": "127.0.0.1",
+                "port": mock_port,
+                "mailbox": "INBOX"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_imap.status(), StatusCode::NO_CONTENT);
+
+        let status: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["configured"], true);
+        assert_eq!(status["has_password"], true);
+        assert_eq!(status["email"], "bettor@example.com");
+        assert_eq!(status["host"], "127.0.0.1");
+        assert_eq!(status["port"], mock_port);
+        assert!(!status.to_string().contains("mock-app-password"));
+
+        let tested: Value = client
+            .post(format!("{base}/api/gmail/test"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tested["ok"], true);
+
+        let scanned: Value = client
+            .post(format!("{base}/api/gmail/scan"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(scanned["scanned"], 3);
+        assert_eq!(scanned["matched"], 1);
+        assert_eq!(scanned["new_offers"], 1);
+        assert_eq!(scanned["skipped_bet_builder"], 1);
+        let offer = &scanned["offers"][0];
+        assert_eq!(offer["message_id"], "imap-101");
+        assert_eq!(offer["subject"], "Weekend £5 Free Bet Reload Offer");
+        assert_eq!(offer["detected_book"], "coral");
+        assert_eq!(offer["qualifying_stake"], 10.0);
+        assert_eq!(offer["free_stake"], 5.0);
+        assert_eq!(offer["min_odds"], 1.5);
+
+        let add_todo = client
+            .post(format!("{base}/api/gmail/offers/imap-101/add-todo"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "delete_email": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_todo.status(), StatusCode::CREATED);
+        let add_body: Value = add_todo.json().await.unwrap();
+        assert_eq!(add_body["added"], 2);
+        assert_eq!(add_body["email_deleted"], true);
+        assert_eq!(add_body["deleted_destination"], "[Gmail]/Bin");
+        assert_eq!(*moved_uids.lock().unwrap(), vec![101]);
+
+        // Enable auto-ingest + delete-after-add and scan an incoming 4-fold Football Acca reload.
+        let save_cfg = client
+            .put(format!("{base}/api/gmail/config"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "keywords": ["free bet", "reload", "acca"],
+                "lookback_days": 7,
+                "max_messages": 50,
+                "filters": {
+                    "allow_singles": true,
+                    "allow_accas": true,
+                    "exclude_bet_builders": true,
+                    "exclude_non_sports": true
+                },
+                "auto_add_todos": true,
+                "delete_after_add": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_cfg.status(), StatusCode::OK);
+
+        let auto_scan: Value = client
+            .post(format!("{base}/api/gmail/scan"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(auto_scan["auto_added_offers"], 1);
+        assert_eq!(auto_scan["auto_added_tasks"], 2);
+        assert_eq!(auto_scan["deleted_emails"], 1);
+        assert_eq!(*moved_uids.lock().unwrap(), vec![101, 104]);
+
+        let tasks: Value = client
+            .get(format!("{base}/api/tasks"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rows = tasks.as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        let acca_qual = rows
+            .iter()
+            .find(|r| r["value"]["format"] == "accumulator")
+            .expect("expected auto-ingested accumulator qualifying task");
+        assert_eq!(acca_qual["value"]["mode"], "qualifying");
+        assert_eq!(acca_qual["value"]["stake"], 10.0);
+        assert_eq!(acca_qual["value"]["acca"]["legs"], 4);
+        assert_eq!(acca_qual["value"]["acca"]["min_leg"], 1.2);
+        assert_eq!(acca_qual["value"]["acca"]["min_combined"], 3.0);
+        assert_eq!(acca_qual["value"]["mixed_formats"], true);
+
+        let direct_delete: Value = client
+            .post(format!("{base}/api/gmail/offers/imap-102/delete-email"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(direct_delete["deleted"], true);
+        assert_eq!(direct_delete["destination"], "[Gmail]/Bin");
+        assert_eq!(*moved_uids.lock().unwrap(), vec![101, 104, 102]);
+
+        let remove = client
+            .delete(format!("{base}/api/gmail/imap"))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remove.status(), StatusCode::NO_CONTENT);
+
+        let cleared: Value = client
+            .get(format!("{base}/api/gmail"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cleared["configured"], false);
+        assert_eq!(cleared["has_password"], false);
+        assert!(cleared["email"].is_null());
+
+        handle.abort();
+        mock_handle.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

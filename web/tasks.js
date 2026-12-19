@@ -1,7 +1,7 @@
 import { accaRules } from "./accas.js";
 import {
   $, api, badge, bookName, button, dueBadge, element, goodBookOptions, modeName, money,
-  notice, number, options, run, setCountBadge, submit,
+  newRequestId, notice, number, options, run, setCountBadge, submit,
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
@@ -24,23 +24,42 @@ export function setupTasks({ open, reload }) {
     syncStakePresets("task-free-stake", "task-free-presets");
   });
 
+  let pendingWelcome = null;
+
   submit("task-form", "task-status", async () => {
-    const payload = taskBatchInput();
+    const payload = taskBatchInput(pendingWelcome?.offerGroup ?? null);
     const total = payload.qualifying_count + payload.free_count;
     if (total === 0) {
       throw new Error("Choose at least 1 qualifying bet or free bet.");
     }
     const created = await api("/api/tasks/batch", "POST", payload);
+    const completedWelcome = pendingWelcome;
+    pendingWelcome = null;
+    if (completedWelcome && payload.book === completedWelcome.bookId && completedWelcome.offer) {
+      try {
+        await api("/api/books/" + encodeURIComponent(completedWelcome.bookId) + "/welcome-offer", "PUT", {
+          ...completedWelcome.offer,
+          completed: true,
+        });
+      } catch {
+        // Non-fatal: to-dos were already created and grouped.
+      }
+    }
     $("task-form").reset();
     syncBetGroups();
     await reload();
     const count = created?.length ?? total;
-    notice("task-status", count === 1 ? "To-do added." : "Added " + count + " to-dos.", "success");
+    notice("task-status", count === 1 ? "To-do added." : "Added " + count + " grouped to-dos.", "success");
   });
+
+  function renderTaskList(workspace) {
+    const items = buildTaskListItems(workspace, open, reload);
+    $("task-list").replaceChildren(...(items.length ? items : [element("li", "No open to-dos. Add an offer on the right to start.", "empty-row")]));
+  }
 
   syncBetGroups();
 
-  return workspace => {
+  function render(workspace) {
     const book = $("task-book").value;
     const league = $("task-league").value;
     const bookies = goodBookOptions(workspace.books);
@@ -48,12 +67,113 @@ export function setupTasks({ open, reload }) {
     options("task-league", workspace.settings.leagues, "Any league", league);
     setCountBadge("task-count", workspace.tasks.length);
     setCountBadge("nav-tasks-count", workspace.tasks.length);
-    const rows = workspace.tasks.map(row => taskRow(row, workspace, open, reload));
-    $("task-list").replaceChildren(...(rows.length ? rows : [element("li", "No open to-dos. Add an offer on the right to start.", "empty-row")]));
-  };
+    renderTaskList(workspace);
+  }
+
+  function prefillWelcomeOffer({ bookId, bookLabel, offer }) {
+    $("task-form").reset();
+    const bookSelect = $("task-book");
+    if (bookId && ![...bookSelect.options].some(opt => opt.value === bookId)) {
+      bookSelect.append(new Option(bookLabel || bookId, bookId));
+    }
+    bookSelect.value = bookId || "";
+    $("task-title").value = [bookLabel, offer?.title].filter(Boolean).join(" — ");
+    const qualCount = Math.min(10, Math.max(0, Number(offer?.qualifying_count) || 0));
+    const freeCount = Math.min(10, Math.max(0, Number(offer?.free_count) || 0));
+    $("task-qual-count").value = String(qualCount);
+    $("task-qual-stake").value = offer?.qualifying_stake != null ? String(offer.qualifying_stake) : "";
+    $("task-qual-format").value = "single";
+    $("task-free-count").value = String(freeCount);
+    $("task-free-stake").value = offer?.free_stake != null ? String(offer.free_stake) : "";
+    $("task-free-format").value = "single";
+    $("task-returned").checked = Boolean(offer?.stake_returned);
+    $("min-back").value = offer?.qualifying_min_odds != null ? String(offer.qualifying_min_odds) : "";
+    $("max-back").value = "";
+    $("max-liability").value = "";
+    $("min-liquidity").value = "";
+    const reqDetails = $("task-form").querySelector("details");
+    if (reqDetails) reqDetails.open = offer?.qualifying_min_odds != null;
+    $("task-note").value = offer?.terms ?? "";
+    pendingWelcome = {
+      bookId,
+      offer,
+      offerGroup: "welcome-" + bookId + "-" + newRequestId().slice(0, 8),
+    };
+    syncBetGroups();
+    notice(
+      "task-status",
+      "Loaded " + (bookLabel || "welcome") + " offer — review or adjust the bets and click Add to group them together.",
+      "info",
+    );
+    $("task-form").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("task-title").focus();
+  }
+
+  return { render, prefillWelcomeOffer };
 }
 
-function taskRow(row, workspace, open, reload) {
+function buildTaskListItems(workspace, open, reload) {
+  const entries = [];
+  const groups = new Map();
+  for (const row of workspace.tasks) {
+    const groupId = row.value.offer_group;
+    if (groupId) {
+      let bucket = groups.get(groupId);
+      if (!bucket) {
+        bucket = { kind: "group", id: groupId, rows: [] };
+        groups.set(groupId, bucket);
+        entries.push(bucket);
+      }
+      bucket.rows.push(row);
+    } else {
+      entries.push({ kind: "single", row });
+    }
+  }
+
+  const output = [];
+  for (const entry of entries) {
+    if (entry.kind === "single" || entry.rows.length < 2) {
+      const row = entry.kind === "single" ? entry.row : entry.rows[0];
+      output.push(taskRow(row, workspace, open, reload, false));
+      continue;
+    }
+    output.push(taskGroupCard(entry.rows, workspace, open, reload));
+  }
+  return output;
+}
+
+function taskGroupCard(rows, workspace, open, reload) {
+  const ordered = [...rows].sort((a, b) => {
+    const rank = mode => (mode === "qualifying" ? 0 : mode === "freebet" ? 1 : 2);
+    return rank(a.value.mode) - rank(b.value.mode);
+  });
+  const first = ordered[0].value;
+  const qualCount = ordered.filter(r => r.value.mode === "qualifying").length;
+  const freeCount = ordered.filter(r => r.value.mode === "freebet").length;
+  const parts = [];
+  if (first.book) parts.push(bookName(workspace, first.book));
+  if (qualCount > 0) parts.push(qualCount + " qualifying");
+  if (freeCount > 0) parts.push(freeCount + (freeCount === 1 ? " free bet" : " free bets"));
+
+  const head = element("div", null, "task-group-head");
+  const titleBox = element("div");
+  titleBox.append(
+    element("strong", first.offer_label || first.title),
+    element("span", parts.join(" · "), "muted small"),
+  );
+  const headBadges = element("div", null, "badge-row");
+  headBadges.append(badge("Grouped offer", "good"));
+  head.append(titleBox, headBadges);
+
+  const subList = element("ul", null, "task-group-items");
+  subList.replaceChildren(...ordered.map(row => taskRow(row, workspace, open, reload, true)));
+
+  const card = element("li", null, "task-group");
+  card.append(head, subList);
+  return card;
+}
+
+function taskRow(row, workspace, open, reload, inGroup = false) {
   const task = row.value;
   const acca = task.format === "accumulator";
   const openable = (task.format === "single" || acca) && task.mode !== "manual";
@@ -73,7 +193,7 @@ function taskRow(row, workspace, open, reload) {
   if (task.mode === "freebet" && task.plan.free_stake_returned) {
     badges.append(badge("Stake returned", "accent"));
   }
-  if (task.offer_group) {
+  if (task.offer_group && !inGroup) {
     badges.append(badge("Linked offer", "good"));
   }
   const dueInfo = dueBadge(due);
@@ -178,7 +298,7 @@ function syncBetGroups() {
   $("task-submit").textContent = label;
 }
 
-function taskBatchInput() {
+function taskBatchInput(offerGroup = null) {
   const qualifying_count = Number($("task-qual-count").value) || 0;
   const free_count = Number($("task-free-count").value) || 0;
   return {
@@ -191,6 +311,7 @@ function taskBatchInput() {
     free_count,
     free_stake: free_count > 0 ? number("task-free-stake") : null,
     free_acca: $("task-free-acca-filters").disabled ? null : accaRules("task-free-"),
+    offer_group: offerGroup,
     plan: {
       league: $("task-league").value || null,
       due: $("task-due").value || null,

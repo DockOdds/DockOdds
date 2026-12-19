@@ -9,7 +9,7 @@ const categoryMeta = {
   prospective: ["Prospective", "warn"],
 };
 
-export function setupBookies({ reload, switchExchange, openMatcher }) {
+export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeOffer }) {
   let workspace;
   let coverage;
   let directory = [];
@@ -239,9 +239,30 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
       btn.setAttribute("aria-pressed", String(btn.dataset.label === saved));
       btn.disabled = false;
     }
+    const hasWelcome = Boolean(row.value.welcome_offer) && row.value.category !== "gubbed";
+    $("bookie-dialog-welcome").hidden = !hasWelcome;
     $("bookie-dialog-matcher").hidden = row.value.category !== "good";
     notice("bookie-dialog-status");
     if (!dialog.open) dialog.showModal();
+  }
+
+  async function launchWelcomeOffer(row, statusId, trigger) {
+    if (!row?.value.welcome_offer) return;
+    await run(trigger, statusId, async () => {
+      if (row.value.saved_category === "prospective") {
+        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+          name: row.value.name, feed: row.value.feed, category: "good",
+        });
+        await reload({ resetMatcher: true });
+        await load();
+      }
+      if ($("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+      openWelcomeOffer?.({
+        bookId: row.id,
+        bookLabel: row.value.name,
+        offer: row.value.welcome_offer,
+      });
+    });
   }
 
   function changeBookCategory(row, target, statusId, controls, closeDialog = false) {
@@ -316,6 +337,10 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
   });
   $("bookie-dialog-close").addEventListener("click", () => $("bookie-status-dialog").close());
   $("bookie-dialog-x").addEventListener("click", () => $("bookie-status-dialog").close());
+  $("bookie-dialog-welcome").addEventListener("click", () => {
+    const row = book();
+    if (row) launchWelcomeOffer(row, "bookie-dialog-status", $("bookie-dialog-welcome"));
+  });
   $("bookie-dialog-matcher").addEventListener("click", () => {
     $("bookie-status-dialog").close();
     openMatcher(selected, league());
@@ -355,26 +380,17 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
       details.push("Reward: " + (offer.free_count > 1 ? offer.free_count + " × " : "") + money(offer.free_stake) + " free bet");
     }
     $("bookie-welcome-terms").textContent = [details.join(" · "), offer.terms].filter(Boolean).join(" — ");
-    const hasBets = (offer.qualifying_count || 0) + (offer.free_count || 0) > 0;
-    $("bookie-welcome-start").hidden = !hasBets;
+    $("bookie-welcome-start").hidden = false;
     $("bookie-welcome-start").textContent = offer.completed
-      ? "Add welcome offer again"
-      : "Start welcome offer (Add to To-dos)";
+      ? "Load welcome offer again"
+      : "Load into Add a to-do";
     notice("bookie-welcome-status");
   }
 
-  $("bookie-welcome-start").addEventListener("click", () => run($("bookie-welcome-start"), "bookie-welcome-status", async () => {
+  $("bookie-welcome-start").addEventListener("click", () => {
     const row = book();
-    if (!row) return;
-    const res = await api("/api/books/" + encodeURIComponent(row.id) + "/welcome-offer/start", "POST");
-    await reload({ resetMatcher: true });
-    await load();
-    notice(
-      "bookie-welcome-status",
-      "Added " + res.added + " linked welcome bet(s) to To-dos and moved " + row.value.name + " to Good.",
-      "success",
-    );
-  }));
+    if (row) launchWelcomeOffer(row, "bookie-welcome-status", $("bookie-welcome-start"));
+  });
 
   function showAccountPanel(row) {
     const summaryParts = [];

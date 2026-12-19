@@ -375,7 +375,7 @@ pub async fn add_batch(
 
     let offer_group = match normalise_offer_group(input.offer_group.as_deref())? {
         Some(custom) => Some(custom),
-        None if input.qualifying_count > 0 && input.free_count > 0 => Some(store::id()),
+        None if total > 1 => Some(store::id()),
         None => None,
     };
     let offer_label = offer_group.as_ref().map(|_| title.to_owned());

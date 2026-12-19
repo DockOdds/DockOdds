@@ -347,6 +347,32 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
   { "balance": 64.50, "free_bet_balance": 10.0, "note": "After settlement" }
   ```
 
+### Daily Spinners & Daily Offers (`/api/v1/daily-offers`)
+- **`GET /api/v1/daily-offers`** — lists all configured daily spinners, free-to-play games, and daily offers for active (non-gubbed) bookmakers with today's UK completion status (`date`, `total`, `done_today`, `remaining_today`, `items`). Pass `?pending_only=true` to return only offers still left to action today.
+- **`PUT /api/v1/bookmakers/{id}/daily-offer`** — configures or updates a bookmaker's daily spinner/offer (accepts bookmaker ID or display name):
+  ```json
+  {
+    "enabled": true,
+    "title": "Rewards Grabber",
+    "kind": "spinner",
+    "url": "https://promo.coral.co.uk/en/promo/p/rewards-grabber",
+    "notes": "Free daily claw machine — resets midnight UK"
+  }
+  ```
+  Valid `kind` values: `"spinner"`, `"free_game"`, `"daily_offer"`, `"price_boost"`.
+- **`DELETE /api/v1/bookmakers/{id}/daily-offer`** — removes a bookmaker's daily offer config (`204 No Content`).
+- **`POST /api/v1/daily-offers/{id}/done`** — marks today's UK daily offer as completed (`{ "outcome": "done" | "won_free_bet" | "added_offer" | "skipped", "note": "..." }`).
+- **`DELETE /api/v1/daily-offers/{id}/done`** — clears today's completion mark (`204 No Content`).
+- **`POST /api/v1/daily-offers/{id}/bets`** — atomically adds grouped qualifying and/or free-bet To-dos (validated against your True EV model) AND marks today's daily offer as done:
+  ```json
+  {
+    "qualifying_count": 0,
+    "free_count": 1,
+    "free_stake": 5.0,
+    "note": "Won £5 free bet on daily spinner"
+  }
+  ```
+
 ### Bet Logging (`/api/v1/bets`)
 - **`GET /api/v1/bets`** — lists up to 100 recent unarchived bets.
 - **`POST /api/v1/bets`** — logs a matched bet and atomically completes any linked `task_id` To-do inside one SQLite transaction (defaults `exchange` and `commission` to your workspace Settings when omitted; supports `Idempotency-Key` header for safe retries):

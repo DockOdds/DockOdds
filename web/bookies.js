@@ -164,6 +164,7 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     $("bookie-open-matcher").hidden = row.value.category !== "good";
     updateQuickCategory(row);
     showWelcomeOffer(row);
+    showDailyOffer(row);
     showAccountPanel(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
@@ -391,6 +392,42 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     const row = book();
     if (row) launchWelcomeOffer(row, "bookie-welcome-status", $("bookie-welcome-start"));
   });
+
+  function showDailyOffer(row) {
+    const offer = row.value.daily_offer;
+    $("bookie-daily-summary").textContent = offer
+      ? "· " + offer.title + (offer.enabled ? "" : " (paused)")
+      : "";
+    $("book-daily-enabled").checked = offer ? Boolean(offer.enabled) : true;
+    $("book-daily-title").value = offer?.title ?? "";
+    $("book-daily-kind").value = offer?.kind ?? "spinner";
+    $("book-daily-url").value = offer?.url ?? "";
+    $("book-daily-notes").value = offer?.notes ?? "";
+    $("book-daily-remove").hidden = !offer;
+    notice("book-daily-status");
+  }
+
+  submit("book-daily-form", "book-daily-status", async () => {
+    const row = book();
+    if (!row) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "PUT", {
+      enabled: $("book-daily-enabled").checked,
+      title: $("book-daily-title").value,
+      kind: $("book-daily-kind").value,
+      url: $("book-daily-url").value,
+      notes: $("book-daily-notes").value,
+    });
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily spinner / offer saved.", "success");
+  });
+
+  $("book-daily-remove").addEventListener("click", () => run($("book-daily-remove"), "book-daily-status", async () => {
+    const row = book();
+    if (!row || !window.confirm("Remove this bookmaker's daily offer?")) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "DELETE");
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily offer removed.", "success");
+  }));
 
   function showAccountPanel(row) {
     const summaryParts = [];

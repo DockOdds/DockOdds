@@ -427,7 +427,8 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         },
         "email_scanner": {
             "enabled": crate::gmail::is_enabled(&app, &db)?,
-        }
+        },
+        "daily_offers": crate::daily_offers::summary(&db)?
     })))
 }
 

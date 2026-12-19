@@ -19,8 +19,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, calculators, clubs, ev, external_api, gmail, ledger,
-    maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
+    auth::Auth, books, calculator, calculators, clubs, daily_offers, ev, external_api, gmail,
+    ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -97,6 +97,16 @@ pub fn routes(app: Shared) -> Router {
             "/api/books/{id}/welcome-offer/start",
             post(books::start_welcome_offer),
         )
+        .route(
+            "/api/books/{id}/daily-offer",
+            put(daily_offers::put_book_daily_offer).delete(daily_offers::delete_book_daily_offer),
+        )
+        .route("/api/daily-offers", get(daily_offers::list))
+        .route(
+            "/api/daily-offers/{id}/done",
+            post(daily_offers::mark_done).delete(daily_offers::undo_done),
+        )
+        .route("/api/daily-offers/{id}/bets", post(daily_offers::add_bets))
         .route("/api/calculate", post(calculator::run))
         .route("/api/calculators", post(calculators::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
@@ -194,6 +204,16 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/bookmakers/{id}/balance",
             get(external_api::get_book_balance).put(external_api::set_book_balance),
         )
+        .route(
+            "/api/v1/bookmakers/{id}/daily-offer",
+            put(daily_offers::put_book_daily_offer).delete(daily_offers::delete_book_daily_offer),
+        )
+        .route("/api/v1/daily-offers", get(daily_offers::list))
+        .route(
+            "/api/v1/daily-offers/{id}/done",
+            post(daily_offers::mark_done).delete(daily_offers::undo_done),
+        )
+        .route("/api/v1/daily-offers/{id}/bets", post(daily_offers::add_bets))
         .route(
             "/api/v1/bets",
             get(external_api::list_bets).post(external_api::log_bet),
@@ -3396,5 +3416,145 @@ mod tests {
             acca_rows[0]["money_back"]["legs_plan"].as_array().unwrap().len(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn daily_offers_config_cards_done_and_v1_api_flow() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let _ = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        let _ = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        let token_res: Value = client
+            .post(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let bearer = format!("Bearer {}", token_res["token"].as_str().unwrap());
+
+        // Initially 0 daily offers configured -> Daily Offers tab stays hidden.
+        let initial_settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial_settings["daily_offers"]["configured_count"], 0);
+
+        // Configure a daily spinner via /api/v1/bookmakers/{id}/daily-offer (accepts name or ID).
+        let put_res = client
+            .put(format!("{}/api/v1/bookmakers/Coral/daily-offer", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "enabled": true,
+                "title": "Rewards Grabber",
+                "kind": "spinner",
+                "url": "https://promo.coral.co.uk/en/promo/p/rewards-grabber",
+                "notes": "Free daily claw machine"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_res.status(), StatusCode::OK);
+
+        let board: Value = client
+            .get(format!("{}/api/v1/daily-offers?pending_only=true", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["total"], 1);
+        assert_eq!(board["remaining_today"], 1);
+        assert_eq!(board["items"][0]["book"], "coral");
+        assert_eq!(board["items"][0]["offer"]["title"], "Rewards Grabber");
+
+        // Mark done, then undo, then add a won £5 free bet + £10 qualifier atomically.
+        let done_res = client
+            .post(format!("{}/api/v1/daily-offers/coral/done", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({ "outcome": "done", "note": "No prize today" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(done_res.status(), StatusCode::OK);
+
+        let pending_after_done: Value = client
+            .get(format!("{}/api/v1/daily-offers?pending_only=true", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(pending_after_done["remaining_today"], 0);
+        assert_eq!(pending_after_done["items"].as_array().unwrap().len(), 0);
+
+        let undo_res = client
+            .delete(format!("{}/api/v1/daily-offers/coral/done", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(undo_res.status(), StatusCode::NO_CONTENT);
+
+        let bets_res: Value = client
+            .post(format!("{}/api/v1/daily-offers/coral/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "qualifying_count": 1,
+                "qualifying_stake": 10.0,
+                "free_count": 1,
+                "free_stake": 5.0,
+                "note": "Daily bet & get"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bets_res["added"], 2);
+        assert_eq!(bets_res["completion"]["outcome"], "added_offer");
+
+        let todos: Value = client
+            .get(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(todos["count"], 2);
+        assert_eq!(todos["todos"][0]["offer_group"], bets_res["offer_group"]);
+        assert_eq!(todos["todos"][1]["offer_group"], bets_res["offer_group"]);
     }
 }

@@ -25,6 +25,7 @@
         <a href="#matches">Odds Search</a>
         <a href="#calculators">Calculators</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
+        <a href="#daily" id="nav-daily" hidden>Daily offers <span class="nav-badge" id="nav-daily-count" hidden></span></a>
         <a href="#clubs">Bet clubs</a>
         <a href="#gmail" id="nav-gmail" hidden>Email</a>
         <a href="#history">Bet log</a>
@@ -248,6 +249,30 @@
                   <p class="notice" id="bookie-link-status" role="status"></p>
                 </div>
               </div>
+              <details class="subpanel" id="bookie-daily-panel">
+                <summary>Daily spinner &amp; offers <span id="bookie-daily-summary" class="muted small"></span></summary>
+                <form id="book-daily-form" method="post">
+                  <label class="check"><input id="book-daily-enabled" type="checkbox" checked> Include in Daily offers page</label>
+                  <div class="fields">
+                    <label>Offer / spinner name <input id="book-daily-title" maxlength="120" placeholder="e.g. Wonder Wheel or Rewards Grabber" required></label>
+                    <label>Category
+                      <select id="book-daily-kind">
+                        <option value="spinner">Daily spinner</option>
+                        <option value="free_game">Free-to-play game</option>
+                        <option value="daily_offer">Daily offer</option>
+                        <option value="price_boost">Price boost</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label>Direct promo URL <input id="book-daily-url" type="url" maxlength="512" placeholder="Optional — https://..."></label>
+                  <label>Notes <input id="book-daily-notes" maxlength="1000" placeholder="e.g. Free daily spin — resets midnight UK"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Save daily offer</button>
+                    <button class="small danger-ghost" type="button" id="book-daily-remove" hidden>Remove</button>
+                  </div>
+                </form>
+                <p class="notice" id="book-daily-status" role="status"></p>
+              </details>
               <details class="subpanel" id="bookie-account-panel">
                 <summary>Account balance <span id="bookie-account-summary" class="muted small"></span></summary>
                 <form id="book-balance-form" method="post">
@@ -796,6 +821,34 @@
             <p class="notice" id="task-status" role="status"></p>
           </section>
         </div>
+      </section>
+
+      <section id="daily" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Daily offers</h1>
+            <p class="subtitle" id="daily-summary">Daily spinners, free-to-play games, and recurring offers across your active bookmakers.</p>
+          </div>
+          <div class="actions">
+            <span class="count-pill" id="daily-remaining-count" hidden></span>
+            <a class="inline-link" href="#tasks">Open To-dos</a>
+          </div>
+        </header>
+        <div class="daily-toolbar">
+          <div class="bookie-tabs" id="daily-status-filter" role="group" aria-label="Filter daily offers by status">
+            <button type="button" data-daily-status="pending" aria-pressed="true">To do today</button>
+            <button type="button" data-daily-status="all" aria-pressed="false">All</button>
+            <button type="button" data-daily-status="done" aria-pressed="false">Done today</button>
+          </div>
+          <div class="bookie-tabs" id="daily-kind-filter" role="group" aria-label="Filter daily offers by type">
+            <button type="button" data-daily-kind="all" aria-pressed="true">All types</button>
+            <button type="button" data-daily-kind="spinner" aria-pressed="false">Spinners</button>
+            <button type="button" data-daily-kind="free_game" aria-pressed="false">Free games</button>
+            <button type="button" data-daily-kind="daily_offer" aria-pressed="false">Daily offers</button>
+          </div>
+        </div>
+        <p class="notice" id="daily-status" role="status"></p>
+        <div class="daily-grid" id="daily-grid"></div>
       </section>
 
       <section id="clubs" data-page hidden>
@@ -1489,6 +1542,61 @@
       <button type="button" class="primary small" id="bookie-dialog-matcher" hidden>Open matcher</button>
       <button type="button" class="small" id="bookie-dialog-close">View details</button>
     </div>
+  </dialog>
+
+  <dialog id="daily-bet-dialog" class="bookie-status-dialog" aria-labelledby="daily-bet-heading">
+    <div class="panel-head">
+      <h2 id="daily-bet-heading">Add daily offer bets</h2>
+      <button type="button" class="small" id="daily-bet-x" aria-label="Close">✕</button>
+    </div>
+    <form id="daily-bet-form" method="post">
+      <label>Title <input id="daily-bet-title" maxlength="200" placeholder="e.g. Coral — Rewards Grabber" required></label>
+      <div class="fields">
+        <label>Free bets
+          <select id="daily-bet-free-count">
+            <option value="0">0</option>
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label>Free bet stake (£) <input id="daily-bet-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
+      </div>
+      <div class="presets" id="daily-bet-free-presets" role="group" aria-label="Quick free bet stakes">
+        <span class="presets-label">Quick free bet</span>
+        <button type="button" class="chip" data-stake="1">£1</button>
+        <button type="button" class="chip" data-stake="2">£2</button>
+        <button type="button" class="chip" data-stake="5">£5</button>
+        <button type="button" class="chip" data-stake="10">£10</button>
+      </div>
+      <label class="check" id="daily-bet-returned-label"><input id="daily-bet-returned" type="checkbox"> Free bet stake returned</label>
+      <div class="fields">
+        <label>Qualifying bets
+          <select id="daily-bet-qual-count">
+            <option value="0" selected>0</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label>Qualifying stake (£) <input id="daily-bet-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="Optional"></label>
+      </div>
+      <div class="fields">
+        <label>Min back odds <input id="daily-bet-min-odds" type="number" min="1.01" max="10000" step="any" placeholder="Optional"></label>
+        <label>Note <input id="daily-bet-note" maxlength="500" placeholder="Optional note"></label>
+      </div>
+      <label class="check"><input id="daily-bet-mark-done" type="checkbox" checked> Mark today's daily offer as done</label>
+      <div class="actions">
+        <button type="button" class="small" id="daily-bet-open-full">Open in Add a to-do</button>
+        <button type="button" id="daily-bet-cancel">Cancel</button>
+        <button type="submit" class="primary">Add to To-dos</button>
+      </div>
+    </form>
+    <p class="notice" id="daily-bet-status" role="status"></p>
   </dialog>
 
   <dialog id="refresh-dialog" aria-labelledby="refresh-title">

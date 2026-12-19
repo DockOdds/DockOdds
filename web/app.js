@@ -1,15 +1,16 @@
 import { setupBookies } from "./bookies.js";
 import { setupCalculators } from "./calculators.js";
 import { setupClubs } from "./clubs.js";
+import { setupDailyOffers } from "./daily.js";
 import { setupGmail } from "./gmail.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, badge, dateTime, element, notice, providerName, run, setCurrency, submit } from "./ui.js";
+import { $, api, badge, dateTime, element, notice, providerName, run, setCountBadge, setCurrency, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "calculators", "tasks", "clubs", "gmail", "history", "settings"];
+const pages = ["summaries", "bookies", "matches", "calculators", "tasks", "daily", "clubs", "gmail", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
@@ -319,6 +320,13 @@ const bookies = setupBookies({
     tasksView.prefillWelcomeOffer(payload);
   },
 });
+const dailyView = setupDailyOffers({
+  reload,
+  openAddTodo: payload => {
+    location.hash = "tasks";
+    tasksView.prefillWelcomeOffer(payload);
+  },
+});
 const renderClubs = setupClubs({
   reload,
   openTasks: () => {
@@ -354,6 +362,9 @@ async function reload({ resetMatcher = false } = {}) {
   applyTheme(settings.theme);
   renderApiUsage(settings);
   $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
+  const dailySummary = settings.daily_offers ?? { configured_count: 0, remaining_today: 0 };
+  $("nav-daily").hidden = !(dailySummary.configured_count > 0);
+  setCountBadge("nav-daily-count", dailySummary.remaining_today ?? 0);
   bookies.configure(workspace);
   tasksView.render(workspace);
   renderClubs(workspace);
@@ -458,9 +469,11 @@ async function showPage() {
   if (!$("workspace").hidden) {
     const requested = location.hash.slice(1).split("?")[0];
     const emailEnabled = Boolean(workspace?.settings?.email_scanner?.enabled);
-    const page = pages.includes(requested) && (requested !== "gmail" || emailEnabled)
-      ? requested
-      : "summaries";
+    const dailyEnabled = (workspace?.settings?.daily_offers?.configured_count ?? 0) > 0;
+    const allowed = pages.includes(requested)
+      && (requested !== "gmail" || emailEnabled)
+      && (requested !== "daily" || dailyEnabled);
+    const page = allowed ? requested : "summaries";
     for (const id of pages) {
       $(id).hidden = id !== page;
       const link = $("nav").querySelector("a[href='#" + id + "']");
@@ -469,6 +482,7 @@ async function showPage() {
     }
     if (page === "bookies") await bookies.load();
     if (page === "calculators") calculatorsView.computeNow();
+    if (page === "daily") await dailyView.load();
     if (page === "gmail") await gmailView.load();
     if (page === "history") await renderHistory();
     if (page === "summaries") await renderSummaries();

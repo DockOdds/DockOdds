@@ -81,18 +81,18 @@ export function dueBadge(isoDate) {
 }
 
 function fallbackCopyText(text) {
+  let intercepted = false;
+  const onCopy = event => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+    intercepted = true;
+  };
   const area = document.createElement("textarea");
+  area.className = "copy-buffer";
   area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.top = "0";
-  area.style.left = "0";
-  area.style.width = "1px";
-  area.style.height = "1px";
-  area.style.padding = "0";
-  area.style.border = "0";
-  area.style.opacity = "0";
-  area.style.fontSize = "16px";
+  area.setAttribute("aria-hidden", "true");
+  area.tabIndex = -1;
   document.body.append(area);
 
   const active = document.activeElement;
@@ -100,13 +100,24 @@ function fallbackCopyText(text) {
   const previousRange = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
 
   let copied = false;
+  document.addEventListener("copy", onCopy, true);
   try {
+    area.contentEditable = "true";
+    area.readOnly = false;
     area.focus({ preventScroll: true });
     area.select();
+    const range = document.createRange();
+    range.selectNodeContents(area);
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
     area.setSelectionRange(0, text.length);
-    copied = document.execCommand("copy");
+    copied = document.execCommand("copy") || intercepted;
   } catch {
-    copied = false;
+    copied = intercepted;
+  } finally {
+    document.removeEventListener("copy", onCopy, true);
   }
 
   area.remove();
@@ -122,16 +133,14 @@ function fallbackCopyText(text) {
 
 export async function copyText(text, control, label = "Copy") {
   const value = String(text ?? "");
-  let copied = false;
+  let copied = fallbackCopyText(value);
   if (window.isSecureContext && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(value);
       copied = true;
     } catch {
-      copied = fallbackCopyText(value);
+      // Keep synchronous fallback result if Clipboard API is blocked.
     }
-  } else {
-    copied = fallbackCopyText(value);
   }
   if (control) {
     control.textContent = copied ? "Copied" : "Copy failed";

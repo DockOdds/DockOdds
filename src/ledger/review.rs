@@ -19,9 +19,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    calculator::{Mode, pence},
+    calculator::{Mode, ProfitStrategy, calculate, pence},
+    maintenance,
     server::{Error, Result, Shared},
-    store::{self, Row},
+    store::{self, Row, Store},
     tasks::{self, LinkOfferInput, Task},
 };
 
@@ -458,8 +459,73 @@ pub struct Report {
     offers: Vec<OfferProfit>,
 }
 
+/// Computes the auto-settlement net profit in pence for an unsettled bet using `strategy`.
+///
+/// Accumulators logged without a known cash return (`expected_pence: None`) are left open
+/// for manual settlement because individual leg lay prices do not lock a combined cash outcome.
+pub(crate) fn auto_settle_net_pence(bet: &Bet, strategy: ProfitStrategy) -> Option<i64> {
+    if bet.mode == Mode::Manual {
+        return None;
+    }
+    if let Some(prices) = bet.prices
+        && prices.mode != Mode::Manual
+        && let Ok(calc) = calculate(prices)
+    {
+        return Some(calc.profit_for(strategy));
+    }
+    bet.expected_pence
+}
+
+/// Auto-settles all unsettled, unarchived non-manual bets inside `db` using `strategy`.
+pub(crate) fn auto_settle_open_bets(db: &Connection, strategy: ProfitStrategy) -> Result<usize> {
+    let mut settled = 0usize;
+    for mut row in store::list::<Bet>(db, "bet")? {
+        if row.value.archived
+            || row.value.settlement.is_some()
+            || row.value.mode == Mode::Manual
+        {
+            continue;
+        }
+        let Some(net_pence) = auto_settle_net_pence(&row.value, strategy) else {
+            continue;
+        };
+        let date = row.value.logged_at.with_timezone(&London).date_naive();
+        row.value.expected_pence = Some(net_pence);
+        row.value.settlement = Some(Settlement::auto(net_pence, date));
+        store::put(db, "bet", &row.id, &row.value)?;
+        settled = settled.saturating_add(1);
+    }
+    Ok(settled)
+}
+
+/// Runs `auto_settle_open_bets` on startup when `auto_log_profit` is enabled in workspace settings.
+pub fn auto_settle_if_enabled(store: &Store) -> std::result::Result<usize, rusqlite::Error> {
+    let mut db = store.open()?;
+    let config = store::get::<maintenance::Config>(&db, "settings", "maintenance")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if !config.auto_log_profit {
+        return Ok(0);
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let settled = auto_settle_open_bets(&tx, config.profit_strategy).unwrap_or(0);
+    if settled > 0 {
+        tx.commit()?;
+    }
+    Ok(settled)
+}
+
 pub async fn report(State(app): State<Shared>) -> Result<Json<Report>> {
     let mut db = app.store.open()?;
+    let logging = maintenance::read_config(&db)?;
+    if logging.auto_log_profit {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let settled = auto_settle_open_bets(&tx, logging.profit_strategy)?;
+        if settled > 0 {
+            tx.commit()?;
+        }
+    }
     let tx = db.transaction()?;
     let today = Utc::now().with_timezone(&London).date_naive();
     let mut report = Report {

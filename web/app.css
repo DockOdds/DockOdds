@@ -520,6 +520,48 @@ button.chip.bookie-label-prospective:hover { border-color: var(--warn); backgrou
 button.chip.bookie-label-prospective[aria-pressed="true"] { border-color: var(--warn); background: var(--warn); color: #fff; }
 button.chip.bookie-label-gubbed:hover { border-color: var(--negative); background: var(--negative-bg); color: var(--negative); }
 button.chip.bookie-label-gubbed[aria-pressed="true"] { border-color: var(--negative); background: var(--negative); color: #fff; }
+.bookie-status-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.bookie-status-dialog .panel-head { margin-bottom: .45rem; }
+.bookie-status-dialog .panel-head h2 { margin-bottom: 0; }
+.bookie-status-choices {
+  display: grid;
+  gap: .55rem;
+  margin: .85rem 0 1rem;
+}
+.bookie-status-option {
+  display: grid;
+  gap: .15rem;
+  width: 100%;
+  padding: .75rem .9rem;
+  text-align: left;
+  border: 1.5px solid var(--line);
+  border-radius: .65rem;
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color .14s ease, background .14s ease, box-shadow .14s ease;
+}
+.bookie-status-option strong { font-size: .95rem; font-weight: 700; }
+.bookie-status-option span { font-size: .82rem; font-weight: 400; color: var(--muted); }
+.bookie-status-good:hover { border-color: var(--positive); background: var(--positive-bg); }
+.bookie-status-good[aria-pressed="true"] { border-color: var(--positive); background: var(--positive); color: #fff; }
+.bookie-status-good[aria-pressed="true"] span { color: rgba(255, 255, 255, 0.88); }
+.bookie-status-prospective:hover { border-color: var(--warn); background: var(--warn-bg); }
+.bookie-status-prospective[aria-pressed="true"] { border-color: var(--warn); background: var(--warn); color: #fff; }
+.bookie-status-prospective[aria-pressed="true"] span { color: rgba(255, 255, 255, 0.88); }
+.bookie-status-gubbed:hover { border-color: var(--negative); background: var(--negative-bg); }
+.bookie-status-gubbed[aria-pressed="true"] { border-color: var(--negative); background: var(--negative); color: #fff; }
+.bookie-status-gubbed[aria-pressed="true"] span { color: rgba(255, 255, 255, 0.88); }
+.copy-buffer {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  width: 2em;
+  height: 2em;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+}
 .bookie-editor summary { font-weight: 660; }
 .bookie-editor form { margin-top: .9rem; }
 .inline-form { display: flex; gap: .6rem; align-items: flex-end; width: 100%; }

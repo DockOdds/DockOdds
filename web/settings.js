@@ -65,7 +65,10 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
   });
 
   function showImap(info) {
+    const enabled = Boolean(info?.enabled);
     const configured = Boolean(info?.configured);
+    $("imap-enabled").checked = enabled;
+    $("imap-config-body").hidden = !enabled;
     $("imap-email").value = info?.email ?? "";
     $("imap-host").value = info?.host || "imap.gmail.com";
     $("imap-port").value = info?.port || 993;
@@ -76,9 +79,32 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     $("imap-remove").hidden = !configured && !info?.has_password;
     $("imap-test").disabled = !configured;
     $("imap-badge").replaceChildren(
-      configured ? badge("Configured", "good") : badge("Not configured", "neutral"),
+      !enabled
+        ? badge("Off", "neutral")
+        : configured
+          ? badge("Configured", "good")
+          : badge("Enabled · Not configured", "warn"),
     );
   }
+
+  $("imap-enabled").addEventListener("change", () => run($("imap-enabled"), "imap-status", async () => {
+    const enabled = $("imap-enabled").checked;
+    try {
+      await api("/api/gmail/enabled", "PUT", { enabled });
+      await reload({ resetMatcher: false });
+      await loadImap();
+      notice(
+        "imap-status",
+        enabled
+          ? "Email offer scanner enabled — the Email tab is now visible in the top navigation."
+          : "Email offer scanner disabled — the Email page is hidden.",
+        "success",
+      );
+    } catch (error) {
+      $("imap-enabled").checked = !enabled;
+      throw error;
+    }
+  }));
 
   async function loadImap() {
     try {
@@ -98,6 +124,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       mailbox: $("imap-mailbox").value,
     });
     $("imap-password").value = "";
+    await reload({ resetMatcher: false });
     await loadImap();
     notice("imap-status", "Email IMAP settings saved. Click Test connection to verify.", "success");
   });
@@ -111,8 +138,9 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     if (!window.confirm("Remove your saved email address and IMAP App Password from DockOdds?")) return;
     await api("/api/gmail/imap", "DELETE");
     $("imap-password").value = "";
+    await reload({ resetMatcher: false });
     await loadImap();
-    notice("imap-status", "Email credentials removed.", "success");
+    notice("imap-status", "Email credentials removed and Email page hidden.", "success");
   }));
 
   $("exchange").addEventListener("change", () => {

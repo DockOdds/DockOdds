@@ -114,6 +114,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
         .route("/api/gmail", get(gmail::status))
+        .route("/api/gmail/enabled", put(gmail::set_enabled))
         .route(
             "/api/gmail/imap",
             put(gmail::save_imap).delete(gmail::remove_imap),
@@ -3209,5 +3210,89 @@ mod tests {
         assert_eq!(after["open"].as_array().unwrap().len(), 0);
         assert_eq!(after["recent_settled"].as_array().unwrap().len(), 1);
         assert_eq!(after["realised_pence"].as_i64().unwrap(), expected_lowest);
+    }
+
+    #[tokio::test]
+    async fn email_scanner_is_opt_in_and_fail_closed_when_disabled() {
+        let password = "email-optin-test-password-123";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        // Fresh workspace starts with email scanner disabled.
+        let settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings["email_scanner"]["enabled"], false);
+
+        let gmail_status: Value = client
+            .get(format!("{}/api/gmail", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(gmail_status["enabled"], false);
+
+        // Scanning while disabled fails closed with 403 Forbidden.
+        let scan_blocked = client
+            .post(format!("{}/api/gmail/scan", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(scan_blocked.status(), StatusCode::FORBIDDEN);
+
+        // Opting in enables the Email page; opting back out hides and blocks it again.
+        let enable_res = client
+            .put(format!("{}/api/gmail/enabled", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(enable_res.status(), StatusCode::OK);
+
+        let settings_on: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings_on["email_scanner"]["enabled"], true);
+
+        let disable_res = client
+            .put(format!("{}/api/gmail/enabled", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disable_res.status(), StatusCode::OK);
+
+        let settings_off: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings_off["email_scanner"]["enabled"], false);
     }
 }

@@ -22,7 +22,7 @@ use tokio_rustls::TlsConnector;
 use crate::{
     gmail::{
         encoding::{base64_decode, decode_mime_header, decode_quoted_printable},
-        parser::{collapse_whitespace, strip_html},
+        parser::{collapse_whitespace, normalise_body_lines, strip_html},
     },
     server::{Error, Result},
 };
@@ -35,12 +35,12 @@ const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(45);
 /// Maximum length of a single IMAP response line (64 KiB).
 const MAX_LINE_BYTES: usize = 64 * 1024;
-/// Maximum literal block read from a single IMAP response (128 KiB).
-const MAX_LITERAL_BYTES: usize = 128 * 1024;
+/// Maximum literal block read from a single IMAP response (384 KiB).
+const MAX_LITERAL_BYTES: usize = 384 * 1024;
 /// Maximum response lines read per IMAP command before aborting.
-const MAX_COMMAND_LINES: usize = 512;
-/// Maximum body bytes requested from the IMAP server per message (64 KiB).
-const MAX_BODY_PEEK_BYTES: usize = 64 * 1024;
+const MAX_COMMAND_LINES: usize = 1_024;
+/// Maximum body bytes requested from the IMAP server per message (256 KiB).
+const MAX_BODY_PEEK_BYTES: usize = 256 * 1024;
 
 /// IMAP connection credentials and target mailbox.
 #[derive(Clone, Debug)]
@@ -598,23 +598,45 @@ pub fn extract_readable_body(raw: &str) -> String {
         }
     }
 
-    let chosen = if !plain.trim().is_empty() {
-        plain
-    } else if !html.trim().is_empty() {
+    let html_text = if !html.trim().is_empty() {
         strip_html(&html)
+    } else {
+        String::new()
+    };
+    let plain_trimmed = plain.trim();
+    let html_trimmed = html_text.trim();
+    let chosen = if !plain_trimmed.is_empty() && !html_trimmed.is_empty() {
+        // Many bookmaker newsletters put only a stub in text/plain and all promo cards in text/html.
+        if html_trimmed.len() > plain_trimmed.len()
+            && (plain_trimmed.len() < 240
+                || html_trimmed.len() > plain_trimmed.len().saturating_mul(3) / 2)
+        {
+            html_text
+        } else {
+            plain
+        }
+    } else if !plain_trimmed.is_empty() {
+        plain
+    } else if !html_trimmed.is_empty() {
+        html_text
     } else {
         let unescaped = if raw.contains("=C2=A3") || raw.contains("=\r\n") || raw.contains("=3D") {
             String::from_utf8_lossy(&decode_quoted_printable(raw, false)).into_owned()
         } else {
             raw.to_owned()
         };
-        if unescaped.contains("<html") || unescaped.contains("<body") || unescaped.contains("<div") || unescaped.contains("<p>") {
+        if unescaped.contains("<html")
+            || unescaped.contains("<body")
+            || unescaped.contains("<div")
+            || unescaped.contains("<p>")
+            || unescaped.contains("<table")
+        {
             strip_html(&unescaped)
         } else {
             unescaped
         }
     };
-    collapse_whitespace(&chosen, 32_768)
+    normalise_body_lines(&chosen, 96_000)
 }
 
 fn find_first_boundary(raw: &str) -> Option<String> {
@@ -686,5 +708,12 @@ mod tests {
 
         let simple = vec!["* LIST (\\Trash) \"/\" Trash".into()];
         assert_eq!(parse_trash_mailbox(&simple).as_deref(), Some("Trash"));
+
+        // Stub text/plain should fall back to richer text/html so lower offers are preserved.
+        let stub_plain_rich_html = "--b1\r\nContent-Type: text/plain\r\n\r\nView this email in your browser.\r\n--b1\r\nContent-Type: text/html\r\n\r\n<div><h2>Offer 1</h2><p>Bet &pound;10 get &pound;5 Free Bet</p></div><div><h2>Offer 2</h2><p>Place &pound;20 acca get &pound;10 Free Bet</p></div>\r\n--b1--";
+        let extracted = extract_readable_body(stub_plain_rich_html);
+        assert!(extracted.contains("Offer 1"));
+        assert!(extracted.contains("Offer 2"));
+        assert!(extracted.contains("£20 acca"));
     }
 }

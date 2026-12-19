@@ -27,7 +27,7 @@ use crate::{
     calculator::Mode,
     gmail::{
         imap::Credentials,
-        parser::{FilterOutcome, FilterRules, classify_email},
+        parser::{FilterRules, extract_offers_from_email},
     },
     server::{Error, Result, Shared},
     settings::valid_stake,
@@ -150,6 +150,12 @@ fn default_one_bet() -> u8 {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct OfferHit {
     pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_index: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_offer_count: Option<u8>,
     pub subject: String,
     pub from: String,
     pub received_at: DateTime<Utc>,
@@ -731,49 +737,69 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
     let mut skipped_format = 0usize;
 
     for msg in fetched {
-        match classify_email(
+        let extracted = extract_offers_from_email(
             &msg.from,
             &msg.subject,
             &msg.body,
             &config.keywords,
             &books,
             &config.filters,
-        ) {
-            FilterOutcome::Matched(parsed) => {
-                let subject = if msg.subject.is_empty() {
-                    "(No subject)"
-                } else {
-                    &msg.subject
-                };
-                parsed_hits.push(OfferHit {
-                    message_id: msg.uid,
-                    subject: truncate_chars(subject, 200),
-                    from: truncate_chars(&msg.from, 160),
-                    received_at: msg.received_at,
-                    snippet: truncate_chars(&msg.snippet, 240),
-                    matched_keywords: parsed.matched_keywords,
-                    detected_book: parsed.detected_book,
-                    detected_book_name: parsed.detected_book_name,
-                    qualifying_count: parsed.qualifying_count,
-                    qualifying_stake: parsed.qualifying_stake,
-                    qualifying_format: parsed.qualifying_format,
-                    qualifying_acca: parsed.qualifying_acca,
-                    min_odds: parsed.min_odds,
-                    free_count: parsed.free_count,
-                    free_stake: parsed.free_stake,
-                    reward_format: parsed.reward_format,
-                    reward_acca: parsed.reward_acca,
-                    reward_min_odds: parsed.reward_min_odds,
-                    free_stake_returned: parsed.free_stake_returned,
-                    score: parsed.score,
-                    dismissed: false,
-                    added_task_id: None,
-                });
-            }
-            FilterOutcome::RejectedBetBuilder => skipped_bet_builder += 1,
-            FilterOutcome::RejectedNonSports => skipped_non_sports += 1,
-            FilterOutcome::RejectedFormat => skipped_format += 1,
-            FilterOutcome::NoMatch => {}
+        );
+        skipped_bet_builder += extracted.skipped_bet_builder;
+        skipped_non_sports += extracted.skipped_non_sports;
+        skipped_format += extracted.skipped_format;
+
+        let total_in_email = extracted.offers.len();
+        for (idx, item) in extracted.offers.into_iter().enumerate() {
+            let parsed = item.offer;
+            let hit_id = if idx == 0 {
+                msg.uid.clone()
+            } else {
+                format!("{}-{}", msg.uid, idx + 1)
+            };
+            let fallback_subject = if msg.subject.is_empty() {
+                "(No subject)"
+            } else {
+                &msg.subject
+            };
+            let title = if item.title.is_empty() {
+                fallback_subject.to_owned()
+            } else {
+                item.title
+            };
+            let snippet = if item.snippet.is_empty() {
+                msg.snippet.clone()
+            } else {
+                item.snippet
+            };
+            parsed_hits.push(OfferHit {
+                message_id: hit_id,
+                email_uid: Some(msg.uid.clone()),
+                offer_index: (total_in_email > 1).then_some((idx + 1).min(u8::MAX as usize) as u8),
+                email_offer_count: (total_in_email > 1)
+                    .then_some(total_in_email.min(u8::MAX as usize) as u8),
+                subject: truncate_chars(&title, 200),
+                from: truncate_chars(&msg.from, 160),
+                received_at: msg.received_at,
+                snippet: truncate_chars(&snippet, 240),
+                matched_keywords: parsed.matched_keywords,
+                detected_book: parsed.detected_book,
+                detected_book_name: parsed.detected_book_name,
+                qualifying_count: parsed.qualifying_count,
+                qualifying_stake: parsed.qualifying_stake,
+                qualifying_format: parsed.qualifying_format,
+                qualifying_acca: parsed.qualifying_acca,
+                min_odds: parsed.min_odds,
+                free_count: parsed.free_count,
+                free_stake: parsed.free_stake,
+                reward_format: parsed.reward_format,
+                reward_acca: parsed.reward_acca,
+                reward_min_odds: parsed.reward_min_odds,
+                free_stake_returned: parsed.free_stake_returned,
+                score: parsed.score,
+                dismissed: false,
+                added_task_id: None,
+            });
         }
     }
 
@@ -809,13 +835,29 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                     hit.added_task_id = first_id;
                     auto_added_offers += 1;
                     auto_added_tasks += created;
-                    if config.delete_after_add {
-                        to_delete_ids.push(hit.message_id.clone());
+                    if config.delete_after_add
+                        && let Some(uid_key) = hit.email_uid.as_ref().or(Some(&hit.message_id))
+                        && !to_delete_ids.iter().any(|existing| existing == uid_key)
+                    {
+                        to_delete_ids.push(uid_key.clone());
                     }
                 }
             }
             store::put(&tx, "gmail-offer", &hit.message_id, &hit)?;
         }
+
+        // Only auto-delete an email from IMAP if NO sibling offers from that same email remain unhandled.
+        let all_saved = store::list::<OfferHit>(&tx, "gmail-offer")?;
+        to_delete_ids.retain(|uid_key| {
+            let Ok(target_uid) = parse_imap_uid(uid_key) else {
+                return false;
+            };
+            !all_saved.iter().any(|row| {
+                !row.value.dismissed
+                    && row.value.added_task_id.is_none()
+                    && same_email_uid(&row.value, target_uid)
+            })
+        });
 
         let mut updated_config = read_config(&tx)?;
         updated_config.last_scan_at = Some(Utc::now());
@@ -831,10 +873,7 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
         {
             let mut db = app.store.open()?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(mut saved) = store::get::<OfferHit>(&tx, "gmail-offer", &msg_id)? {
-                saved.dismissed = true;
-                store::put(&tx, "gmail-offer", &msg_id, &saved)?;
-            }
+            dismiss_email_siblings(&tx, uid)?;
             tx.commit()?;
             deleted_emails += 1;
         }
@@ -866,7 +905,7 @@ pub async fn add_todo(
     Path(id): Path<String>,
     Json(input): Json<AddTodoInput>,
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
-    let (first_id, created) = {
+    let (first_id, created, remaining_in_email) = {
         let mut db = app.store.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut hit: OfferHit = store::get(&tx, "gmail-offer", &id)?.ok_or(Error(
@@ -894,21 +933,24 @@ pub async fn add_todo(
         let (first_id, created) = insert_offer_todos(&tx, &hit, &spec)?;
         hit.added_task_id = first_id.clone();
         store::put(&tx, "gmail-offer", &id, &hit)?;
+        let remaining = count_remaining_siblings(&tx, &id)?;
         tx.commit()?;
-        (first_id, created)
+        (first_id, created, remaining)
     };
 
     let mut email_deleted = false;
     let mut deleted_destination: Option<String> = None;
     let mut delete_error: Option<&'static str> = None;
-    if input.delete_email {
+    if input.delete_email && remaining_in_email == 0 {
         match delete_from_mailbox(&app, &id).await {
             Ok(destination) => {
                 email_deleted = true;
                 deleted_destination = destination;
                 let mut db = app.store.open()?;
                 let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                if let Some(mut saved) = store::get::<OfferHit>(&tx, "gmail-offer", &id)? {
+                if let Ok(uid) = parse_imap_uid(&id) {
+                    dismiss_email_siblings(&tx, uid)?;
+                } else if let Some(mut saved) = store::get::<OfferHit>(&tx, "gmail-offer", &id)? {
                     saved.dismissed = true;
                     store::put(&tx, "gmail-offer", &id, &saved)?;
                 }
@@ -928,22 +970,21 @@ pub async fn add_todo(
             "email_deleted": email_deleted,
             "deleted_destination": deleted_destination,
             "delete_error": delete_error,
+            "remaining_in_email": remaining_in_email,
         })),
     ))
 }
 
-/// HTTP handler for `POST /api/gmail/offers/{id}/delete-email`; moves the email to Trash/Bin on IMAP and hides the hit.
+/// HTTP handler for `POST /api/gmail/offers/{id}/delete-email`; moves the email to Trash/Bin on IMAP and hides all offers from that email.
 pub async fn delete_email(
     State(app): State<Shared>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
+    let uid = parse_imap_uid(&id)?;
     let destination = delete_from_mailbox(&app, &id).await?;
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(mut hit) = store::get::<OfferHit>(&tx, "gmail-offer", &id)? {
-        hit.dismissed = true;
-        store::put(&tx, "gmail-offer", &id, &hit)?;
-    }
+    dismiss_email_siblings(&tx, uid)?;
     tx.commit()?;
     Ok(Json(serde_json::json!({
         "deleted": true,
@@ -952,10 +993,45 @@ pub async fn delete_email(
 }
 
 fn parse_imap_uid(message_id: &str) -> Result<u64> {
-    message_id
+    let rest = message_id
         .strip_prefix("imap-")
-        .and_then(|digits| digits.parse::<u64>().ok())
-        .ok_or_else(|| Error::bad("That email cannot be deleted over IMAP."))
+        .ok_or_else(|| Error::bad("That email cannot be deleted over IMAP."))?;
+    let uid_part = rest.split('-').next().unwrap_or(rest);
+    uid_part
+        .parse::<u64>()
+        .map_err(|_| Error::bad("That email cannot be deleted over IMAP."))
+}
+
+fn same_email_uid(hit: &OfferHit, target_uid: u64) -> bool {
+    let key = hit.email_uid.as_deref().unwrap_or(&hit.message_id);
+    parse_imap_uid(key).is_ok_and(|uid| uid == target_uid)
+}
+
+fn count_remaining_siblings(tx: &Transaction<'_>, offer_id: &str) -> Result<usize> {
+    let Ok(target_uid) = parse_imap_uid(offer_id) else {
+        return Ok(0);
+    };
+    let rows = store::list::<OfferHit>(tx, "gmail-offer")?;
+    Ok(rows
+        .iter()
+        .filter(|row| {
+            row.id != offer_id
+                && !row.value.dismissed
+                && row.value.added_task_id.is_none()
+                && same_email_uid(&row.value, target_uid)
+        })
+        .count())
+}
+
+fn dismiss_email_siblings(tx: &Transaction<'_>, target_uid: u64) -> Result<()> {
+    let rows = store::list::<OfferHit>(tx, "gmail-offer")?;
+    for mut row in rows {
+        if !row.value.dismissed && same_email_uid(&row.value, target_uid) {
+            row.value.dismissed = true;
+            store::put(tx, "gmail-offer", &row.id, &row.value)?;
+        }
+    }
+    Ok(())
 }
 
 async fn delete_from_mailbox(app: &Shared, message_id: &str) -> Result<Option<String>> {
@@ -1010,5 +1086,8 @@ mod tests {
         assert!(valid_hostname("imap.gmail.com"));
         assert!(valid_hostname("127.0.0.1"));
         assert!(!valid_hostname("imap.gmail.com\r\nLOGOUT"));
+        assert_eq!(parse_imap_uid("imap-42").unwrap(), 42);
+        assert_eq!(parse_imap_uid("imap-42-2").unwrap(), 42);
+        assert!(parse_imap_uid("bad-id").is_err());
     }
 }

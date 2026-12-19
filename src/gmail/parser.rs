@@ -18,7 +18,9 @@ use crate::{
 };
 
 /// Maximum characters scanned from a single email body to bound CPU work.
-const MAX_SCAN_CHARS: usize = 32_768;
+const MAX_SCAN_CHARS: usize = 96_000;
+/// Maximum distinct reload offers extracted from a single multi-offer email.
+const MAX_OFFERS_PER_EMAIL: usize = 12;
 
 /// Filter preferences controlling which emails are accepted as reload offers.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -51,6 +53,23 @@ pub enum FilterOutcome {
     NoMatch,
 }
 
+/// One worthwhile reload offer extracted from a section of an email.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedOffer {
+    pub title: String,
+    pub snippet: String,
+    pub offer: ParsedOffer,
+}
+
+/// Aggregate result of scanning all sections of an email for reload offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmailClassification {
+    pub offers: Vec<ExtractedOffer>,
+    pub skipped_bet_builder: usize,
+    pub skipped_non_sports: usize,
+    pub skipped_format: usize,
+}
+
 /// Structured qualifying conditions and reward details extracted from a reload email.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ParsedOffer {
@@ -71,28 +90,60 @@ pub struct ParsedOffer {
     pub score: u8,
 }
 
-/// Strips HTML tags, style/script blocks, and decodes common HTML entities.
+/// Strips HTML tags, style/script/head/comment blocks, preserves block/card
+/// newlines so lower offers stay separated, and decodes common HTML entities.
 pub fn strip_html(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len().min(MAX_SCAN_CHARS));
     let mut i = 0usize;
     let mut in_tag = false;
+    let mut prev_space = true;
+    let mut newline_run = 0u8;
+
+    let push_newline = |out: &mut String, count: u8, newline_run: &mut u8, prev_space: &mut bool| {
+        while *newline_run < count {
+            out.push('\n');
+            *newline_run += 1;
+        }
+        *prev_space = true;
+    };
+
     while i < bytes.len() && out.len() < MAX_SCAN_CHARS {
         if !in_tag && bytes[i] == b'<' {
-            if lower[i..].starts_with("<style") {
-                if let Some(end) = lower[i..].find("</style>") {
+            let slice = &lower[i..];
+            if slice.starts_with("<!--") {
+                if let Some(end) = slice.find("-->") {
+                    i += end + 3;
+                    continue;
+                }
+            } else if slice.starts_with("<style") {
+                if let Some(end) = slice.find("</style>") {
                     i += end + 8;
                     continue;
                 }
-            } else if lower[i..].starts_with("<script")
-                && let Some(end) = lower[i..].find("</script>")
+            } else if slice.starts_with("<script") {
+                if let Some(end) = slice.find("</script>") {
+                    i += end + 9;
+                    continue;
+                }
+            } else if slice.starts_with("<head")
+                && slice.as_bytes().get(5).is_some_and(|b| *b == b'>' || b.is_ascii_whitespace())
+                && let Some(end) = slice.find("</head>")
             {
-                i += end + 9;
+                i += end + 7;
                 continue;
             }
+
+            if is_major_block_tag(slice) {
+                push_newline(&mut out, 2, &mut newline_run, &mut prev_space);
+            } else if is_line_break_tag(slice) {
+                push_newline(&mut out, 1, &mut newline_run, &mut prev_space);
+            } else if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
             in_tag = true;
-            out.push(' ');
             i += 1;
             continue;
         }
@@ -106,16 +157,121 @@ pub fn strip_html(input: &str) -> String {
         let Some(ch) = input[i..].chars().next() else {
             break;
         };
-        out.push(ch);
+        if ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+            newline_run = 0;
+        }
         i += ch.len_utf8();
     }
-    out.replace("&nbsp;", " ")
+    decode_html_entities(&out)
+}
+
+fn is_major_block_tag(lower_slice: &str) -> bool {
+    const MAJOR_PREFIXES: &[&str] = &[
+        "</table>",
+        "</tr>",
+        "</div>",
+        "</p>",
+        "</section>",
+        "</article>",
+        "</h1>",
+        "</h2>",
+        "</h3>",
+        "</h4>",
+        "</h5>",
+        "</h6>",
+        "</li>",
+        "<hr",
+    ];
+    MAJOR_PREFIXES
+        .iter()
+        .any(|prefix| lower_slice.starts_with(prefix))
+}
+
+fn is_line_break_tag(lower_slice: &str) -> bool {
+    lower_slice.starts_with("<br")
+        || lower_slice.starts_with("</td>")
+        || lower_slice.starts_with("</th>")
+}
+
+fn decode_html_entities(input: &str) -> String {
+    input
+        .replace("&nbsp;", " ")
+        .replace("&#160;", " ")
         .replace("&amp;", "&")
         .replace("&pound;", "£")
         .replace("&#163;", "£")
+        .replace("&#xa3;", "£")
+        .replace("&#xA3;", "£")
         .replace("&euro;", "€")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&rsquo;", "'")
+        .replace("&lsquo;", "'")
+        .replace("&ndash;", "-")
+        .replace("&mdash;", "-")
+        .replace("&times;", "x")
+}
+
+/// Normalises line breaks and horizontal whitespace while preserving paragraph/card
+/// boundaries (`\n` and `\n\n`), bounded to `max_chars`.
+pub fn normalise_body_lines(input: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(input.len().min(max_chars));
+    let mut blank_pending = false;
+
+    for raw_line in input.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let mut line = String::new();
+        let mut prev_space = true;
+        for ch in raw_line.chars() {
+            if ch.is_whitespace() {
+                if !prev_space {
+                    line.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                line.push(ch);
+                prev_space = false;
+            }
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !out.is_empty() {
+                blank_pending = true;
+            }
+            continue;
+        }
+        let sep = if out.is_empty() {
+            ""
+        } else if blank_pending {
+            "\n\n"
+        } else {
+            "\n"
+        };
+        if out.len() + sep.len() + trimmed.len() > max_chars {
+            let remaining = max_chars.saturating_sub(out.len() + sep.len());
+            if remaining == 0 {
+                break;
+            }
+            out.push_str(sep);
+            for ch in trimmed.chars() {
+                if out.len() + ch.len_utf8() > max_chars {
+                    break;
+                }
+                out.push(ch);
+            }
+            break;
+        }
+        out.push_str(sep);
+        out.push_str(trimmed);
+        blank_pending = false;
+    }
+    out
 }
 
 /// Collapses consecutive whitespace into single spaces, bounded to `max_chars`.
@@ -139,8 +295,118 @@ pub fn collapse_whitespace(input: &str, max_chars: usize) -> String {
     out.trim().to_owned()
 }
 
+/// Scans all sections of an email (top to bottom) so multi-offer newsletters and
+/// digests yield every worthwhile single/acca offer even when bet builders, casino
+/// banners, or legal footers also appear elsewhere in the same email.
+pub fn extract_offers_from_email(
+    from: &str,
+    subject: &str,
+    body: &str,
+    keywords: &[String],
+    books: &[Row<Book>],
+    rules: &FilterRules,
+) -> EmailClassification {
+    let from_subject_lower = format!("{} {}", from.to_ascii_lowercase(), subject.to_ascii_lowercase());
+    let email_book = detect_bookmaker(&from_subject_lower, books);
+    let subject_clean = collapse_whitespace(subject, 200);
+
+    let sections = segment_offer_blocks(body, books);
+    let mut classification = EmailClassification {
+        offers: Vec::new(),
+        skipped_bet_builder: 0,
+        skipped_non_sports: 0,
+        skipped_format: 0,
+    };
+
+    if sections.len() > 1 {
+        let mut seen_fingerprints: Vec<OfferFingerprint> = Vec::new();
+        for section in &sections {
+            if is_legal_footer_noise(section) {
+                continue;
+            }
+            match classify_block(
+                section,
+                "",
+                &email_book,
+                keywords,
+                books,
+                rules,
+            ) {
+                FilterOutcome::Matched(parsed) => {
+                    // Require at least one concrete stake, odds, acca, or multiple-keyword signal
+                    // on sub-sections so stray footer mentions don't create empty phantom cards.
+                    let substantive = parsed.qualifying_stake.is_some()
+                        || parsed.free_stake.is_some()
+                        || parsed.min_odds.is_some()
+                        || parsed.qualifying_acca.is_some()
+                        || parsed.matched_keywords.len() >= 2;
+                    if !substantive {
+                        continue;
+                    }
+                    let title = derive_section_title(section, &subject_clean, &parsed);
+                    let snippet = collapse_whitespace(section, 240);
+                    let fp = OfferFingerprint::from_offer(&parsed);
+                    if let Some(pos) = seen_fingerprints.iter().position(|existing| *existing == fp) {
+                        if parsed.score > classification.offers[pos].offer.score {
+                            classification.offers[pos] = ExtractedOffer {
+                                title,
+                                snippet,
+                                offer: *parsed,
+                            };
+                        }
+                        continue;
+                    }
+                    if classification.offers.len() < MAX_OFFERS_PER_EMAIL {
+                        seen_fingerprints.push(fp);
+                        classification.offers.push(ExtractedOffer {
+                            title,
+                            snippet,
+                            offer: *parsed,
+                        });
+                    }
+                }
+                FilterOutcome::RejectedBetBuilder => classification.skipped_bet_builder += 1,
+                FilterOutcome::RejectedNonSports => classification.skipped_non_sports += 1,
+                FilterOutcome::RejectedFormat => classification.skipped_format += 1,
+                FilterOutcome::NoMatch => {}
+            }
+        }
+        if !classification.offers.is_empty()
+            || classification.skipped_bet_builder > 0
+            || classification.skipped_non_sports > 0
+            || classification.skipped_format > 0
+        {
+            return classification;
+        }
+    }
+
+    // Single-offer email or split subject/body fallback: evaluate subject + body together.
+    let combined = format!("{subject}\n{body}");
+    match classify_block(&combined, from, &email_book, keywords, books, rules) {
+        FilterOutcome::Matched(parsed) => {
+            let title = if subject_clean.is_empty() {
+                derive_section_title(body, "(No subject)", &parsed)
+            } else {
+                subject_clean
+            };
+            let snippet = collapse_whitespace(body, 240);
+            classification.offers.push(ExtractedOffer {
+                title,
+                snippet,
+                offer: *parsed,
+            });
+        }
+        FilterOutcome::RejectedBetBuilder => classification.skipped_bet_builder += 1,
+        FilterOutcome::RejectedNonSports => classification.skipped_non_sports += 1,
+        FilterOutcome::RejectedFormat => classification.skipped_format += 1,
+        FilterOutcome::NoMatch => {}
+    }
+    classification
+}
+
 /// Classifies an email against keywords, format rules (singles/accas only, no bet builders),
-/// and bookmakers, returning structured qualifying + reward fields when matched.
+/// and bookmakers, returning the top structured offer when matched.
+#[cfg(test)]
 pub fn classify_email(
     from: &str,
     subject: &str,
@@ -149,8 +415,314 @@ pub fn classify_email(
     books: &[Row<Book>],
     rules: &FilterRules,
 ) -> FilterOutcome {
-    let combined = format!("{subject}\n{body}");
-    let combined_lower = combined.to_ascii_lowercase();
+    let result = extract_offers_from_email(from, subject, body, keywords, books, rules);
+    if let Some(first) = result.offers.into_iter().next() {
+        FilterOutcome::Matched(Box::new(first.offer))
+    } else if result.skipped_bet_builder > 0 {
+        FilterOutcome::RejectedBetBuilder
+    } else if result.skipped_non_sports > 0 {
+        FilterOutcome::RejectedNonSports
+    } else if result.skipped_format > 0 {
+        FilterOutcome::RejectedFormat
+    } else {
+        FilterOutcome::NoMatch
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OfferFingerprint {
+    book: Option<String>,
+    qual_format: Format,
+    qual_count: u8,
+    qual_stake_p: Option<i64>,
+    free_count: u8,
+    free_stake_p: Option<i64>,
+    acca_legs: Option<usize>,
+    min_odds_bp: Option<i64>,
+}
+
+impl OfferFingerprint {
+    fn from_offer(o: &ParsedOffer) -> Self {
+        Self {
+            book: o.detected_book.clone().or_else(|| o.detected_book_name.clone()),
+            qual_format: o.qualifying_format,
+            qual_count: o.qualifying_count,
+            qual_stake_p: o.qualifying_stake.map(|v| (v * 100.0).round() as i64),
+            free_count: o.free_count,
+            free_stake_p: o.free_stake.map(|v| (v * 100.0).round() as i64),
+            acca_legs: o.qualifying_acca.map(|a| a.legs),
+            min_odds_bp: o.min_odds.map(|v| (v * 100.0).round() as i64),
+        }
+    }
+}
+
+/// Splits an email body into logical promo cards/sections so offers lower down are
+/// classified independently without being poisoned by earlier Bet Builder or Casino cards.
+fn segment_offer_blocks(body: &str, books: &[Row<Book>]) -> Vec<String> {
+    let cleaned = normalise_body_lines(body, MAX_SCAN_CHARS);
+    if cleaned.is_empty() {
+        return Vec::new();
+    }
+
+    // Step 1: split on blank lines and explicit horizontal dividers.
+    let mut raw_chunks: Vec<String> = Vec::new();
+    for para in cleaned.split("\n\n") {
+        let mut current_lines: Vec<&str> = Vec::new();
+        for line in para.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if is_divider_line(trimmed) {
+                if !current_lines.is_empty() {
+                    raw_chunks.push(current_lines.join("\n"));
+                    current_lines.clear();
+                }
+                continue;
+            }
+            // Split line-by-line offer lists inside a single paragraph when a new offer clearly begins.
+            if !current_lines.is_empty()
+                && (starts_new_list_item(trimmed)
+                    || (starts_distinct_offer_line(trimmed, books)
+                        && block_has_offer_substance(&current_lines.join(" "))))
+            {
+                raw_chunks.push(current_lines.join("\n"));
+                current_lines.clear();
+            }
+            current_lines.push(trimmed);
+        }
+        if !current_lines.is_empty() {
+            raw_chunks.push(current_lines.join("\n"));
+        }
+    }
+
+    // Step 2: merge short card titles into the following card, and merge continuation
+    // lines (like T&Cs or reward follow-up lines) into the preceding card.
+    let mut blocks: Vec<String> = Vec::new();
+    let mut pending_heading: Option<String> = None;
+
+    for chunk in raw_chunks {
+        let chunk_lower = chunk.to_ascii_lowercase();
+        let starts_offer = starts_distinct_offer_line(&chunk, books);
+        let is_footer = is_legal_footer_noise(&chunk);
+
+        if is_footer {
+            if let Some(heading) = pending_heading.take() {
+                blocks.push(heading);
+            }
+            blocks.push(chunk);
+            continue;
+        }
+
+        if let Some(heading) = pending_heading.take() {
+            let combined = format!("{heading}\n{chunk}");
+            blocks.push(combined);
+            continue;
+        }
+
+        // Short card heading (e.g. "Weekend Acca Club" or "Sunday Reload") with no stake/odds yet:
+        // attach it to the very next block so the card keeps its heading and keywords.
+        let has_money_or_odds = chunk_lower.contains('£')
+            || chunk_lower.contains('€')
+            || chunk_lower.contains('$')
+            || extract_min_odds(&chunk_lower).is_some();
+        if !has_money_or_odds && chunk.len() <= 85 && !chunk.contains('\n') && !chunk.ends_with('.') {
+            pending_heading = Some(chunk);
+            continue;
+        }
+
+        // If the previous block exists and this chunk is purely a continuation (e.g. "You will
+        // receive 2 x £5 free bets" or "Min odds 1/2" with no new qualifying/promo start), merge it.
+        if let Some(last) = blocks.last_mut()
+            && !starts_offer
+            && !is_legal_footer_noise(last)
+            && last.len() + chunk.len() < 1_400
+            && is_continuation_chunk(&chunk_lower, last)
+        {
+            last.push('\n');
+            last.push_str(&chunk);
+            continue;
+        }
+
+        blocks.push(chunk);
+    }
+
+    if let Some(heading) = pending_heading {
+        blocks.push(heading);
+    }
+    blocks
+}
+
+fn is_divider_line(line: &str) -> bool {
+    line.len() >= 3
+        && line
+            .chars()
+            .all(|ch| matches!(ch, '-' | '=' | '*' | '_' | '•' | '·' | '—' | '–'))
+}
+
+fn starts_new_list_item(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with(['•', '▪', '▸', '►', '★', '☆'])
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+    {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=2).contains(&digits) {
+        let rest = &trimmed[digits..];
+        if rest.starts_with(". ") || rest.starts_with(") ") {
+            return true;
+        }
+    }
+    false
+}
+
+fn block_has_offer_substance(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let has_money = lower.contains('£') || lower.contains('€') || lower.contains('$');
+    let has_promo_word = lower.contains("free bet")
+        || lower.contains("freebet")
+        || lower.contains("bonus bet")
+        || lower.contains("free spins")
+        || lower.contains("money back")
+        || lower.contains("risk free")
+        || lower.contains("bet builder")
+        || lower.contains("acca")
+        || lower.contains("bet club")
+        || lower.contains("reload");
+    has_money || has_promo_word
+}
+
+fn starts_distinct_offer_line(chunk: &str, books: &[Row<Book>]) -> bool {
+    let lower = chunk.to_ascii_lowercase();
+    let first_line = lower.lines().next().unwrap_or(&lower);
+    let normalised = first_line.replace(['-', '–', '—'], " ");
+
+    const NEW_OFFER_TRIGGERS: &[&str] = &[
+        "bet £",
+        "bet €",
+        "bet $",
+        "place £",
+        "place a £",
+        "place 2",
+        "place 3",
+        "place 4",
+        "place 5",
+        "stake £",
+        "wager £",
+        "bet & get",
+        "bet and get",
+        "money back",
+        "risk free",
+        "acca club",
+        "acca insurance",
+        "bet club",
+        "weekend reload",
+        "free spins",
+        "casino bonus",
+        "live casino",
+        "bet builder",
+        "requestabet",
+        "pickyourpunt",
+        "build a bet",
+        "price boost",
+        "odds boost",
+    ];
+    if NEW_OFFER_TRIGGERS
+        .iter()
+        .any(|trigger| normalised.contains(trigger) || lower.starts_with(trigger))
+    {
+        return true;
+    }
+
+    // A line starting with a bookmaker name followed by ":" or "-" (e.g. "Coral: Bet £10...")
+    let (book_id, brand) = detect_bookmaker(first_line, books);
+    (book_id.is_some() || brand.is_some())
+        && (first_line.contains(':')
+            || first_line.contains(" - ")
+            || block_has_offer_substance(first_line))
+}
+
+fn is_continuation_chunk(chunk_lower: &str, prev_block: &str) -> bool {
+    let prev_lower = prev_block.to_ascii_lowercase();
+    let (_, prev_qual, _, prev_free) = extract_counts_and_stakes(&prev_lower);
+    let (_, cur_qual, _, cur_free) = extract_counts_and_stakes(chunk_lower);
+
+    // Continuation if current chunk adds missing reward or odds/T&Cs without starting a new bet stake.
+    if cur_qual.is_none() && (cur_free.is_some() && prev_free.is_none()) {
+        return true;
+    }
+    if cur_qual.is_none()
+        && cur_free.is_none()
+        && (extract_min_odds(chunk_lower).is_some()
+            || extract_min_leg_odds(chunk_lower).is_some()
+            || extract_combined_odds(chunk_lower).is_some()
+            || chunk_lower.contains("qualify")
+            || chunk_lower.contains("credited")
+            || chunk_lower.contains("valid until")
+            || chunk_lower.contains("expires")
+            || chunk_lower.contains("opt in"))
+    {
+        return prev_qual.is_some() || prev_free.is_some() || block_has_offer_substance(&prev_lower);
+    }
+    false
+}
+
+fn is_legal_footer_noise(section: &str) -> bool {
+    let lower = section.to_ascii_lowercase();
+    let footer_markers = [
+        "unsubscribe",
+        "begambleaware",
+        "gambleaware",
+        "gamcare",
+        "gamstop",
+        "privacy policy",
+        "manage preferences",
+        "registered in gibraltar",
+        "registered in malta",
+        "licensed and regulated by the gambling commission",
+        "please gamble responsibly",
+    ];
+    let has_footer = footer_markers.iter().any(|m| lower.contains(m));
+    if !has_footer {
+        return false;
+    }
+    // Only treat as pure footer noise if it has no concrete qualifying+reward stakes.
+    let (_, q, _, f) = extract_counts_and_stakes(&lower);
+    q.is_none() && f.is_none()
+}
+
+fn derive_section_title(section: &str, email_subject: &str, parsed: &ParsedOffer) -> String {
+    if let Some(first_line) = section.lines().map(str::trim).find(|l| !l.is_empty()) {
+        let cleaned = first_line
+            .trim_start_matches(['•', '▪', '▸', '►', '-', '*', ' '])
+            .trim();
+        if (6..=110).contains(&cleaned.len()) {
+            return cleaned.to_owned();
+        }
+        if cleaned.len() > 110 {
+            let short = collapse_whitespace(cleaned, 100);
+            if !short.is_empty() {
+                return short;
+            }
+        }
+    }
+    if let Some(book) = parsed.detected_book_name.as_deref() {
+        return format!("{book} — {email_subject}");
+    }
+    email_subject.to_owned()
+}
+
+fn classify_block(
+    block: &str,
+    from: &str,
+    fallback_book: &(Option<String>, Option<String>),
+    keywords: &[String],
+    books: &[Row<Book>],
+    rules: &FilterRules,
+) -> FilterOutcome {
+    let combined_lower = block.to_ascii_lowercase();
     let normalised = combined_lower.replace(['-', '–', '—'], " ");
 
     let mut matched = Vec::new();
@@ -176,8 +748,20 @@ pub fn classify_email(
         return FilterOutcome::RejectedNonSports;
     }
 
-    let sender_and_text = format!("{} {}", from.to_ascii_lowercase(), combined_lower);
-    let (detected_book, detected_book_name) = detect_bookmaker(&sender_and_text, books);
+    let (block_book, block_brand) = detect_bookmaker(&combined_lower, books);
+    let (detected_book, detected_book_name) = if block_book.is_some() || block_brand.is_some() {
+        (block_book, block_brand)
+    } else if !from.is_empty() {
+        let sender_and_text = format!("{} {}", from.to_ascii_lowercase(), combined_lower);
+        let from_match = detect_bookmaker(&sender_and_text, books);
+        if from_match.0.is_some() || from_match.1.is_some() {
+            from_match
+        } else {
+            fallback_book.clone()
+        }
+    } else {
+        fallback_book.clone()
+    };
 
     let (qualifying_count, qualifying_stake, free_count, free_stake) =
         extract_counts_and_stakes(&combined_lower);
@@ -227,6 +811,82 @@ pub fn classify_email(
     }))
 }
 
+/// Returns `true` when `term` appears positively in `normalised` (ignoring explicit
+/// exclusion clauses like "excludes bet builders" or "bet builders do not qualify").
+fn has_positive_term(normalised: &str, term: &str) -> bool {
+    const EXCLUSION_BEFORE: &[&str] = &[
+        "excludes ",
+        "excluding ",
+        "except ",
+        "no ",
+        "not valid on ",
+        "not valid for ",
+        "not eligible on ",
+        "cannot be used on ",
+        "can't be used on ",
+        "does not include ",
+        "do not include ",
+    ];
+    const EXCLUSION_AFTER: &[&str] = &[
+        " excluded",
+        " are excluded",
+        " do not qualify",
+        " does not qualify",
+        " will not qualify",
+        " do not count",
+        " will not count",
+        " not eligible",
+        " are not eligible",
+        " not included",
+        " are not included",
+    ];
+
+    let mut offset = 0usize;
+    while let Some(pos) = normalised[offset..].find(term) {
+        let start = offset + pos;
+        let end = start + term.len();
+        let left_ok = normalised[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !ch.is_alphanumeric());
+        let right_ok = normalised[end..]
+            .chars()
+            .next()
+            .is_none_or(|ch| !ch.is_alphanumeric() || ch == 's');
+        if left_ok && right_ok {
+            let mut before_start = start.saturating_sub(48);
+            while before_start < start && !normalised.is_char_boundary(before_start) {
+                before_start += 1;
+            }
+            let before_window = &normalised[before_start..start];
+            let after_start = if normalised[end..].starts_with('s') {
+                end + 1
+            } else {
+                end
+            };
+            let mut after_end = (after_start + 32).min(normalised.len());
+            while after_end > after_start && !normalised.is_char_boundary(after_end) {
+                after_end -= 1;
+            }
+            let after_window = &normalised[after_start..after_end];
+            let excluded_before = EXCLUSION_BEFORE
+                .iter()
+                .any(|marker| before_window.contains(marker));
+            let excluded_after = EXCLUSION_AFTER
+                .iter()
+                .any(|marker| after_window.starts_with(marker));
+            if !excluded_before && !excluded_after {
+                return true;
+            }
+        }
+        offset = start + 1;
+        while offset < normalised.len() && !normalised.is_char_boundary(offset) {
+            offset += 1;
+        }
+    }
+    false
+}
+
 fn is_bet_builder(normalised: &str) -> bool {
     const BET_BUILDER_TERMS: &[&str] = &[
         "bet builder",
@@ -246,7 +906,7 @@ fn is_bet_builder(normalised: &str) -> bool {
     ];
     BET_BUILDER_TERMS
         .iter()
-        .any(|term| contains_phrase(normalised, term) || normalised.contains(term))
+        .any(|term| has_positive_term(normalised, term))
 }
 
 fn is_non_sports_promo(normalised: &str) -> bool {
@@ -272,7 +932,7 @@ fn is_non_sports_promo(normalised: &str) -> bool {
     ];
     if CASINO_AND_EXOTIC_TERMS
         .iter()
-        .any(|term| contains_phrase(normalised, term))
+        .any(|term| has_positive_term(normalised, term))
     {
         return true;
     }
@@ -865,5 +1525,97 @@ mod tests {
         assert!(cleaned.contains("Claim £5"));
         assert!(cleaned.contains("Free Bet"));
         assert!(!cleaned.contains("color:red"));
+    }
+
+    #[test]
+    fn extracts_multiple_worthwhile_offers_lower_down_ignoring_bet_builder_and_casino_blocks() {
+        let html = r#"
+            <html><head><style>.hero { color: #fff; }</style></head><body>
+            <!--[if mso]><table><tr><td>Outlook filler</td></tr></table><![endif]-->
+            <div class="card">
+                <h2>Sunday Bet Builder Special</h2>
+                <p>Bet &pound;10 on a Premier League Bet Builder and get a &pound;5 Free Bet.</p>
+            </div>
+            <div class="card">
+                <h2>Weekend Football Reload</h2>
+                <p>Place a &pound;10 qualifying single bet on Premier League at min odds 1/2 to get a &pound;5 Free Bet.</p>
+            </div>
+            <div class="card">
+                <h2>Weekly Acca Club</h2>
+                <p>Place &pound;20 on a 4-fold football acca at min odds 1.2 per leg and combined odds 3.0 to receive a &pound;10 Free Bet.</p>
+            </div>
+            <div class="card">
+                <h2>Live Casino Bonus</h2>
+                <p>Wager &pound;10 on Live Roulette for a &pound;5 Free Bet and 50 Free Spins.</p>
+            </div>
+            <div class="footer">
+                <p>18+ BeGambleAware. Free spins, Bet Builders, and T&amp;Cs apply. Unsubscribe anytime.</p>
+            </div>
+            </body></html>
+        "#;
+        let body = strip_html(html);
+        let keywords = vec!["free bet".into(), "reload".into(), "acca".into()];
+        let res = extract_offers_from_email(
+            "Paddy Power <offers@paddypower.com>",
+            "Your Weekend Offers Inside",
+            &body,
+            &keywords,
+            &sample_books(),
+            &FilterRules::default(),
+        );
+
+        assert_eq!(res.skipped_bet_builder, 1);
+        assert_eq!(res.skipped_non_sports, 1);
+        assert_eq!(res.offers.len(), 2);
+
+        assert_eq!(res.offers[0].title, "Weekend Football Reload");
+        assert_eq!(res.offers[0].offer.qualifying_format, Format::Single);
+        assert_eq!(res.offers[0].offer.qualifying_stake, Some(10.0));
+        assert_eq!(res.offers[0].offer.free_stake, Some(5.0));
+        assert_eq!(res.offers[0].offer.min_odds, Some(1.5));
+        assert_eq!(res.offers[0].offer.detected_book.as_deref(), Some("paddypower"));
+
+        assert_eq!(res.offers[1].title, "Weekly Acca Club");
+        assert_eq!(res.offers[1].offer.qualifying_format, Format::Accumulator);
+        assert_eq!(res.offers[1].offer.qualifying_stake, Some(20.0));
+        assert_eq!(res.offers[1].offer.free_stake, Some(10.0));
+        let acca = res.offers[1].offer.qualifying_acca.unwrap();
+        assert_eq!(acca.legs, 4);
+        assert_eq!(acca.min_leg, 1.2);
+        assert_eq!(acca.min_combined, 3.0);
+    }
+
+    #[test]
+    fn multi_bookmaker_roundup_detects_each_bookie_and_allows_bet_builder_exclusions() {
+        let mut books = sample_books();
+        books.push(Row {
+            id: "coral".into(),
+            value: Book {
+                name: "Coral".into(),
+                feed: "coral".into(),
+                status: Status::Known,
+                related_to: None,
+                details: Default::default(),
+            },
+        });
+        let body = "\
+Coral: Bet £10 on any Football Single at min odds 1.50 to get a £5 Free Bet. Bet Builders do not qualify.\n\n\
+Paddy Power: Bet £25 on a 3-fold football acca at combined odds 2.5 to get a £10 Free Bet. Excludes Bet Builders and Free Spins.\n\n\
+Sky Bet: Bet £10 on a RequestABet to get a £5 Free Bet.";
+        let keywords = vec!["free bet".into(), "acca".into()];
+        let res = extract_offers_from_email(
+            "Daily Roundup <digest@example.test>",
+            "Today's Reloads",
+            body,
+            &keywords,
+            &books,
+            &FilterRules::default(),
+        );
+        assert_eq!(res.skipped_bet_builder, 1);
+        assert_eq!(res.offers.len(), 2);
+        assert_eq!(res.offers[0].offer.detected_book.as_deref(), Some("coral"));
+        assert_eq!(res.offers[0].offer.qualifying_stake, Some(10.0));
+        assert_eq!(res.offers[1].offer.detected_book.as_deref(), Some("paddypower"));
+        assert_eq!(res.offers[1].offer.qualifying_stake, Some(25.0));
     }
 }

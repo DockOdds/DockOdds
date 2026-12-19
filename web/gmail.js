@@ -187,6 +187,9 @@ function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDelete
   );
 
   const tags = element("div", null, "chips");
+  if (offer.email_offer_count > 1 && offer.offer_index) {
+    tags.append(badge("Offer " + offer.offer_index + " of " + offer.email_offer_count + " in email", "accent"));
+  }
   if (offer.detected_book_name) {
     tags.append(badge(offer.detected_book_name, "good"));
   }
@@ -232,7 +235,6 @@ function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDelete
 
   const addBtn = button(
     offer.added_task_id ? "Add again" : "Add to To-dos",
-    "primary small",
     () => run(addBtn, "gmail-status", async () => {
       const book = select.value;
       if (!book) throw new Error("Choose a bookmaker before adding to To-dos.");
@@ -245,28 +247,38 @@ function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDelete
       if (res.email_deleted) {
         const dest = res.deleted_destination ? "moved email to " + res.deleted_destination : "deleted email from mailbox";
         notice("gmail-status", "Added " + res.added + " bet(s) to To-dos and " + dest + ".", "success");
+      } else if (deleteEmail && res.remaining_in_email > 0) {
+        notice(
+          "gmail-status",
+          "Added " + res.added + " bet(s) to To-dos (kept email in inbox — " + res.remaining_in_email + " other offer(s) from this email still waiting).",
+          "success",
+        );
       } else if (res.delete_error) {
         notice("gmail-status", "Added " + res.added + " bet(s) to To-dos, but could not delete the email: " + res.delete_error, true);
       } else {
         notice("gmail-status", "Added " + res.added + " bet(s) to To-dos.", "success");
       }
     }),
+    "primary small",
   );
   addBtn.disabled = !goodBooks.length;
 
-  const deleteBtn = button("Delete email", "small danger-ghost", () => run(deleteBtn, "gmail-status", async () => {
-    if (!window.confirm("Move \"" + offer.subject + "\" to Trash/Bin in your email inbox?")) return;
+  const deleteBtn = button("Delete email", () => run(deleteBtn, "gmail-status", async () => {
+    const prompt = offer.email_offer_count > 1
+      ? "Move this email (containing " + offer.email_offer_count + " offers) to Trash/Bin in your email inbox?"
+      : "Move \"" + offer.subject + "\" to Trash/Bin in your email inbox?";
+    if (!window.confirm(prompt)) return;
     const res = await api("/api/gmail/offers/" + encodeURIComponent(offer.message_id) + "/delete-email", "POST");
     await reloadGmail();
     const dest = res?.destination ? "Moved email to " + res.destination + "." : "Deleted email from mailbox.";
     notice("gmail-status", dest, "success");
-  }));
+  }), "small danger-ghost");
   deleteBtn.disabled = !imapConfigured;
 
-  const dismissBtn = button("Dismiss", "small", () => run(dismissBtn, "gmail-status", async () => {
+  const dismissBtn = button("Dismiss", () => run(dismissBtn, "gmail-status", async () => {
     await api("/api/gmail/offers/" + encodeURIComponent(offer.message_id) + "/dismiss", "POST");
     await reloadGmail();
-  }));
+  }), "small");
 
   actions.append(select, addBtn, deleteBtn, dismissBtn);
   const li = element("li", null, "row");

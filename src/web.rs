@@ -59,6 +59,7 @@ async fn script(Path(file): Path<String>) -> Response {
         "app.js" => include_str!("../web/app.js"),
         "bookies.js" => include_str!("../web/bookies.js"),
         "calculator.js" => include_str!("../web/calculator.js"),
+        "calculators.js" => include_str!("../web/calculators.js"),
         "clubs.js" => include_str!("../web/clubs.js"),
         "gmail.js" => include_str!("../web/gmail.js"),
         "ledger.js" => include_str!("../web/ledger.js"),

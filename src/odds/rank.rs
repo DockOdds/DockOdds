@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::{
     calculator::{Calculation, Prices, calculate},
+    calculators::{MoneyBackInput, MoneyBackResult, calculate_money_back},
     ledger::Fixture,
 };
 
@@ -39,6 +40,8 @@ pub struct Match {
     pub available: Option<f64>,
     pub prices: Option<Prices>,
     pub result: Option<Calculation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub money_back: Option<MoneyBackResult>,
     pub odds_diff: Option<f64>,
     pub links: MatchLinks,
 }
@@ -169,7 +172,30 @@ fn matches_for_event(
                 mode: search.mode,
                 stake_returned: search.stake_returned,
             };
-            let result = calculate(prices).ok()?;
+            let (result, money_back) = if let Some(mb) = search.money_back {
+                let mb_result = calculate_money_back(&MoneyBackInput {
+                    back: outcome.price,
+                    lay: opposite.price,
+                    stake: search.stake,
+                    commission: search.settings.commission,
+                    refund_amount: mb.refund_amount,
+                    retention_pct: mb.retention_pct,
+                    trigger_probability_pct: mb.trigger_probability_pct,
+                    underlay: false,
+                })
+                .ok()?;
+                let calc = Calculation {
+                    lay_stake: mb_result.lay_stake,
+                    liability: mb_result.liability,
+                    cash: mb_result.cash,
+                    win: mb_result.win,
+                    lose: mb_result.lose_with_refund,
+                    expected_pence: mb_result.expected_pence,
+                };
+                (calc, Some(mb_result))
+            } else {
+                (calculate(prices).ok()?, None)
+            };
             if !search.filters.allows_prices(prices, &result) {
                 return None;
             }
@@ -213,6 +239,7 @@ fn matches_for_event(
                 available,
                 prices: fresh.then_some(prices),
                 result: fresh.then_some(result),
+                money_back: fresh.then_some(money_back).flatten(),
                 odds_diff,
                 links,
             })
@@ -309,6 +336,7 @@ mod tests {
             mode: Mode::Qualifying,
             stake: 10.0,
             stake_returned: false,
+            money_back: None,
             deadline: None,
             filters,
             hours: 24,
@@ -449,5 +477,38 @@ mod tests {
         assert_eq!(results[1].odds_diff, Some(0.06));
         assert_eq!(results[2].odds_diff, Some(0.05));
         assert_eq!(results[3].odds_diff, Some(0.8));
+    }
+
+    #[test]
+    fn money_back_finder_ranks_highest_guaranteed_profit_first() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).unwrap();
+        let fresh = Some(now - Duration::minutes(5));
+        let saved = Saved {
+            snapshot: super::super::cache::Snapshot {
+                fetched_at: now - Duration::minutes(5),
+                events: vec![
+                    event_with("low-odds", now + Duration::hours(2), 1.5, 1.52, fresh, Some(50.0)),
+                    event_with("high-odds", now + Duration::hours(3), 6.0, 6.1, fresh, Some(50.0)),
+                    event_with("mid-odds", now + Duration::hours(4), 3.0, 3.05, fresh, Some(50.0)),
+                ],
+            },
+            hours: 6,
+            expires_at: now + Duration::hours(5),
+        };
+        let mut search = sample_search(Filters::default());
+        search.money_back = Some(crate::calculators::MoneyBackScope {
+            refund_amount: 10.0,
+            retention_pct: 75.0,
+            trigger_probability_pct: None,
+            sequential_only: false,
+        });
+        let feed = sample_feed();
+        let results = rank_for_league(&saved, &search, "soccer_epl", &feed, now);
+        let ordered: Vec<&str> = results.iter().map(|row| row.fixture.id.as_str()).collect();
+        // Higher odds extract much more guaranteed profit on risk-free money-back offers!
+        assert_eq!(ordered, vec!["high-odds", "mid-odds", "low-odds"]);
+        let best_mb = results[0].money_back.as_ref().unwrap();
+        assert!(best_mb.expected_pence > 580);
+        assert!(best_mb.expected_pence > results[2].money_back.as_ref().unwrap().expected_pence);
     }
 }

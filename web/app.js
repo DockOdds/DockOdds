@@ -1,4 +1,5 @@
 import { setupBookies } from "./bookies.js";
+import { setupCalculators } from "./calculators.js";
 import { setupClubs } from "./clubs.js";
 import { setupGmail } from "./gmail.js";
 import { setupLedger } from "./ledger.js";
@@ -8,7 +9,7 @@ import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, badge, dateTime, element, notice, providerName, run, setCurrency, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "gmail", "history", "settings"];
+const pages = ["summaries", "bookies", "matches", "calculators", "tasks", "clubs", "gmail", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
@@ -273,6 +274,7 @@ function flashStatus(message) {
   }, 6000);
 }
 
+const calculatorsView = setupCalculators();
 const matcher = setupMatcher({
   onLogged: async info => {
     await reload({ resetMatcher: true });
@@ -285,6 +287,16 @@ const matcher = setupMatcher({
   onBookUpdated: () => reload({ resetMatcher: false }),
   onRefreshed: refreshUsage,
   switchExchange,
+  openCalculator: payload => {
+    calculatorsView.openWith(payload);
+    location.hash = "calculators";
+    window.scrollTo(0, 0);
+  },
+  openAccaCatcher: payload => {
+    calculatorsView.openAccaCatcher(payload);
+    location.hash = "calculators";
+    window.scrollTo(0, 0);
+  },
 });
 const tasksView = setupTasks({
   reload,
@@ -347,6 +359,7 @@ async function reload({ resetMatcher = false } = {}) {
   renderClubs(workspace);
   gmailView.configure(workspace);
   settingsView.render(workspace);
+  calculatorsView.configure(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }
 
@@ -455,6 +468,7 @@ async function showPage() {
       else link.removeAttribute("aria-current");
     }
     if (page === "bookies") await bookies.load();
+    if (page === "calculators") calculatorsView.computeNow();
     if (page === "gmail") await gmailView.load();
     if (page === "history") await renderHistory();
     if (page === "summaries") await renderSummaries();

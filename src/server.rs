@@ -19,8 +19,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, clubs, ev, external_api, gmail, ledger, maintenance, odds,
-    secrets::Secrets, settings, store::Store, tasks,
+    auth::Auth, books, calculator, calculators, clubs, ev, external_api, gmail, ledger,
+    maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -98,6 +98,7 @@ pub fn routes(app: Shared) -> Router {
             post(books::start_welcome_offer),
         )
         .route("/api/calculate", post(calculator::run))
+        .route("/api/calculators", post(calculators::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))
         .route("/api/tasks/ev", get(ev::show))
@@ -198,6 +199,7 @@ pub fn routes(app: Shared) -> Router {
             get(external_api::list_bets).post(external_api::log_bet),
         )
         .route("/api/v1/bets/{id}/offer", put(ledger::review::link_offer))
+        .route("/api/v1/calculators", post(calculators::run))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             external_api::require_bearer,
@@ -3206,6 +3208,193 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("Good EV Reload")
+        );
+    }
+
+    #[tokio::test]
+    async fn calculators_and_money_back_finders_work_over_http() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let script = client
+            .get(format!("{}/calculators.js", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(script.status(), StatusCode::OK);
+
+        // Exercise POST /api/calculators across key modes.
+        let mb: Value = client
+            .post(format!("{}/api/calculators", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "calculator": "money_back",
+                "back": 5.0,
+                "lay": 5.1,
+                "stake": 10.0,
+                "commission": 2.0,
+                "refund_amount": 10.0,
+                "retention_pct": 75.0
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(mb["calculator"], "money_back");
+        assert_eq!(mb["lay_stake"], 8.37);
+        assert!(mb["expected_pence"].as_i64().unwrap() > 550);
+
+        let ep: Value = client
+            .post(format!("{}/api/calculators", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "calculator": "early_payout",
+                "back": 3.0,
+                "lay": 3.05,
+                "stake": 20.0,
+                "commission": 2.0,
+                "cashout_back_odds": 1.2
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ep["calculator"], "early_payout");
+        assert!(ep["guaranteed_locked_profit"].as_f64().unwrap() > 8.0);
+
+        let bad = client
+            .post(format!("{}/api/calculators", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "calculator": "money_back",
+                "back": 0.9,
+                "lay": 2.0,
+                "stake": 10.0,
+                "commission": 2.0,
+                "refund_amount": 10.0,
+                "retention_pct": 75.0
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // Add Coral bookmaker and seed 3 saved fixtures into SQLite cache.
+        let _ = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+
+        let now = Utc::now();
+        let make_event = |id: &str, hours: i64, back: f64, lay: f64| {
+            json!({
+                "id": id,
+                "home_team": format!("Home {id}"),
+                "away_team": format!("Away {id}"),
+                "commence_time": (now + chrono::Duration::hours(hours)).to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": "coral",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [{ "name": "Home", "price": back, "last_update": now.to_rfc3339() }]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h_lay",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [{ "name": "Home", "price": lay, "bet_limit": 100.0, "last_update": now.to_rfc3339() }]
+                        }]
+                    }
+                ]
+            })
+        };
+        let snapshot: odds::cache::Snapshot = serde_json::from_value(json!({
+            "fetched_at": now.to_rfc3339(),
+            "events": [
+                make_event("e1", 3, 1.5, 1.52),
+                make_event("e2", 6, 1.6, 1.62),
+                make_event("e3", 9, 5.0, 5.1)
+            ]
+        }))
+        .unwrap();
+        {
+            let db = server.store.open().unwrap();
+            crate::store::put(&db, "odds", "soccer_epl/coral/smarkets", &snapshot).unwrap();
+        }
+
+        // Singles Money Back Finder ranks the 5.0/5.1 match first.
+        let singles: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "league": "soccer_epl",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "money_back": { "refund_amount": 10.0, "retention_pct": 75.0 }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rows = singles["matches"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["fixture"]["id"], "e3");
+        assert!(rows[0]["money_back"]["expected_pence"].as_i64().unwrap() > 550);
+
+        // Accas Money Back (Acca Insurance) Finder computes lock-in profit and per-leg plan.
+        let accas: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "league": "soccer_epl",
+                "stake": 10.0,
+                "legs": 3,
+                "min_leg": 1.0,
+                "min_combined": 1.0,
+                "verified_only": true,
+                "money_back": {
+                    "refund_amount": 10.0,
+                    "retention_pct": 75.0,
+                    "sequential_only": true
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let acca_rows = accas["accas"].as_array().unwrap();
+        assert_eq!(acca_rows.len(), 1);
+        assert_eq!(acca_rows[0]["money_back"]["sequential_ok"], true);
+        assert_eq!(
+            acca_rows[0]["money_back"]["legs_plan"].as_array().unwrap().len(),
+            3
         );
     }
 }

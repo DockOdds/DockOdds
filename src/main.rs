@@ -23,6 +23,7 @@
 mod auth;
 mod books;
 mod calculator;
+mod calculators;
 mod clubs;
 mod ev;
 mod external_api;

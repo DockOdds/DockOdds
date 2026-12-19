@@ -78,6 +78,17 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       : "16-character Google App Password";
     $("imap-remove").hidden = !configured && !info?.has_password;
     $("imap-test").disabled = !configured;
+    const cfg = info?.config ?? {};
+    const filters = cfg.filters ?? {};
+    $("imap-lookback-days").value = cfg.lookback_days ?? 7;
+    $("imap-max-messages").value = cfg.max_messages ?? 50;
+    $("imap-keywords").value = Array.isArray(cfg.keywords) ? cfg.keywords.join(", ") : "";
+    $("imap-allow-singles").checked = filters.allow_singles ?? true;
+    $("imap-allow-accas").checked = filters.allow_accas ?? true;
+    $("imap-exclude-bet-builders").checked = filters.exclude_bet_builders ?? true;
+    $("imap-exclude-non-sports").checked = filters.exclude_non_sports ?? true;
+    $("imap-auto-add").checked = Boolean(cfg.auto_add_todos);
+    $("imap-delete-after-add").checked = Boolean(cfg.delete_after_add);
     $("imap-badge").replaceChildren(
       !enabled
         ? badge("Off", "neutral")
@@ -127,6 +138,28 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await reload({ resetMatcher: false });
     await loadImap();
     notice("imap-status", "Email IMAP settings saved. Click Test connection to verify.", "success");
+  });
+
+  submit("imap-rules-form", "imap-status", async () => {
+    const keywords = $("imap-keywords").value
+      .split(",")
+      .map(part => part.trim())
+      .filter(Boolean);
+    await api("/api/gmail/config", "PUT", {
+      keywords,
+      lookback_days: Math.trunc(number("imap-lookback-days") ?? 7),
+      max_messages: Math.trunc(number("imap-max-messages") ?? 50),
+      filters: {
+        allow_singles: $("imap-allow-singles").checked,
+        allow_accas: $("imap-allow-accas").checked,
+        exclude_bet_builders: $("imap-exclude-bet-builders").checked,
+        exclude_non_sports: $("imap-exclude-non-sports").checked,
+      },
+      auto_add_todos: $("imap-auto-add").checked,
+      delete_after_add: $("imap-delete-after-add").checked,
+    });
+    await loadImap();
+    notice("imap-status", "Email scanner rules saved.", "success");
   });
 
   $("imap-test").addEventListener("click", () => run($("imap-test"), "imap-status", async () => {

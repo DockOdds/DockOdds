@@ -947,6 +947,47 @@
                   <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
                 </div>
               </form>
+              <form id="imap-rules-form" method="post" class="subpanel">
+                <h3>Scanner filters &amp; automation</h3>
+                <div class="fields">
+                  <label>Lookback window (days)
+                    <input id="imap-lookback-days" type="number" min="1" max="90" step="1" value="7" required>
+                  </label>
+                  <label>Max emails per scan
+                    <input id="imap-max-messages" type="number" min="5" max="100" step="1" value="50" required>
+                  </label>
+                </div>
+                <label>Offer keywords (comma-separated)
+                  <input id="imap-keywords" maxlength="1000" placeholder="free bet, reload, bet &amp; get, acca, money back">
+                </label>
+                <label class="check">
+                  <input id="imap-allow-singles" type="checkbox" checked>
+                  Include single-bet reload offers
+                </label>
+                <label class="check">
+                  <input id="imap-allow-accas" type="checkbox" checked>
+                  Include accumulator (acca) reload offers
+                </label>
+                <label class="check">
+                  <input id="imap-exclude-bet-builders" type="checkbox" checked>
+                  Exclude Bet Builders
+                </label>
+                <label class="check">
+                  <input id="imap-exclude-non-sports" type="checkbox" checked>
+                  Exclude casino / slots / non-sports promos
+                </label>
+                <label class="check">
+                  <input id="imap-auto-add" type="checkbox">
+                  Automatically add matched offers to To-dos
+                </label>
+                <label class="check">
+                  <input id="imap-delete-after-add" type="checkbox">
+                  Move processed offer emails to Trash/Bin after adding
+                </label>
+                <div class="actions">
+                  <button type="submit">Save scanner rules</button>
+                </div>
+              </form>
             </div>
             <p class="notice" id="imap-status" role="status"></p>
           </section>

@@ -2942,4 +2942,89 @@ mod tests {
         assert_eq!(done_offers["offers"][0]["net_pence"], q_pence + f_pence);
         assert!(done_offers["offers"][0]["net_pence"].as_i64().unwrap() > 0);
     }
+
+    #[tokio::test]
+    async fn auto_log_lesser_settles_existing_open_bets_automatically() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Log a qualifying bet while auto_log_profit is OFF -> stays open.
+        let log_res = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": "0123456789abcdef0123456789abcdef",
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "prices": {
+                    "back": 2.0,
+                    "lay": 2.04,
+                    "stake": 10.0,
+                    "commission": 2.0,
+                    "mode": "qualifying",
+                    "stake_returned": false
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(log_res.status(), StatusCode::OK);
+
+        let before: Value = client
+            .get(format!("{}/api/ledger", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(before["open"].as_array().unwrap().len(), 1);
+        assert_eq!(before["recent_settled"].as_array().unwrap().len(), 0);
+        let expected_lowest = before["open"][0]["value"]["expected_pence"].as_i64().unwrap();
+
+        // Enable auto_log_profit with profit_strategy = "lesser" (take the lowest).
+        let save_maint = client
+            .put(format!("{}/api/maintenance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "bet_retention_days": 180,
+                "auto_log_profit": true,
+                "profit_strategy": "lesser"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_maint.status(), StatusCode::NO_CONTENT);
+
+        // Bet log must now have 0 open bets and 1 auto-settled bet at the lowest outcome.
+        let after: Value = client
+            .get(format!("{}/api/ledger", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["open"].as_array().unwrap().len(), 0);
+        assert_eq!(after["recent_settled"].as_array().unwrap().len(), 1);
+        assert_eq!(after["realised_pence"].as_i64().unwrap(), expected_lowest);
+    }
 }

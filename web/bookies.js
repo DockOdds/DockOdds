@@ -123,6 +123,7 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
         selected = row.id;
         renderList(rows);
         showBook();
+        openStatusCard(row);
       }, "bookie-pick");
       pick.setAttribute("aria-pressed", String(row.id === selected));
       const meta = element("div", null, "bookie-pick-meta");
@@ -223,6 +224,49 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("book-name").focus();
   }
 
+  function openStatusCard(row) {
+    const dialog = $("bookie-status-dialog");
+    if (!dialog || !row) return;
+    $("bookie-dialog-name").textContent = row.value.name;
+    const [label, tone] = categoryMeta[row.value.category] ?? [row.value.category, "neutral"];
+    $("bookie-dialog-badge").replaceChildren(badge(label, tone));
+    const saved = row.value.saved_category ?? row.value.category;
+    const linkedNote = row.value.category === "gubbed" && saved !== "gubbed"
+      ? "Blocked via linked bookie (saved as " + (categoryMeta[saved]?.[0] ?? saved) + "). "
+      : "";
+    $("bookie-dialog-summary").textContent = linkedNote + description(row.id);
+    for (const btn of $("bookie-dialog-choices").querySelectorAll("button[data-label]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.label === saved));
+      btn.disabled = false;
+    }
+    $("bookie-dialog-matcher").hidden = row.value.category !== "good";
+    notice("bookie-dialog-status");
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function changeBookCategory(row, target, statusId, controls, closeDialog = false) {
+    const saved = row.value.saved_category ?? row.value.category;
+    if (target === saved) {
+      if (closeDialog && $("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+      return;
+    }
+    run(null, statusId, async () => {
+      for (const item of controls) item.disabled = true;
+      try {
+        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+          name: row.value.name, feed: row.value.feed, category: target,
+        });
+        if (closeDialog && $("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+        await reload({ resetMatcher: true });
+        await load();
+        const [label] = categoryMeta[target] ?? [target];
+        notice("bookies-status", "Marked " + row.value.name + " as " + label + ".", "success");
+      } finally {
+        for (const item of controls) item.disabled = false;
+      }
+    });
+  }
+
   function updateQuickCategory(row) {
     const saved = row.value.saved_category ?? row.value.category;
     for (const btn of $("bookie-label-switch").querySelectorAll("button[data-label]")) {
@@ -259,23 +303,25 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     const row = book();
     const target = btn?.dataset.label;
     if (!btn || !row || !target) return;
-    const saved = row.value.saved_category ?? row.value.category;
-    if (target === saved) return;
-    const groupButtons = [...$("bookie-label-switch").querySelectorAll("button[data-label]")];
-    run(btn, "bookies-status", async () => {
-      for (const item of groupButtons) item.disabled = true;
-      try {
-        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
-          name: row.value.name, feed: row.value.feed, category: target,
-        });
-        await reload({ resetMatcher: true });
-        await load();
-        const [label] = categoryMeta[target] ?? [target];
-        notice("bookies-status", "Marked " + row.value.name + " as " + label + ".", "success");
-      } finally {
-        for (const item of groupButtons) item.disabled = false;
-      }
-    });
+    const controls = [...$("bookie-label-switch").querySelectorAll("button[data-label]")];
+    changeBookCategory(row, target, "bookies-status", controls, false);
+  });
+  $("bookie-dialog-choices").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-label]");
+    const row = book();
+    const target = btn?.dataset.label;
+    if (!btn || !row || !target) return;
+    const controls = [...$("bookie-dialog-choices").querySelectorAll("button[data-label]")];
+    changeBookCategory(row, target, "bookie-dialog-status", controls, true);
+  });
+  $("bookie-dialog-close").addEventListener("click", () => $("bookie-status-dialog").close());
+  $("bookie-dialog-x").addEventListener("click", () => $("bookie-status-dialog").close());
+  $("bookie-dialog-matcher").addEventListener("click", () => {
+    $("bookie-status-dialog").close();
+    openMatcher(selected, league());
+  });
+  $("bookie-status-dialog").addEventListener("click", event => {
+    if (event.target === $("bookie-status-dialog")) $("bookie-status-dialog").close();
   });
   $("bookie-add").addEventListener("click", () => openEditor(""));
   $("bookie-edit").addEventListener("click", () => openEditor(selected));

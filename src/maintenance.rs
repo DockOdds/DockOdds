@@ -160,6 +160,9 @@ pub async fn save(State(app): State<Shared>, Json(config): Json<Config>) -> Resu
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     store::put(&tx, "settings", "maintenance", &config)?;
+    if config.auto_log_profit {
+        ledger::review::auto_settle_open_bets(&tx, config.profit_strategy)?;
+    }
     tx.commit()?;
     app.maintenance.notify_updated();
     Ok(StatusCode::NO_CONTENT)

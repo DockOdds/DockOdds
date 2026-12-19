@@ -25,7 +25,7 @@
         <a href="#matches">Odds Search</a>
         <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
         <a href="#clubs">Bet clubs</a>
-        <a href="#gmail">Email</a>
+        <a href="#gmail" id="nav-gmail" hidden>Email</a>
         <a href="#history">Bet log</a>
         <a href="#settings">Settings</a>
       </nav>
@@ -911,36 +911,43 @@
               <h2>Email inbox (IMAP)</h2>
               <span id="imap-badge"></span>
             </div>
-            <p class="muted small">
-              For Gmail, create a 16-character App Password at
-              <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
-              (requires 2-Step Verification). Scans stay read-only (never marking emails as read); deleting an item moves it to your mailbox Trash/Bin over TLS.
-            </p>
-            <form id="imap-form" method="post">
-              <label>Email address
-                <input id="imap-email" type="email" maxlength="254" autocomplete="username" placeholder="you@gmail.com" required>
-              </label>
-              <label>IMAP App Password
-                <input id="imap-password" type="password" maxlength="256" autocomplete="new-password" placeholder="16-character App Password (leave blank to keep existing)">
-              </label>
-              <div class="fields">
-                <label>IMAP server
-                  <input id="imap-host" maxlength="253" autocapitalize="off" spellcheck="false" value="imap.gmail.com" required>
+            <label class="check">
+              <input id="imap-enabled" type="checkbox">
+              Enable Email offer scanner (optional — shows the Email page in the top navigation)
+            </label>
+            <small>Off by default. Leave unchecked to hide the Email page; everything else in DockOdds works without it.</small>
+            <div id="imap-config-body" hidden>
+              <p class="muted small">
+                For Gmail, create a 16-character App Password at
+                <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
+                (requires 2-Step Verification). Scans stay read-only (never marking emails as read); deleting an item moves it to your mailbox Trash/Bin over TLS.
+              </p>
+              <form id="imap-form" method="post">
+                <label>Email address
+                  <input id="imap-email" type="email" maxlength="254" autocomplete="username" placeholder="you@gmail.com" required>
                 </label>
-                <label>Port (TLS)
-                  <input id="imap-port" type="number" min="1" max="65535" step="1" value="993" required>
+                <label>IMAP App Password
+                  <input id="imap-password" type="password" maxlength="256" autocomplete="new-password" placeholder="16-character App Password (leave blank to keep existing)">
                 </label>
-              </div>
-              <label>Mailbox folder
-                <input id="imap-mailbox" maxlength="64" autocapitalize="off" spellcheck="false" value="INBOX" required>
-              </label>
-              <small>Stored privately in your local <code>secrets.sqlite</code> vault — never committed or logged.</small>
-              <div class="actions">
-                <button type="submit" class="primary">Save email settings</button>
-                <button type="button" id="imap-test">Test connection</button>
-                <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
-              </div>
-            </form>
+                <div class="fields">
+                  <label>IMAP server
+                    <input id="imap-host" maxlength="253" autocapitalize="off" spellcheck="false" value="imap.gmail.com" required>
+                  </label>
+                  <label>Port (TLS)
+                    <input id="imap-port" type="number" min="1" max="65535" step="1" value="993" required>
+                  </label>
+                </div>
+                <label>Mailbox folder
+                  <input id="imap-mailbox" maxlength="64" autocapitalize="off" spellcheck="false" value="INBOX" required>
+                </label>
+                <small>Stored privately in your local <code>secrets.sqlite</code> vault — never committed or logged.</small>
+                <div class="actions">
+                  <button type="submit" class="primary">Save email settings</button>
+                  <button type="button" id="imap-test">Test connection</button>
+                  <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
+                </div>
+              </form>
+            </div>
             <p class="notice" id="imap-status" role="status"></p>
           </section>
         </div>

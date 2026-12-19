@@ -333,6 +333,7 @@ async function reload({ resetMatcher = false } = {}) {
   setCurrency(settings.value.currency);
   applyTheme(settings.theme);
   renderApiUsage(settings);
+  $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
   bookies.configure(workspace);
   renderTasks(workspace);
   renderClubs(workspace);
@@ -435,7 +436,10 @@ function showSignIn() {
 async function showPage() {
   if (!$("workspace").hidden) {
     const requested = location.hash.slice(1).split("?")[0];
-    const page = pages.includes(requested) ? requested : "summaries";
+    const emailEnabled = Boolean(workspace?.settings?.email_scanner?.enabled);
+    const page = pages.includes(requested) && (requested !== "gmail" || emailEnabled)
+      ? requested
+      : "summaries";
     for (const id of pages) {
       $(id).hidden = id !== page;
       const link = $("nav").querySelector("a[href='#" + id + "']");

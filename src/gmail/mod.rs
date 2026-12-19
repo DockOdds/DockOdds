@@ -91,6 +91,8 @@ impl Default for Gmail {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     pub host: String,
     pub port: u16,
     pub mailbox: String,
@@ -106,6 +108,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            enabled: None,
             host: DEFAULT_IMAP_HOST.into(),
             port: DEFAULT_IMAP_PORT,
             mailbox: DEFAULT_MAILBOX.into(),
@@ -183,6 +186,7 @@ pub struct OfferHit {
 
 #[derive(Debug, Serialize)]
 pub struct StatusReport {
+    pub enabled: bool,
     pub configured: bool,
     pub email: Option<String>,
     pub has_password: bool,
@@ -191,6 +195,11 @@ pub struct StatusReport {
     pub mailbox: String,
     pub config: Config,
     pub offers: Vec<OfferHit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EnabledInput {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,6 +335,28 @@ fn normalise_app_password(host: &str, raw: &str) -> String {
     trimmed.to_owned()
 }
 
+/// Returns whether the optional Email offer scanner is currently opted-in.
+/// Defaults to `false` on fresh installs, or `true` if IMAP credentials are already saved and not explicitly disabled.
+pub fn is_enabled(app: &Shared, db: &rusqlite::Connection) -> Result<bool> {
+    let cfg = read_config(db)?;
+    let configured = read_imap_credentials(app, &cfg)?.is_some();
+    Ok(cfg.enabled.unwrap_or(configured))
+}
+
+/// HTTP handler for `PUT /api/gmail/enabled`; turns the optional Email offer scanner on or off.
+pub async fn set_enabled(
+    State(app): State<Shared>,
+    Json(input): Json<EnabledInput>,
+) -> Result<Json<serde_json::Value>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut cfg = read_config(&tx)?;
+    cfg.enabled = Some(input.enabled);
+    store::put(&tx, "settings", "gmail", &cfg)?;
+    tx.commit()?;
+    Ok(Json(serde_json::json!({ "enabled": input.enabled })))
+}
+
 /// HTTP handler for `GET /api/gmail`; returns IMAP configuration status, filters, and detected offers.
 pub async fn status(State(app): State<Shared>) -> Result<Json<StatusReport>> {
     let email = app
@@ -339,9 +370,12 @@ pub async fn status(State(app): State<Shared>) -> Result<Json<StatusReport>> {
         .is_some_and(|s| !s.is_empty());
     let db = app.store.open()?;
     let config = read_config(&db)?;
+    let configured = email.is_some() && has_password;
+    let enabled = config.enabled.unwrap_or(configured);
     let offers = list_active_offers(&db)?;
     Ok(Json(StatusReport {
-        configured: email.is_some() && has_password,
+        enabled,
+        configured,
         email,
         has_password,
         host: config.host.clone(),
@@ -404,6 +438,7 @@ pub async fn save_imap(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut cfg = read_config(&tx)?;
+    cfg.enabled = Some(true);
     cfg.host = host.to_owned();
     cfg.port = port;
     cfg.mailbox = mailbox.to_owned();
@@ -422,6 +457,12 @@ pub async fn save_imap(
 
 /// HTTP handler for `DELETE /api/gmail/imap`; removes stored IMAP email and App Password from the private vault.
 pub async fn remove_imap(State(app): State<Shared>) -> Result<StatusCode> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut cfg = read_config(&tx)?;
+    cfg.enabled = Some(false);
+    store::put(&tx, "settings", "gmail", &cfg)?;
+    tx.commit()?;
     app.secrets.save(SECRET_IMAP_EMAIL, None)?;
     app.secrets.save(SECRET_IMAP_PASSWORD, None)?;
     for legacy in LEGACY_OAUTH_SECRETS {
@@ -663,10 +704,20 @@ fn batch_from_hit(book: String, hit: &OfferHit) -> PlannedTodoBatch {
 
 /// HTTP handler for `POST /api/gmail/scan`; scans IMAP emails, applies reload/acca/single filters, and optionally auto-ingests To-dos.
 pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
-    let (config, books) = {
+    let (config, books, enabled) = {
         let db = app.store.open()?;
-        (read_config(&db)?, store::list::<Book>(&db, "book")?)
+        (
+            read_config(&db)?,
+            store::list::<Book>(&db, "book")?,
+            is_enabled(&app, &db)?,
+        )
     };
+    if !enabled {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "Email offer scanner is disabled. Enable it in Settings → Email (IMAP).",
+        ));
+    }
     let creds = read_imap_credentials(&app, &config)?.ok_or_else(|| {
         Error::bad("Save your email address and IMAP App Password in Settings first.")
     })?;

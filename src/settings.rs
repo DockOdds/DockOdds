@@ -395,6 +395,9 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "external_api": {
             "enabled": value.external_api_enabled,
             "token_configured": crate::external_api::has_token(&app)?,
+        },
+        "email_scanner": {
+            "enabled": crate::gmail::is_enabled(&app, &db)?,
         }
     })))
 }

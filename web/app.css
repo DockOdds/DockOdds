@@ -874,6 +874,36 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   background: var(--surface-subtle);
 }
 #task-form .task-bet-group { width: 100%; min-width: 0; }
+.task-group {
+  display: grid;
+  gap: .65rem;
+  padding: .9rem 1rem;
+  border: 1.5px solid var(--wash-border);
+  border-left: 4px solid var(--green);
+  border-radius: .75rem;
+  background: var(--surface-subtle);
+}
+.task-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .7rem;
+  flex-wrap: wrap;
+}
+.task-group-head strong { display: block; font-size: .98rem; font-weight: 700; color: var(--ink); }
+.task-group-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .45rem;
+}
+.task-group-items .row {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  padding: .7rem .85rem;
+}
 .club-detail { display: grid; gap: .25rem; min-width: 0; flex: 1; }
 .club-progress { display: grid; gap: .25rem; margin-top: .2rem; max-width: 24rem; }
 .club-meter { display: block; width: 100%; height: .48rem; accent-color: var(--green); }

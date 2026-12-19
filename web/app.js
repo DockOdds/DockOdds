@@ -286,17 +286,25 @@ const matcher = setupMatcher({
   onRefreshed: refreshUsage,
   switchExchange,
 });
-const bookies = setupBookies({ reload, switchExchange, openMatcher: (book, league, pick = null) => {
-  location.hash = "matches";
-  matcher.openBook(book, league, pick);
-  window.scrollTo(0, 0);
-} });
-const renderTasks = setupTasks({
+const tasksView = setupTasks({
   reload,
   open: task => {
     location.hash = "matches";
     matcher.open(task);
     window.scrollTo(0, 0);
+  },
+});
+const bookies = setupBookies({
+  reload,
+  switchExchange,
+  openMatcher: (book, league, pick = null) => {
+    location.hash = "matches";
+    matcher.openBook(book, league, pick);
+    window.scrollTo(0, 0);
+  },
+  openWelcomeOffer: payload => {
+    location.hash = "tasks";
+    tasksView.prefillWelcomeOffer(payload);
   },
 });
 const renderClubs = setupClubs({
@@ -334,7 +342,7 @@ async function reload({ resetMatcher = false } = {}) {
   applyTheme(settings.theme);
   renderApiUsage(settings);
   bookies.configure(workspace);
-  renderTasks(workspace);
+  tasksView.render(workspace);
   renderClubs(workspace);
   gmailView.configure(workspace);
   settingsView.render(workspace);

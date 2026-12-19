@@ -321,7 +321,7 @@ pub fn extract_offers_from_email(
     if sections.len() > 1 {
         let mut seen_fingerprints: Vec<OfferFingerprint> = Vec::new();
         for section in &sections {
-            if is_legal_footer_noise(section) {
+            if is_legal_footer_noise(section) || is_terms_or_faq_noise(section) {
                 continue;
             }
             match classify_block(
@@ -333,13 +333,10 @@ pub fn extract_offers_from_email(
                 rules,
             ) {
                 FilterOutcome::Matched(parsed) => {
-                    // Require at least one concrete stake, odds, acca, or multiple-keyword signal
-                    // on sub-sections so stray footer mentions don't create empty phantom cards.
-                    let substantive = parsed.qualifying_stake.is_some()
-                        || parsed.free_stake.is_some()
-                        || parsed.min_odds.is_some()
-                        || parsed.qualifying_acca.is_some()
-                        || parsed.matched_keywords.len() >= 2;
+                    // Require at least one concrete stake or reward amount on sub-sections so
+                    // T&C / FAQ paragraphs or stray footer mentions never become phantom cards.
+                    let substantive =
+                        parsed.qualifying_stake.is_some() || parsed.free_stake.is_some();
                     if !substantive {
                         continue;
                     }
@@ -693,19 +690,70 @@ fn is_legal_footer_noise(section: &str) -> bool {
     q.is_none() && f.is_none()
 }
 
+/// Filters out T&C / FAQ fine-print blocks (e.g. "Selected cust only...", "4. What can I do
+/// with the Free Bet Token?", "Remember to use your Free Bet within 7 days") so they don't
+/// spawn duplicate or empty cards alongside the actual offer above.
+fn is_terms_or_faq_noise(section: &str) -> bool {
+    let lower = section.to_ascii_lowercase();
+    let trimmed = lower.trim_start_matches(['•', '▪', '▸', '-', '*', ' ']);
+    const FAQ_OR_TC_STARTS: &[&str] = &[
+        "selected cust",
+        "selected customers only",
+        "18+",
+        "18+.",
+        "t&cs apply",
+        "terms & conditions",
+        "terms and conditions",
+        "significant terms",
+        "full terms",
+        "important terms",
+        "general terms",
+        "remember to use your free bet",
+        "what can i do with",
+        "how do i use",
+        "how to use your free bet",
+        "frequently asked",
+    ];
+    const FAQ_CONTAINS: &[&str] = &[
+        "what can i do with the free bet",
+        "remember to use your free bet token",
+        "free bet token within 7 days",
+        "or it will expire",
+        "max stakes apply",
+        "max win:",
+        "selected cust only",
+    ];
+    let looks_like_tc = FAQ_OR_TC_STARTS.iter().any(|p| trimmed.starts_with(p))
+        || FAQ_CONTAINS.iter().any(|m| lower.contains(m));
+    if !looks_like_tc {
+        return false;
+    }
+    let (_, q, _, f) = extract_counts_and_stakes(&lower);
+    // Genuine T&C / FAQ boilerplate has no new qualifying bet + free bet pair.
+    q.is_none() || f.is_none()
+}
+
 fn derive_section_title(section: &str, email_subject: &str, parsed: &ParsedOffer) -> String {
-    if let Some(first_line) = section.lines().map(str::trim).find(|l| !l.is_empty()) {
-        let cleaned = first_line
-            .trim_start_matches(['•', '▪', '▸', '►', '-', '*', ' '])
+    for raw_line in section.lines() {
+        let cleaned = raw_line
+            .trim()
+            .trim_start_matches(['•', '▪', '▸', '►', '-', '*', '[', '(', ' '])
+            .trim_end_matches([']', ')', '|', ' '])
             .trim();
-        if (6..=110).contains(&cleaned.len()) {
+        if cleaned.len() < 6
+            || cleaned.starts_with("http://")
+            || cleaned.starts_with("https://")
+            || cleaned.contains("://")
+            || is_divider_line(cleaned)
+        {
+            continue;
+        }
+        if cleaned.len() <= 110 {
             return cleaned.to_owned();
         }
-        if cleaned.len() > 110 {
-            let short = collapse_whitespace(cleaned, 100);
-            if !short.is_empty() {
-                return short;
-            }
+        let short = collapse_whitespace(cleaned, 100);
+        if !short.is_empty() {
+            return short;
         }
     }
     if let Some(book) = parsed.detected_book_name.as_deref() {
@@ -936,10 +984,59 @@ fn is_non_sports_promo(normalised: &str) -> bool {
     {
         return true;
     }
-    let mentions_racing = contains_phrase(normalised, "horse racing")
-        || contains_phrase(normalised, "greyhounds")
-        || contains_phrase(normalised, "cheltenham")
-        || contains_phrase(normalised, "grand national");
+    const RACING_EXPLICIT_TERMS: &[&str] = &[
+        "horse racing",
+        "greyhounds",
+        "greyhound racing",
+        "your horse",
+        "racecard",
+        "finishes 2nd",
+        "finishes 3rd",
+        "finish 2nd",
+        "2nd, 3rd",
+        "2nd or 3rd",
+        "beaten by a neck",
+        "beaten by a head",
+        "beaten by a length",
+        "non runner",
+        "furlong",
+        "steeplechase",
+        "hurdle",
+        "flat racing",
+        "jump racing",
+        "all weather racing",
+        "uk & irish racing",
+        "uk and irish racing",
+        "cheltenham",
+        "grand national",
+        "ascot",
+        "kempton",
+        "aintree",
+        "newmarket",
+        "epsom",
+        "goodwood",
+        "haydock",
+        "sandown",
+        "newbury",
+        "doncaster",
+        "lingfield",
+        "wolverhampton",
+        "leopardstown",
+        "punchestown",
+        "curragh",
+        "chepstow",
+        "fontwell",
+        "plumpton",
+        "uttoxeter",
+        "wincanton",
+        "musselburgh",
+        "catterick",
+        "fakenham",
+        "southwell",
+    ];
+    let mentions_racing = RACING_EXPLICIT_TERMS
+        .iter()
+        .any(|term| has_positive_term(normalised, term));
     let mentions_football = contains_phrase(normalised, "football")
         || contains_phrase(normalised, "premier league")
         || contains_phrase(normalised, "champions league")
@@ -1194,13 +1291,20 @@ fn extract_counts_and_stakes(text_lower: &str) -> (u8, Option<f64>, u8, Option<f
             "bet £",
             "bet €",
             "bet $",
+            "deposit & bet £",
+            "deposit and bet £",
             "stake £",
             "stake €",
             "stake $",
+            "staked £",
+            "spend £",
             "wager £",
             "place a £",
             "place £",
+            "min stake £",
+            "minimum stake £",
             "qualifying bet of £",
+            "qualifying stake of £",
             "qualify with £",
         ] {
             if let Some(amount) = amount_after(text_lower, trigger) {
@@ -1233,6 +1337,14 @@ fn extract_counts_and_stakes(text_lower: &str) -> (u8, Option<f64>, u8, Option<f
             "receive £",
             "claim a £",
             "claim £",
+            "unlock a £",
+            "unlock £",
+            "earn a £",
+            "earn £",
+            "here's a £",
+            "here’s a £",
+            "heres a £",
+            "up to £",
             "reward of £",
             "bonus of £",
         ] {
@@ -1243,7 +1355,15 @@ fn extract_counts_and_stakes(text_lower: &str) -> (u8, Option<f64>, u8, Option<f
         }
     }
     if free_stake.is_none() {
-        for suffix in [" free bet", " freebet", " bonus bet"] {
+        for suffix in [
+            " in free bets",
+            " free bet token",
+            " free bets",
+            " free bet",
+            " freebet",
+            " in bonus bets",
+            " bonus bet",
+        ] {
             if let Some(amount) = currency_before(text_lower, suffix) {
                 free_stake = Some(amount);
                 break;
@@ -1617,5 +1737,31 @@ Sky Bet: Bet £10 on a RequestABet to get a £5 Free Bet.";
         assert_eq!(res.offers[0].offer.qualifying_stake, Some(10.0));
         assert_eq!(res.offers[1].offer.detected_book.as_deref(), Some("paddypower"));
         assert_eq!(res.offers[1].offer.qualifying_stake, Some(25.0));
+    }
+
+    #[test]
+    fn rejects_ascot_racing_and_ignores_tc_or_faq_blocks() {
+        let keywords = vec!["free bet".into(), "money back".into()];
+        let ascot = extract_offers_from_email(
+            "BetMGM <offers@betmgm.co.uk>",
+            "Ascot Money Back",
+            "MONEY BACK AS A FREE BET ON LOSING 14:20 ASCOT BETS\n\nSelected cust only. Bet on selected event only for Money Back as a Free Bet. Max stakes apply. Each way excluded. Max win: £5k. Min odds 1/2.",
+            &keywords,
+            &sample_books(),
+            &FilterRules::default(),
+        );
+        assert_eq!(ascot.offers.len(), 0);
+        assert_eq!(ascot.skipped_non_sports, 1);
+
+        let horse_and_faq = extract_offers_from_email(
+            "LiveScore Bet <offers@livescorebet.com>",
+            "Money back if 2nd, 3rd or 4th",
+            "MONEY BACK AS A FREE BET IF YOUR HORSE FINISHES 2ND, 3RD OR 4TH\n\n- Remember to use your Free Bet Token within 7 days or it will expire. 4. What can I do with the Free Bet Token?",
+            &keywords,
+            &sample_books(),
+            &FilterRules::default(),
+        );
+        assert_eq!(horse_and_faq.offers.len(), 0);
+        assert_eq!(horse_and_faq.skipped_non_sports, 1);
     }
 }

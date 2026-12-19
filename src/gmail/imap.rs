@@ -157,7 +157,7 @@ pub async fn fetch_recent(
         let mut messages = Vec::with_capacity(uids.len());
         for uid in uids {
             let cmd = format!(
-                "UID FETCH {uid} (INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.{MAX_BODY_PEEK_BYTES}>)"
+                "UID FETCH {uid} (INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.{MAX_BODY_PEEK_BYTES}>)"
             );
             let Ok(parts) = session.command_with_literals(&cmd).await else {
                 continue;
@@ -493,15 +493,19 @@ fn parse_fetch_response(uid: u64, chunks: &[ResponseChunk]) -> Option<FetchedMes
     }
 
     let header_text = header_bytes
-        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .map(decode_email_bytes)
         .unwrap_or_default();
-    let (from_raw, subject_raw) = parse_email_headers(&header_text);
-    let from = decode_mime_header(&from_raw);
-    let subject = decode_mime_header(&subject_raw);
+    let headers = parse_email_headers(&header_text);
+    let from = decode_mime_header(&headers.from);
+    let subject = decode_mime_header(&headers.subject);
     let raw_body = body_bytes
-        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .map(decode_email_bytes)
         .unwrap_or_default();
-    let body = extract_readable_body(&raw_body);
+    let body = extract_readable_body_with_headers(
+        &raw_body,
+        &headers.content_type,
+        &headers.content_transfer_encoding,
+    );
     let snippet = collapse_whitespace(&body, 220);
 
     if from.is_empty() && subject.is_empty() && body.is_empty() {
@@ -536,7 +540,14 @@ fn extract_internal_date(line: &str) -> Option<DateTime<Utc>> {
         .map(|dt| Utc.from_utc_datetime(&dt))
 }
 
-fn parse_email_headers(raw: &str) -> (String, String) {
+struct EmailHeaders {
+    from: String,
+    subject: String,
+    content_type: String,
+    content_transfer_encoding: String,
+}
+
+fn parse_email_headers(raw: &str) -> EmailHeaders {
     let mut unfolded: Vec<String> = Vec::new();
     for line in raw.lines() {
         let trimmed_cr = line.trim_end_matches('\r');
@@ -549,100 +560,309 @@ fn parse_email_headers(raw: &str) -> (String, String) {
             unfolded.push(trimmed_cr.to_owned());
         }
     }
-    let mut from = String::new();
-    let mut subject = String::new();
+    let mut headers = EmailHeaders {
+        from: String::new(),
+        subject: String::new(),
+        content_type: String::new(),
+        content_transfer_encoding: String::new(),
+    };
     for line in unfolded {
         if let Some((name, val)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("from") && from.is_empty() {
-                from = val.trim().to_owned();
-            } else if name.eq_ignore_ascii_case("subject") && subject.is_empty() {
-                subject = val.trim().to_owned();
+            if name.eq_ignore_ascii_case("from") && headers.from.is_empty() {
+                headers.from = val.trim().to_owned();
+            } else if name.eq_ignore_ascii_case("subject") && headers.subject.is_empty() {
+                headers.subject = val.trim().to_owned();
+            } else if name.eq_ignore_ascii_case("content-type") && headers.content_type.is_empty() {
+                headers.content_type = val.trim().to_owned();
+            } else if name.eq_ignore_ascii_case("content-transfer-encoding")
+                && headers.content_transfer_encoding.is_empty()
+            {
+                headers.content_transfer_encoding = val.trim().to_owned();
             }
         }
     }
-    (from, subject)
+    headers
 }
 
-/// Extracts readable text from a raw IMAP `BODY[TEXT]` payload (handling plain, HTML, multipart, QP, and Base64).
+/// Decodes raw email bytes as UTF-8 when valid, falling back to Windows-1252 / ISO-8859-1
+/// so currency symbols like `£` (`0xA3`) and `€` (`0x80`) are preserved instead of becoming ``.
+fn decode_email_bytes(bytes: &[u8]) -> String {
+    if let Ok(valid) = std::str::from_utf8(bytes) {
+        return valid.to_owned();
+    }
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        let ch = match b {
+            0x00..=0x7F => b as char,
+            0x80 => '€',
+            0x85 => '…',
+            0x91 | 0x92 => '\'',
+            0x93 | 0x94 => '"',
+            0x95 => '•',
+            0x96 | 0x97 => '-',
+            0xA0 => ' ',
+            0xA1..=0xFF => char::from(b),
+            _ => ' ',
+        };
+        out.push(ch);
+    }
+    out
+}
+
+/// Extracts readable text from a raw IMAP `BODY[TEXT]` payload without top-level headers.
+#[cfg(test)]
 pub fn extract_readable_body(raw: &str) -> String {
+    extract_readable_body_with_headers(raw, "", "")
+}
+
+/// Extracts readable text from a raw IMAP `BODY[TEXT]` payload using top-level MIME headers
+/// (handling single-part base64/QP HTML, nested multipart, Windows-1252 `£`, and HTML-stub plain parts).
+pub fn extract_readable_body_with_headers(
+    raw: &str,
+    top_content_type: &str,
+    top_transfer_encoding: &str,
+) -> String {
+    let ct_lower = top_content_type.to_ascii_lowercase();
+    let enc_lower = top_transfer_encoding.to_ascii_lowercase();
+
     let mut plain = String::new();
     let mut html = String::new();
 
-    if let Some(boundary) = find_first_boundary(raw) {
-        for part in raw.split(&boundary).skip(1) {
-            if part.starts_with("--") {
-                break;
-            }
-            let (part_headers, part_body) = split_headers_body(part);
-            let content_type = find_header(part_headers, "content-type").to_ascii_lowercase();
-            let encoding = find_header(part_headers, "content-transfer-encoding").to_ascii_lowercase();
-            if content_type.contains("multipart/") {
-                let nested = extract_readable_body(part_body);
-                if plain.is_empty() && !nested.is_empty() {
-                    plain.push_str(&nested);
-                }
-                continue;
-            }
-            let decoded = decode_transfer_body(part_body, &encoding);
-            if content_type.contains("text/plain") {
-                if !plain.is_empty() {
-                    plain.push('\n');
-                }
-                plain.push_str(&decoded);
-            } else if content_type.contains("text/html") {
-                if !html.is_empty() {
-                    html.push('\n');
-                }
-                html.push_str(&decoded);
-            }
-        }
+    let boundary = extract_boundary_param(top_content_type)
+        .or_else(|| find_first_boundary(raw));
+
+    if let Some(boundary) = boundary {
+        collect_multipart_parts(raw, &boundary, &mut plain, &mut html, 0);
     }
 
+    let plain_clean = clean_plain_text(&plain);
     let html_text = if !html.trim().is_empty() {
         strip_html(&html)
     } else {
         String::new()
     };
-    let plain_trimmed = plain.trim();
+    let plain_trimmed = plain_clean.trim();
     let html_trimmed = html_text.trim();
+
     let chosen = if !plain_trimmed.is_empty() && !html_trimmed.is_empty() {
-        // Many bookmaker newsletters put only a stub in text/plain and all promo cards in text/html.
-        if html_trimmed.len() > plain_trimmed.len()
-            && (plain_trimmed.len() < 240
-                || html_trimmed.len() > plain_trimmed.len().saturating_mul(3) / 2)
+        // Many bookmaker newsletters put only a stub ("view in HTML") or headline in text/plain
+        // and all full promo cards lower down in text/html.
+        if is_html_stub_plain(plain_trimmed)
+            || (html_trimmed.len() > plain_trimmed.len()
+                && (plain_trimmed.len() < 320
+                    || html_trimmed.len() > plain_trimmed.len().saturating_mul(5) / 4))
         {
             html_text
         } else {
-            plain
+            plain_clean
         }
-    } else if !plain_trimmed.is_empty() {
-        plain
     } else if !html_trimmed.is_empty() {
         html_text
+    } else if !plain_trimmed.is_empty() {
+        plain_clean
     } else {
-        let unescaped = if raw.contains("=C2=A3") || raw.contains("=\r\n") || raw.contains("=3D") {
-            String::from_utf8_lossy(&decode_quoted_printable(raw, false)).into_owned()
+        // Single-part body: apply top-level Content-Transfer-Encoding (e.g. base64 or QP).
+        let decoded = if !enc_lower.is_empty() {
+            decode_transfer_body(raw, &enc_lower)
+        } else if raw.contains("=C2=A3")
+            || raw.contains("=A3")
+            || raw.contains("=\r\n")
+            || raw.contains("=3D")
+        {
+            decode_email_bytes(&decode_quoted_printable(raw, false))
+        } else if looks_like_base64_body(raw) {
+            base64_decode(raw)
+                .map(|b| decode_email_bytes(&b))
+                .unwrap_or_else(|| raw.to_owned())
         } else {
             raw.to_owned()
         };
-        if unescaped.contains("<html")
-            || unescaped.contains("<body")
-            || unescaped.contains("<div")
-            || unescaped.contains("<p>")
-            || unescaped.contains("<table")
+        let lower_dec = decoded.to_ascii_lowercase();
+        if ct_lower.contains("text/html")
+            || lower_dec.contains("<html")
+            || lower_dec.contains("<body")
+            || lower_dec.contains("<div")
+            || lower_dec.contains("<p>")
+            || lower_dec.contains("<table")
         {
-            strip_html(&unescaped)
+            strip_html(&decoded)
         } else {
-            unescaped
+            clean_plain_text(&decoded)
         }
     };
     normalise_body_lines(&chosen, 96_000)
 }
 
+fn collect_multipart_parts(
+    raw: &str,
+    boundary: &str,
+    plain: &mut String,
+    html: &mut String,
+    depth: u8,
+) {
+    if depth >= 4 {
+        return;
+    }
+    for part in raw.split(boundary).skip(1) {
+        if part.starts_with("--") {
+            break;
+        }
+        let (part_headers, part_body) = split_headers_body(part);
+        let content_type = find_header(part_headers, "content-type");
+        let ct_lower = content_type.to_ascii_lowercase();
+        let encoding = find_header(part_headers, "content-transfer-encoding").to_ascii_lowercase();
+        if ct_lower.contains("multipart/") {
+            if let Some(nested_boundary) =
+                extract_boundary_param(&content_type).or_else(|| find_first_boundary(part_body))
+            {
+                collect_multipart_parts(part_body, &nested_boundary, plain, html, depth + 1);
+            }
+            continue;
+        }
+        let decoded = decode_transfer_body(part_body, &encoding);
+        if ct_lower.contains("text/plain") {
+            if !plain.is_empty() {
+                plain.push_str("\n\n");
+            }
+            plain.push_str(&decoded);
+        } else if ct_lower.contains("text/html") {
+            if !html.is_empty() {
+                html.push_str("\n\n");
+            }
+            html.push_str(&decoded);
+        }
+    }
+}
+
+fn extract_boundary_param(content_type: &str) -> Option<String> {
+    let lower = content_type.to_ascii_lowercase();
+    let idx = lower.find("boundary=")?;
+    let rest = content_type[idx + 9..].trim_start();
+    let token = if let Some(after_quote) = rest.strip_prefix('"') {
+        after_quote.split('"').next()?
+    } else {
+        rest.split(|c: char| c == ';' || c.is_whitespace()).next()?
+    };
+    let clean = token.trim();
+    if clean.is_empty() || clean.len() > 100 {
+        return None;
+    }
+    Some(format!("--{clean}"))
+}
+
+fn is_html_stub_plain(plain: &str) -> bool {
+    let lower = plain.to_ascii_lowercase();
+    const STUB_MARKERS: &[&str] = &[
+        "view this message in html",
+        "view this email in html",
+        "view this email in your browser",
+        "view in your browser",
+        "view in browser",
+        "html-capable email",
+        "requires html",
+        "enable html",
+    ];
+    STUB_MARKERS.iter().any(|m| lower.contains(m)) && plain.len() < 1_200
+}
+
+fn looks_like_base64_body(raw: &str) -> bool {
+    let sample: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(6)
+        .collect();
+    if sample.len() < 2 {
+        return false;
+    }
+    sample.iter().all(|line| {
+        line.len() >= 20
+            && !line.contains(' ')
+            && line
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    })
+}
+
+/// Cleans text/plain parts that contain stray HTML tags (`<b>`, `<br />`), Markdown links
+/// (`[Offer text](https://tracking...)`), or bare long tracking URLs.
+fn clean_plain_text(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        return String::new();
+    }
+    let no_html = if raw.contains("<br")
+        || raw.contains("<b>")
+        || raw.contains("</b>")
+        || raw.contains("<p>")
+        || raw.contains("</p>")
+        || raw.contains("<a ")
+    {
+        strip_html(raw)
+    } else {
+        raw.to_owned()
+    };
+
+    // Unwrap Markdown links `[Label](https://...)` -> `Label` and strip bare tracking URLs.
+    let mut out = String::with_capacity(no_html.len());
+    let mut i = 0usize;
+    let bytes = no_html.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'['
+            && let Some(rel_close) = no_html[i + 1..].find("](")
+        {
+            let label_end = i + 1 + rel_close;
+            let url_start = label_end + 2;
+            if let Some(rel_paren) = no_html[url_start..].find(')') {
+                let label = no_html[i + 1..label_end].trim();
+                let url = no_html[url_start..url_start + rel_paren].trim();
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    if !label.is_empty() && !label.starts_with("http") {
+                        out.push_str(label);
+                        out.push(' ');
+                    }
+                    i = url_start + rel_paren + 1;
+                    continue;
+                }
+            }
+        }
+        // Strip bracketed or parenthesised bare URLs like `[https://...]` or `(https://...)`.
+        if (bytes[i] == b'[' || bytes[i] == b'(')
+            && (no_html[i + 1..].starts_with("http://") || no_html[i + 1..].starts_with("https://"))
+        {
+            let closer = if bytes[i] == b'[' { ']' } else { ')' };
+            if let Some(rel_end) = no_html[i + 1..].find(closer) {
+                i = i + 1 + rel_end + 1;
+                out.push(' ');
+                continue;
+            }
+        }
+        if no_html[i..].starts_with("http://") || no_html[i..].starts_with("https://") {
+            let mut end = i;
+            while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            i = end;
+            out.push(' ');
+            continue;
+        }
+        let Some(ch) = no_html[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn find_first_boundary(raw: &str) -> Option<String> {
-    for line in raw.lines().take(20) {
+    for line in raw.lines().take(60) {
         let trimmed = line.trim();
-        if trimmed.starts_with("--") && trimmed.len() >= 6 && trimmed.len() <= 100 && !trimmed.ends_with("--") {
+        if trimmed.starts_with("--")
+            && trimmed.len() >= 6
+            && trimmed.len() <= 100
+            && !trimmed.ends_with("--")
+            && !trimmed.chars().all(|c| c == '-')
+        {
             return Some(trimmed.to_owned());
         }
     }
@@ -661,7 +881,19 @@ fn split_headers_body(part: &str) -> (&str, &str) {
 }
 
 fn find_header(headers: &str, name: &str) -> String {
+    let mut unfolded: Vec<String> = Vec::new();
     for line in headers.lines() {
+        let trimmed_cr = line.trim_end_matches('\r');
+        if (trimmed_cr.starts_with(' ') || trimmed_cr.starts_with('\t'))
+            && let Some(last) = unfolded.last_mut()
+        {
+            last.push(' ');
+            last.push_str(trimmed_cr.trim());
+        } else if !trimmed_cr.is_empty() {
+            unfolded.push(trimmed_cr.to_owned());
+        }
+    }
+    for line in unfolded {
         if let Some((k, v)) = line.split_once(':')
             && k.trim().eq_ignore_ascii_case(name)
         {
@@ -674,10 +906,10 @@ fn find_header(headers: &str, name: &str) -> String {
 fn decode_transfer_body(body: &str, encoding: &str) -> String {
     if encoding.contains("base64") {
         if let Some(bytes) = base64_decode(body) {
-            return String::from_utf8_lossy(&bytes).into_owned();
+            return decode_email_bytes(&bytes);
         }
     } else if encoding.contains("quoted-printable") {
-        return String::from_utf8_lossy(&decode_quoted_printable(body, false)).into_owned();
+        return decode_email_bytes(&decode_quoted_printable(body, false));
     }
     body.to_owned()
 }
@@ -710,10 +942,26 @@ mod tests {
         assert_eq!(parse_trash_mailbox(&simple).as_deref(), Some("Trash"));
 
         // Stub text/plain should fall back to richer text/html so lower offers are preserved.
-        let stub_plain_rich_html = "--b1\r\nContent-Type: text/plain\r\n\r\nView this email in your browser.\r\n--b1\r\nContent-Type: text/html\r\n\r\n<div><h2>Offer 1</h2><p>Bet &pound;10 get &pound;5 Free Bet</p></div><div><h2>Offer 2</h2><p>Place &pound;20 acca get &pound;10 Free Bet</p></div>\r\n--b1--";
+        let stub_plain_rich_html = "--b1\r\nContent-Type: text/plain\r\n\r\nBetfair Exclusive | -------------------------------------------------------- To view this message in HTML format, click https://example.test/view?token=abcdef0123456789012345678901234567890123456789\r\n--b1\r\nContent-Type: text/html\r\n\r\n<div><h2>Offer 1</h2><p>Bet &pound;10 get &pound;5 Free Bet</p></div><div><h2>Offer 2</h2><p>Place &pound;20 acca get &pound;10 Free Bet</p></div>\r\n--b1--";
         let extracted = extract_readable_body(stub_plain_rich_html);
         assert!(extracted.contains("Offer 1"));
         assert!(extracted.contains("Offer 2"));
         assert!(extracted.contains("£20 acca"));
+
+        // Windows-1252 0xA3 (£) must decode to £ instead of U+FFFD replacement char.
+        assert_eq!(decode_email_bytes(b"Bet \xa310 get \xa35 Free Bet"), "Bet £10 get £5 Free Bet");
+
+        // Single-part base64 HTML with top-level headers must decode properly.
+        // Base64 of "<div>Bet £10 get £5 Free Bet</div>"
+        let b64_html = "PGRpdj5CZXQgwqMxMCBnZXQgwqM1IEZyZWUgQmV0PC9kaXY+";
+        let decoded = extract_readable_body_with_headers(b64_html, "text/html; charset=utf-8", "base64");
+        assert!(decoded.contains("Bet £10 get £5 Free Bet"));
+
+        // Plain text containing Markdown links and inline HTML tags must be cleaned.
+        let messy_plain = "[MONEY BACK | BET HERE](https://example.test/click?a=1)\n- Remember to <b>use your Free Bet</b><br />";
+        let cleaned = clean_plain_text(messy_plain);
+        assert!(cleaned.contains("MONEY BACK | BET HERE"));
+        assert!(!cleaned.contains("https://"));
+        assert!(!cleaned.contains("<b>"));
     }
 }

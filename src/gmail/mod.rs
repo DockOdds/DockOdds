@@ -731,6 +731,7 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
     let fetched = imap::fetch_recent(&creds, config.lookback_days, config.max_messages).await?;
     let scanned = fetched.len();
 
+    let scanned_uids: Vec<String> = fetched.iter().map(|m| m.uid.clone()).collect();
     let mut parsed_hits = Vec::new();
     let mut skipped_bet_builder = 0usize;
     let mut skipped_non_sports = 0usize;
@@ -811,6 +812,10 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
         let mut auto_added_tasks = 0usize;
         let mut to_delete_ids = Vec::new();
 
+        let fresh_ids: std::collections::HashSet<String> = parsed_hits
+            .iter()
+            .map(|h| h.message_id.clone())
+            .collect();
         for mut hit in parsed_hits {
             let is_new = if let Some(existing) =
                 store::get::<OfferHit>(&tx, "gmail-offer", &hit.message_id)?
@@ -827,6 +832,7 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                 && config.auto_add_todos
                 && !hit.dismissed
                 && hit.added_task_id.is_none()
+                && hit.free_stake.is_some()
                 && let Some(book_id) = hit.detected_book.clone()
                 && books::active(&tx, &book_id).is_ok()
             {
@@ -844,6 +850,24 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                 }
             }
             store::put(&tx, "gmail-offer", &hit.message_id, &hit)?;
+        }
+
+        // Dismiss stale un-added offer rows from re-scanned emails that are no longer matched by current rules.
+        let scanned_uid_nums: std::collections::HashSet<u64> = scanned_uids
+            .iter()
+            .filter_map(|u| parse_imap_uid(u).ok())
+            .collect();
+        let all_saved_before = store::list::<OfferHit>(&tx, "gmail-offer")?;
+        for mut row in all_saved_before {
+            if !row.value.dismissed
+                && row.value.added_task_id.is_none()
+                && !fresh_ids.contains(row.id.as_str())
+                && let Ok(uid) = parse_imap_uid(row.value.email_uid.as_deref().unwrap_or(&row.id))
+                && scanned_uid_nums.contains(&uid)
+            {
+                row.value.dismissed = true;
+                store::put(&tx, "gmail-offer", &row.id, &row.value)?;
+            }
         }
 
         // Only auto-delete an email from IMAP if NO sibling offers from that same email remain unhandled.

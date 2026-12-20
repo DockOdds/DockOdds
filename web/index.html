@@ -1101,11 +1101,16 @@
         <header class="page-title">
           <div>
             <h1>Summaries</h1>
-            <p class="subtitle">Monthly performance, pending venues, and manual entries.</p>
+            <p class="subtitle">Monthly performance, funded bookie balances, pending venues, and manual entries.</p>
           </div>
           <a class="inline-link" href="#history">Open Bet log</a>
         </header>
+        <div class="bookie-tabs settings-tabs" id="summary-tabs" role="tablist" aria-label="Summary sub-pages">
+          <button type="button" role="tab" data-summary-tab="overview" aria-pressed="true" aria-selected="true">Overview</button>
+          <button type="button" role="tab" data-summary-tab="balances" aria-pressed="false" aria-selected="false">Bookie balances <span class="count-pill" id="summary-funded-count" hidden></span></button>
+        </div>
         <p class="notice" id="summary-status" role="status"></p>
+        <div id="summary-panel-overview" data-summary-panel="overview">
         <dl class="ledger-totals summary-totals" id="summary-totals"></dl>
         <section class="panel ledger-history">
           <div class="panel-head">
@@ -1145,6 +1150,18 @@
             <ul class="rows" id="summary-manual-items"></ul>
           </details>
         </section>
+        </div>
+        <div id="summary-panel-balances" data-summary-panel="balances" hidden>
+          <dl class="ledger-totals summary-totals" id="summary-funded-totals"></dl>
+          <section class="panel ledger-history">
+            <div class="panel-head">
+              <h2>Bookies &amp; exchanges with funds</h2>
+              <a class="inline-link" href="#bookies">Manage balances</a>
+            </div>
+            <p class="muted small">Shows only bookmakers and exchanges where you currently hold cash or free bets (above £0.00).</p>
+            <ul class="rows" id="summary-funded-bookies"></ul>
+          </section>
+        </div>
       </section>
 
       <section id="settings" data-page hidden>

@@ -180,6 +180,8 @@ pub struct Settings {
     pub ev_min_threshold: f64,
     #[serde(default = "default_true")]
     pub ev_auto_prune: bool,
+    #[serde(default = "default_true")]
+    pub daily_offers_enabled: bool,
 }
 
 impl Settings {
@@ -227,6 +229,7 @@ impl Default for Settings {
             ev_freebet_snr_pct: DEFAULT_EV_FREEBET_SNR_PCT,
             ev_min_threshold: 0.0,
             ev_auto_prune: true,
+            daily_offers_enabled: true,
         }
     }
 }

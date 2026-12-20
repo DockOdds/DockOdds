@@ -203,6 +203,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         ev_freebet_snr_pct: number("ev-freebet-snr-pct") ?? 75.0,
         ev_min_threshold: number("ev-min-threshold") ?? 0.0,
         ev_auto_prune: $("ev-auto-prune").checked,
+        daily_offers_enabled: $("daily-offers-enabled").checked,
       },
     });
     await reload({ resetMatcher: true });
@@ -547,6 +548,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("ev-freebet-snr-pct").value = value.ev_freebet_snr_pct ?? 75.0;
       $("ev-min-threshold").value = value.ev_min_threshold ?? 0.0;
       $("ev-auto-prune").checked = value.ev_auto_prune ?? true;
+      $("daily-offers-enabled").checked = value.daily_offers_enabled ?? true;
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;

@@ -363,7 +363,8 @@ async function reload({ resetMatcher = false } = {}) {
   renderApiUsage(settings);
   $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
   const dailySummary = settings.daily_offers ?? { configured_count: 0, remaining_today: 0 };
-  $("nav-daily").hidden = !(dailySummary.configured_count > 0);
+  const dailyOptIn = settings.value?.daily_offers_enabled ?? true;
+  $("nav-daily").hidden = !(dailyOptIn && dailySummary.configured_count > 0);
   setCountBadge("nav-daily-count", dailySummary.remaining_today ?? 0);
   bookies.configure(workspace);
   tasksView.render(workspace);
@@ -469,7 +470,8 @@ async function showPage() {
   if (!$("workspace").hidden) {
     const requested = location.hash.slice(1).split("?")[0];
     const emailEnabled = Boolean(workspace?.settings?.email_scanner?.enabled);
-    const dailyEnabled = (workspace?.settings?.daily_offers?.configured_count ?? 0) > 0;
+    const dailyOptIn = workspace?.settings?.value?.daily_offers_enabled ?? true;
+    const dailyEnabled = dailyOptIn && (workspace?.settings?.daily_offers?.configured_count ?? 0) > 0;
     const allowed = pages.includes(requested)
       && (requested !== "gmail" || emailEnabled)
       && (requested !== "daily" || dailyEnabled);

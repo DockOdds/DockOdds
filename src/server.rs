@@ -88,6 +88,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/availability", get(odds::availability::list))
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))
+        .route("/api/books/{id}/balance", put(books::put_balance))
         .route("/api/calculate", post(calculator::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
         .route("/api/tasks/batch", post(tasks::add_batch))
@@ -159,7 +160,24 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/free-bets",
             get(external_api::list_free_bets).post(external_api::submit_free_bets),
         )
+        .route(
+            "/api/v1/todos",
+            get(external_api::list_todos).post(external_api::create_todos),
+        )
+        .route(
+            "/api/v1/todos/{id}",
+            get(external_api::get_todo).delete(external_api::delete_todo),
+        )
         .route("/api/v1/bookmakers", get(external_api::list_bookmakers))
+        .route("/api/v1/balances", get(external_api::list_balances))
+        .route(
+            "/api/v1/bookmakers/{id}/balance",
+            get(external_api::get_book_balance).put(external_api::set_book_balance),
+        )
+        .route(
+            "/api/v1/bets",
+            get(external_api::list_bets).post(external_api::log_bet),
+        )
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             external_api::require_bearer,
@@ -2606,5 +2624,207 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(settings_off["email_scanner"]["enabled"], false);
+    }
+
+    #[tokio::test]
+    async fn agent_v1_api_todos_balances_and_bets_flow() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Enable external API and generate token.
+        let enable = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(enable.status(), StatusCode::OK);
+
+        let token_res: Value = client
+            .post(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let bearer = format!("Bearer {}", token_res["token"].as_str().unwrap());
+
+        // Agent logs bookie account balance.
+        let set_bal: Value = client
+            .put(format!("{}/api/v1/bookmakers/coral/balance", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "balance": 64.50,
+                "free_bet_balance": 10.0,
+                "note": "Checked after kickoff"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(set_bal["balance"], 64.5);
+        assert_eq!(set_bal["balance_pence"], 6450);
+        assert_eq!(set_bal["free_bet_balance"], 10.0);
+
+        let all_bal: Value = client
+            .get(format!("{}/api/v1/balances", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(all_bal["count"], 1);
+        assert_eq!(all_bal["total_balance"], 64.5);
+        assert_eq!(all_bal["total_free_bet_balance"], 10.0);
+
+        // Agent creates a qualifying to-do and a free-bet to-do, lists & inspects them.
+        let created_qual: Value = client
+            .post(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .header("Idempotency-Key", "agent-qual-1")
+            .json(&json!({
+                "book": "coral",
+                "mode": "qualifying",
+                "title": "Coral Weekend Qualifier",
+                "stake": 10.0,
+                "min_odds": 1.5
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created_qual["count"], 1);
+        let qual_id = created_qual["todos"][0]["id"].as_str().unwrap().to_owned();
+
+        let created_free: Value = client
+            .post(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "book": "coral",
+                "mode": "freebet",
+                "title": "Coral £5 Free Bet",
+                "stake": 5.0
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let free_id = created_free["todos"][0]["id"].as_str().unwrap().to_owned();
+
+        let listed_todos: Value = client
+            .get(format!("{}/api/v1/todos?book=coral", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed_todos["count"], 2);
+
+        // Agent logs a bet against the qualifying to-do, completing it atomically.
+        let logged_bet: Value = client
+            .post(format!("{}/api/v1/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .header("Idempotency-Key", "agent-bet-1")
+            .json(&json!({
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "back": 2.0,
+                "lay": 2.04,
+                "task_id": qual_id
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(logged_bet["already_logged"], false);
+        assert_eq!(logged_bet["task_completed"], true);
+
+        // Idempotent retry succeeds without duplicating.
+        let retry_bet: Value = client
+            .post(format!("{}/api/v1/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .header("Idempotency-Key", "agent-bet-1")
+            .json(&json!({
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "back": 2.0,
+                "lay": 2.04,
+                "task_id": qual_id
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(retry_bet["already_logged"], true);
+
+        // Qualifying to-do was completed; delete the remaining free-bet to-do via API.
+        let remaining: Value = client
+            .get(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(remaining["count"], 1);
+        assert_eq!(remaining["todos"][0]["id"], free_id);
+
+        let del_todo = client
+            .delete(format!("{}/api/v1/todos/{free_id}", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_todo.status(), StatusCode::NO_CONTENT);
+
+        let bets_list: Value = client
+            .get(format!("{}/api/v1/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bets_list["count"], 1);
+        assert_eq!(bets_list["bets"][0]["value"]["event"], "Arsenal v Chelsea");
     }
 }

@@ -13,11 +13,13 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
+    calculator::pence,
     server::{Error, Result, Shared},
     settings,
     store::{self, Row},
@@ -71,18 +73,114 @@ impl From<&Status> for Category {
     }
 }
 
+/// Maximum cash or free-bet balance accepted for a bookmaker account (£10,000,000).
+const MAX_BALANCE_POUNDS: f64 = 10_000_000.0;
+
+/// Recorded balance snapshot for a bookmaker account.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AccountBalance {
+    pub balance_pence: i64,
+    #[serde(default)]
+    pub free_bet_pence: Option<i64>,
+    #[serde(default)]
+    pub note: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BalanceInput {
+    pub balance: f64,
+    #[serde(default)]
+    pub free_bet_balance: Option<f64>,
+    #[serde(default)]
+    pub note: String,
+}
+
 #[derive(Serialize)]
 pub struct DirectoryEntry {
     #[serde(flatten)]
     summary: Summary,
     category: Category,
+    balance: Option<f64>,
+    free_bet_balance: Option<f64>,
+    balance_updated_at: Option<DateTime<Utc>>,
 }
 
-/// HTTP handler for `GET /api/books/directory`; returns all bookies with effective categories.
+/// Loads all saved bookmaker balances keyed by bookmaker ID.
+pub fn all_balances(db: &Connection) -> Result<BTreeMap<String, AccountBalance>> {
+    let rows = store::list::<AccountBalance>(db, "book-balance")?;
+    Ok(rows.into_iter().map(|row| (row.id, row.value)).collect())
+}
+
+/// Reads the saved balance for a single bookmaker, if recorded.
+pub fn read_balance(db: &Connection, book_id: &str) -> Result<Option<AccountBalance>> {
+    store::get::<AccountBalance>(db, "book-balance", book_id)
+}
+
+/// Validates and stores a bookmaker's cash (and optional free-bet) balance in integer pence.
+pub fn save_balance(
+    db: &Connection,
+    book_id: &str,
+    input: &BalanceInput,
+) -> Result<AccountBalance> {
+    if !input.balance.is_finite() || !(0.0..=MAX_BALANCE_POUNDS).contains(&input.balance) {
+        return Err(Error::bad(
+            "Enter a balance between £0 and £10,000,000.",
+        ));
+    }
+    let free_bet_pence = match input.free_bet_balance {
+        Some(value) => {
+            if !value.is_finite() || !(0.0..=MAX_BALANCE_POUNDS).contains(&value) {
+                return Err(Error::bad(
+                    "Enter a free bet balance between £0 and £10,000,000.",
+                ));
+            }
+            Some(pence(value))
+        }
+        None => None,
+    };
+    let note = input.note.trim();
+    if note.len() > 500 {
+        return Err(Error::bad("Keep balance notes under 500 bytes."));
+    }
+    store::get::<Book>(db, "book", book_id)?
+        .ok_or(Error(StatusCode::NOT_FOUND, "Choose a saved bookmaker."))?;
+    let record = AccountBalance {
+        balance_pence: pence(input.balance),
+        free_bet_pence,
+        note: note.to_owned(),
+        updated_at: Utc::now(),
+    };
+    store::put(db, "book-balance", book_id, &record)?;
+    Ok(record)
+}
+
+/// HTTP handler for `PUT /api/books/{id}/balance`; logs the current cash balance for a bookmaker.
+pub async fn put_balance(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<BalanceInput>,
+) -> Result<Json<Value>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = save_balance(&tx, &id, &input)?;
+    tx.commit()?;
+    Ok(Json(json!({
+        "book": id,
+        "balance": saved.balance_pence as f64 / 100.0,
+        "balance_pence": saved.balance_pence,
+        "free_bet_balance": saved.free_bet_pence.map(|p| p as f64 / 100.0),
+        "note": saved.note,
+        "updated_at": saved.updated_at,
+    })))
+}
+
+/// HTTP handler for `GET /api/books/directory`; returns all bookies with effective categories and balances.
 pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<DirectoryEntry>>>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
     let books = store::list::<Book>(&tx, "book")?;
+    let balances = all_balances(&tx)?;
     let blocked = blocked(&books, settings::read(&tx)?.share_linked_blocks);
     let mut rows: Vec<_> = books
         .iter()
@@ -93,6 +191,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
             } else {
                 saved_category
             };
+            let bal = balances.get(&row.id);
             Row {
                 id: row.id.clone(),
                 value: DirectoryEntry {
@@ -103,6 +202,11 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
                         saved_category,
                     },
                     category,
+                    balance: bal.map(|b| b.balance_pence as f64 / 100.0),
+                    free_bet_balance: bal
+                        .and_then(|b| b.free_bet_pence)
+                        .map(|p| p as f64 / 100.0),
+                    balance_updated_at: bal.map(|b| b.updated_at),
                 },
             }
         })

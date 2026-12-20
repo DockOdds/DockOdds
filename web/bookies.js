@@ -1,5 +1,5 @@
 import {
-  $, api, badge, bookName, bookOptions, button, dateTime, element, notice, options,
+  $, api, badge, bookName, bookOptions, button, dateTime, element, money, notice, number, options,
   providerName, run, setCountBadge, submit,
 } from "./ui.js";
 
@@ -98,11 +98,12 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     }
     const available = coverage.books.find(item => item.book === id);
     const mapped = row?.value.related_to ? " · similar prices to " + bookName(workspace, row.value.related_to) : "";
+    const bal = row?.value.balance != null ? " · " + money(row.value.balance) : "";
     if (available?.fixtures) {
       const count = available.fixtures;
-      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds" + mapped;
+      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds" + mapped + bal;
     }
-    return (available?.feed ? "No current back odds" : "No feed for this provider and league") + mapped;
+    return (available?.feed ? "No current back odds" : "No feed for this provider and league") + mapped + bal;
   }
 
   function statusPill(row) {
@@ -158,6 +159,7 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("bookie-actions").hidden = row.value.category === "gubbed";
     $("bookie-open-matcher").hidden = row.value.category !== "good";
     updateQuickCategory(row);
+    showAccountPanel(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
       return;
@@ -288,6 +290,29 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     chooseCategory(directory.find(row => row.id === id)?.value.category ?? savedCategory);
     notice("book-status", "Bookmaker saved.", "success");
   });
+  function showAccountPanel(row) {
+    const summaryParts = [];
+    if (row.value.balance != null) summaryParts.push(money(row.value.balance));
+    if (row.value.free_bet_balance != null) summaryParts.push(money(row.value.free_bet_balance) + " FB");
+    $("bookie-account-summary").textContent = summaryParts.length ? "· " + summaryParts.join(" · ") : "";
+    $("book-balance").value = row.value.balance != null ? row.value.balance : "";
+    $("book-free-balance").value = row.value.free_bet_balance != null ? row.value.free_bet_balance : "";
+    $("book-balance-note").value = "";
+    notice("book-balance-status", row.value.balance_updated_at ? "Last updated " + dateTime(row.value.balance_updated_at) : "", "info");
+  }
+
+  submit("book-balance-form", "book-balance-status", async () => {
+    const row = book();
+    if (!row) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/balance", "PUT", {
+      balance: number("book-balance") ?? 0,
+      free_bet_balance: number("book-free-balance"),
+      note: $("book-balance-note").value,
+    });
+    await load();
+    if (selected === row.id) notice("book-balance-status", "Account balance saved.", "success");
+  });
+
   submit("book-link-form", "bookie-link-status", async () => {
     const row = book();
     const related_to = $("bookie-link").value || null;

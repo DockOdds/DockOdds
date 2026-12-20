@@ -234,7 +234,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await reload({ resetMatcher: false });
     notice(
       "external-api-status",
-      enabled ? "External Free-Bet REST API enabled." : "External Free-Bet REST API disabled.",
+      enabled ? "Agent REST API enabled." : "Agent REST API disabled.",
       "success",
     );
   });

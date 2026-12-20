@@ -300,7 +300,53 @@ rest_command:
 
 ---
 
-## 6. Workspace Settings Endpoints (Internal Web UI)
+## 6. Agent Endpoints (To-dos, Daily Offers, Account Balances & Bet Logging)
+
+All endpoints below use the same `Authorization: Bearer <token>` header.
+
+### To-dos (`/api/v1/todos`)
+- **`GET /api/v1/todos`** — lists all pending To-dos (qualifying and free bets, singles and accas). Optional query parameters: `?book=coral&mode=qualifying` (`qualifying` or `freebet`).
+- **`GET /api/v1/todos/{id}`** — returns one pending To-do with full conditions (`format`, `acca`, `min_odds`, `max_odds`, `stake`, `stake_returned`, `due`, `note`).
+- **`POST /api/v1/todos`** — creates 1–20 qualifying or free-bet To-dos (Single or Accumulator) atomically. Supports `Idempotency-Key`.
+  ```json
+  {
+    "book": "coral",
+    "mode": "qualifying",
+    "title": "Coral Weekend Acca",
+    "stake": 10.0,
+    "format": "accumulator",
+    "acca": { "legs": 4, "min_leg": 1.2, "min_combined": 3.0 }
+  }
+  ```
+- **`DELETE /api/v1/todos/{id}`** — removes a pending To-do (`204 No Content`).
+
+### Bookmaker Account Balances (`/api/v1/balances`)
+- **`GET /api/v1/balances`** — lists recorded balances across all bookmakers plus `total_balance` and `total_free_bet_balance`.
+- **`GET /api/v1/bookmakers/{id}/balance`** — returns one bookmaker's recorded balance (accepts ID or display name).
+- **`PUT /api/v1/bookmakers/{id}/balance`** — logs how much is in a bookmaker account:
+  ```json
+  { "balance": 64.50, "free_bet_balance": 10.0, "note": "After settlement" }
+  ```
+
+### Bet Logging (`/api/v1/bets`)
+- **`GET /api/v1/bets`** — lists up to 100 recent unarchived bets.
+- **`POST /api/v1/bets`** — logs a matched bet and atomically completes any linked `task_id` To-do inside one SQLite transaction (defaults `exchange` and `commission` to your workspace Settings when omitted; supports `Idempotency-Key` header for safe retries):
+  ```json
+  {
+    "book": "coral",
+    "event": "Arsenal v Chelsea",
+    "selection": "Arsenal",
+    "mode": "qualifying",
+    "stake": 10.0,
+    "back": 2.0,
+    "lay": 2.04,
+    "task_id": "<optional-todo-id>"
+  }
+  ```
+
+---
+
+## 7. Workspace Settings Endpoints (Internal Web UI)
 
 For reference, the Settings UI manages the External API using standard workspace-authenticated routes (session cookie + `x-matched-better: web`):
 

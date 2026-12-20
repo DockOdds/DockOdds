@@ -319,6 +319,7 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
   }
   ```
 - **`DELETE /api/v1/todos/{id}`** — removes a pending To-do (`204 No Content`).
+- **`PUT /api/v1/todos/{id}/stake`** — updates (or clears with `null`) the planned stake on a pending To-do (`{ "stake": 5.0 }`). Immediately reflected in True EV calculations and Odds Search.
 - **`PUT /api/v1/todos/{id}/offer`** — links a pending To-do to a shared offer (`{ "offer_group": "coral-weekend", "offer_label": "Coral Bet £10 Get £5" }`).
 
 ### Linked Offers, Profit Per Offer & True EV Validation (`/api/v1/offers`, `/api/v1/ev`)

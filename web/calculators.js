@@ -66,6 +66,12 @@ export function setupCalculators() {
     if (val) {
       defaults.commission = Number.isFinite(val.commission) ? val.commission : 2;
       defaults.stake = Number.isFinite(val.stake) ? val.stake : 10;
+      if (Number.isFinite(val.ev_freebet_snr_pct)) {
+        defaults.retentionPct = val.ev_freebet_snr_pct;
+      }
+      if (Number.isFinite(val.ev_qualifying_loss_pct)) {
+        defaults.qualLossPct = val.ev_qualifying_loss_pct;
+      }
     }
     syncDefaultInputs(false);
     if (!evLoaded) {

@@ -188,7 +188,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         currency: $("currency").value,
         exchange,
         commission: number("commission"),
-        stake: prev.stake,
+        stake: number("calculator-default-stake") ?? prev.stake,
         share_linked_blocks: $("linked-blocks").checked,
         matched_exchange: prev.matched_exchange === exchange ? null : (prev.matched_exchange ?? null),
         match_days: Math.trunc(number("match-days") ?? 7),
@@ -536,6 +536,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("currency").value = value.currency ?? "GBP";
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
+      $("calculator-default-stake").value = value.stake ?? 10;
       $("match-days").value = value.match_days ?? 7;
       $("max-matches").value = value.max_matches ?? 40;
       $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";

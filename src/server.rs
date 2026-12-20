@@ -2304,11 +2304,11 @@ mod tests {
         });
 
         let dir = std::env::temp_dir().join(format!("dockodds-imap-test-{}", store::id()));
-        let password = "imap-flow-test-password-123";
+        let password = format!("pw-{}", store::id());
         let store = Store::new(&dir).unwrap();
         let secrets = Secrets::open(&dir).unwrap();
         secrets
-            .save("app-password", Some(&hash_password(password).unwrap()))
+            .save("app-password", Some(&hash_password(&password).unwrap()))
             .unwrap();
         let auth = Auth::new(&secrets, &dir.join("local-settings"), false, false).unwrap();
         let app = Arc::new(App {
@@ -2327,7 +2327,7 @@ mod tests {
         });
 
         let client = reqwest::Client::new();
-        let cookie = sign_in(&client, &base, password).await;
+        let cookie = sign_in(&client, &base, &password).await;
 
         let add_book = client
             .post(format!("{base}/api/books"))
@@ -2526,10 +2526,10 @@ mod tests {
 
     #[tokio::test]
     async fn email_scanner_is_opt_in_and_fail_closed_when_disabled() {
-        let password = "email-optin-test-password-123";
-        let server = spawn_test_server(password).await;
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
         let client = reqwest::Client::new();
-        let cookie = sign_in(&client, &server.base, password).await;
+        let cookie = sign_in(&client, &server.base, &password).await;
 
         // Fresh workspace starts with email scanner disabled.
         let settings: Value = client

@@ -19,8 +19,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, calculators, clubs, daily_offers, ev, external_api, gmail,
-    ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
+    auth::Auth, books, calculator, calculators, clubs, daily_offers, deposits, ev, external_api,
+    gmail, ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -89,6 +89,12 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}", put(books::edit))
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/books/{id}/balance", put(books::put_balance))
+        .route(
+            "/api/exchanges/{id}/balance",
+            put(deposits::put_exchange_balance),
+        )
+        .route("/api/deposits", get(deposits::list).post(deposits::record))
+        .route("/api/deposits/{id}", delete(deposits::remove))
         .route(
             "/api/books/{id}/welcome-offer",
             put(books::put_welcome_offer).delete(books::delete_welcome_offer),
@@ -204,6 +210,12 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/bookmakers/{id}/balance",
             get(external_api::get_book_balance).put(external_api::set_book_balance),
         )
+        .route(
+            "/api/v1/exchanges/{id}/balance",
+            put(deposits::put_exchange_balance),
+        )
+        .route("/api/v1/deposits", get(deposits::list).post(deposits::record))
+        .route("/api/v1/deposits/{id}", delete(deposits::remove))
         .route(
             "/api/v1/bookmakers/{id}/daily-offer",
             put(daily_offers::put_book_daily_offer).delete(daily_offers::delete_book_daily_offer),
@@ -3556,5 +3568,126 @@ mod tests {
         assert_eq!(todos["count"], 2);
         assert_eq!(todos["todos"][0]["offer_group"], bets_res["offer_group"]);
         assert_eq!(todos["todos"][1]["offer_group"], bets_res["offer_group"]);
+    }
+
+    #[tokio::test]
+    async fn deposits_and_smarkets_exchange_balances_update_atomically() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Sky Bet", "feed": "skybet", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Set initial Smarkets exchange balance.
+        let sm_bal: Value = client
+            .put(format!("{}/api/exchanges/smarkets/balance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "balance": 100.0, "note": "Starting float" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sm_bal["balance_pence"], 10_000);
+
+        // Record £50 deposit into Smarkets (balance -> £150).
+        let sm_dep: Value = client
+            .post(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "venue_kind": "exchange",
+                "venue_id": "smarkets",
+                "direction": "deposit",
+                "amount": 50.0,
+                "note": "Weekend top-up"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sm_dep["balance_after_pence"], 15_000);
+        let sm_dep_id = sm_dep["id"].as_str().unwrap().to_owned();
+
+        // Record £20 deposit into Sky Bet (balance -> £20).
+        let sky_dep: Value = client
+            .post(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "venue_kind": "bookmaker",
+                "venue_id": "skybet",
+                "direction": "deposit",
+                "amount": 20.0,
+                "note": "Darts promo"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sky_dep["balance_after_pence"], 2_000);
+
+        // Check rollup report.
+        let report: Value = client
+            .get(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(report["total_deposited_pence"], 7_000);
+        assert_eq!(report["total_exchange_balance_pence"], 15_000);
+        assert_eq!(report["total_bookmaker_balance_pence"], 2_000);
+        assert_eq!(report["total_balance_pence"], 17_000);
+        assert_eq!(report["recent"].as_array().unwrap().len(), 2);
+        let sm_summary = report["exchanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "smarkets")
+            .unwrap();
+        assert_eq!(
+            sm_summary["deposit_url"],
+            "https://smarkets.com/account/deposit"
+        );
+
+        // Deleting the Smarkets deposit reverses the balance back to £100.
+        let del = client
+            .delete(format!("{}/api/deposits/{sm_dep_id}", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status(), StatusCode::NO_CONTENT);
+
+        let after: Value = client
+            .get(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["total_exchange_balance_pence"], 10_000);
+        assert_eq!(after["total_deposited_pence"], 2_000);
     }
 }

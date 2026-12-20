@@ -274,7 +274,7 @@
                 <p class="notice" id="book-daily-status" role="status"></p>
               </details>
               <details class="subpanel" id="bookie-account-panel">
-                <summary>Account balance <span id="bookie-account-summary" class="muted small"></span></summary>
+                <summary>Account balance &amp; deposits <span id="bookie-account-summary" class="muted small"></span></summary>
                 <form id="book-balance-form" method="post">
                   <div class="fields">
                     <label>Cash balance (£) <input id="book-balance" type="number" min="0" max="10000000" step="0.01" placeholder="0.00" required></label>
@@ -286,6 +286,23 @@
                   </div>
                 </form>
                 <p class="notice" id="book-balance-status" role="status"></p>
+                <form id="book-deposit-form" method="post">
+                  <div class="fields">
+                    <label>Deposit / withdrawal (£) <input id="book-deposit-amount" type="number" min="0.01" max="10000000" step="0.01" placeholder="e.g. 25" required></label>
+                    <label>Type
+                      <select id="book-deposit-direction">
+                        <option value="deposit">Deposit (+)</option>
+                        <option value="withdrawal">Withdrawal (−)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label>Note <input id="book-deposit-note" maxlength="500" placeholder="Optional note (e.g. Qualifying top-up)"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Log &amp; update balance</button>
+                    <a class="calc-link" id="book-deposit-link" target="_blank" rel="noopener noreferrer" hidden>Open cashier ↗</a>
+                  </div>
+                </form>
+                <p class="notice" id="book-deposit-status" role="status"></p>
               </details>
             </section>
             <details class="panel bookie-editor" id="book-editor">
@@ -309,6 +326,38 @@
                 <button class="primary">Save bookmaker</button>
               </form>
               <p class="notice" id="book-status" role="status"></p>
+            </details>
+            <details class="panel" id="exchange-deposits-panel">
+              <summary>Exchange balances &amp; deposits (Smarkets) <span id="exchange-deposits-summary" class="muted small"></span></summary>
+              <form id="exchange-deposit-form" method="post">
+                <div class="fields">
+                  <label>Exchange
+                    <select id="exchange-deposit-venue">
+                      <option value="smarkets" selected>Smarkets</option>
+                      <option value="betfair_ex_uk">Betfair Exchange</option>
+                      <option value="matchbook">Matchbook</option>
+                    </select>
+                  </label>
+                  <label>Action
+                    <select id="exchange-deposit-direction">
+                      <option value="deposit">Deposit (+)</option>
+                      <option value="withdrawal">Withdrawal (−)</option>
+                      <option value="set_balance">Set balance (=)</option>
+                    </select>
+                  </label>
+                  <label>Amount (£) <input id="exchange-deposit-amount" type="number" min="0" max="10000000" step="0.01" placeholder="e.g. 50" required></label>
+                </div>
+                <label>Note <input id="exchange-deposit-note" maxlength="500" placeholder="Optional note (e.g. Lay float top-up)"></label>
+                <div class="actions">
+                  <button class="primary small" type="submit">Record in DockOdds</button>
+                  <a class="calc-link" id="exchange-deposit-link" href="https://smarkets.com/account/deposit" target="_blank" rel="noopener noreferrer">Open Smarkets deposit ↗</a>
+                </div>
+              </form>
+              <p class="notice" id="exchange-deposit-status" role="status"></p>
+              <h3>Exchange balances</h3>
+              <ul class="rows" id="exchange-balances-list"></ul>
+              <h3>Recent deposits &amp; withdrawals</h3>
+              <ul class="rows" id="recent-deposits-list"></ul>
             </details>
           </div>
         </div>
@@ -1146,9 +1195,14 @@
                 </label>
                 <label>Commission (%) <input id="commission" type="number" min="0" max="99.99" step="any" required></label>
               </div>
-              <label>Default calculator &amp; matcher stake
-                <input id="calculator-default-stake" type="number" min="0.01" max="10000" step="0.01" value="10" required>
-              </label>
+              <div class="fields">
+                <label>Default calculator &amp; matcher stake
+                  <input id="calculator-default-stake" type="number" min="0.01" max="10000" step="0.01" value="10" required>
+                </label>
+                <label>Default deposit amount
+                  <input id="default-deposit-amount" type="number" min="1" max="10000" step="1" value="25" required>
+                </label>
+              </div>
               <div class="fields">
                 <label>Match window (days ahead)
                   <input id="match-days" type="number" min="1" max="14" step="1" required>

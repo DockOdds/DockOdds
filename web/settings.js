@@ -204,6 +204,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         ev_min_threshold: number("ev-min-threshold") ?? 0.0,
         ev_auto_prune: $("ev-auto-prune").checked,
         daily_offers_enabled: $("daily-offers-enabled").checked,
+        default_deposit_amount: number("default-deposit-amount") ?? 25,
       },
     });
     await reload({ resetMatcher: true });
@@ -538,6 +539,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
       $("calculator-default-stake").value = value.stake ?? 10;
+      $("default-deposit-amount").value = value.default_deposit_amount ?? 25;
       $("match-days").value = value.match_days ?? 7;
       $("max-matches").value = value.max_matches ?? 40;
       $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";

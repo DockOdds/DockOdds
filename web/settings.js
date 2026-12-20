@@ -199,6 +199,10 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         qualifying_max_odds: number("qualifying-max-odds"),
         freebet_min_odds: number("freebet-min-odds"),
         freebet_max_odds: number("freebet-max-odds"),
+        ev_qualifying_loss_pct: number("ev-qualifying-loss-pct") ?? 5.0,
+        ev_freebet_snr_pct: number("ev-freebet-snr-pct") ?? 75.0,
+        ev_min_threshold: number("ev-min-threshold") ?? 0.0,
+        ev_auto_prune: $("ev-auto-prune").checked,
       },
     });
     await reload({ resetMatcher: true });
@@ -538,6 +542,10 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("qualifying-max-odds").value = value.qualifying_max_odds ?? "";
       $("freebet-min-odds").value = value.freebet_min_odds ?? "";
       $("freebet-max-odds").value = value.freebet_max_odds ?? "";
+      $("ev-qualifying-loss-pct").value = value.ev_qualifying_loss_pct ?? 5.0;
+      $("ev-freebet-snr-pct").value = value.ev_freebet_snr_pct ?? 75.0;
+      $("ev-min-threshold").value = value.ev_min_threshold ?? 0.0;
+      $("ev-auto-prune").checked = value.ev_auto_prune ?? true;
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;

@@ -118,12 +118,29 @@ pub const MIN_ODDS_BOUND: f64 = 1.01;
 /// Maximum valid decimal back odds configurable in Settings.
 pub const MAX_ODDS_BOUND: f64 = 10_000.0;
 
+/// Default fallback single qualifying loss percentage before historical bets accumulate.
+pub const DEFAULT_EV_QUALIFYING_LOSS_PCT: f64 = 5.0;
+/// Default fallback single free-bet (SNR) extraction percentage before historical bets accumulate.
+pub const DEFAULT_EV_FREEBET_SNR_PCT: f64 = 75.0;
+
 fn default_match_days() -> u8 {
     DEFAULT_MATCH_DAYS
 }
 
 fn default_max_matches() -> u16 {
     DEFAULT_MAX_MATCHES
+}
+
+fn default_ev_qualifying_loss_pct() -> f64 {
+    DEFAULT_EV_QUALIFYING_LOSS_PCT
+}
+
+fn default_ev_freebet_snr_pct() -> f64 {
+    DEFAULT_EV_FREEBET_SNR_PCT
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -155,6 +172,14 @@ pub struct Settings {
     pub freebet_max_odds: Option<f64>,
     #[serde(default)]
     pub external_api_enabled: bool,
+    #[serde(default = "default_ev_qualifying_loss_pct")]
+    pub ev_qualifying_loss_pct: f64,
+    #[serde(default = "default_ev_freebet_snr_pct")]
+    pub ev_freebet_snr_pct: f64,
+    #[serde(default)]
+    pub ev_min_threshold: f64,
+    #[serde(default = "default_true")]
+    pub ev_auto_prune: bool,
 }
 
 impl Settings {
@@ -198,6 +223,10 @@ impl Default for Settings {
             freebet_min_odds: None,
             freebet_max_odds: None,
             external_api_enabled: false,
+            ev_qualifying_loss_pct: DEFAULT_EV_QUALIFYING_LOSS_PCT,
+            ev_freebet_snr_pct: DEFAULT_EV_FREEBET_SNR_PCT,
+            ev_min_threshold: 0.0,
+            ev_auto_prune: true,
         }
     }
 }
@@ -518,6 +547,27 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     {
         return Err(Error::bad(
             "Monthly API limits must be between 0 and 1,000,000.",
+        ));
+    }
+    if !value.ev_qualifying_loss_pct.is_finite()
+        || !(0.0..=50.0).contains(&value.ev_qualifying_loss_pct)
+    {
+        return Err(Error::bad(
+            "Fallback qualifying loss % must be between 0% and 50%.",
+        ));
+    }
+    if !value.ev_freebet_snr_pct.is_finite()
+        || !(10.0..=100.0).contains(&value.ev_freebet_snr_pct)
+    {
+        return Err(Error::bad(
+            "Fallback free-bet SNR extraction % must be between 10% and 100%.",
+        ));
+    }
+    if !value.ev_min_threshold.is_finite()
+        || !(-100.0..=1_000.0).contains(&value.ev_min_threshold)
+    {
+        return Err(Error::bad(
+            "Minimum True EV threshold must be between -100 and 1000.",
         ));
     }
     let _guard = app.refresh.guard.lock().await;

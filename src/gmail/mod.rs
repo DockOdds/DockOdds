@@ -894,7 +894,7 @@ pub async fn scan(State(app): State<Shared>) -> Result<Json<ScanReport>> {
                     spec.reward_format,
                     spec.free_stake_returned,
                 );
-                if ev.evaluable && !ev.profitable {
+                if rates.auto_prune && ev.evaluable && !ev.profitable {
                     skipped_negative_ev += 1;
                 } else if let Ok((first_id, created)) = insert_offer_todos(&tx, &hit, &spec) {
                     hit.added_task_id = first_id;

@@ -873,6 +873,24 @@
                 </label>
               </div>
               <small>Leave blank for no limit. Applied in Odds Search by bet type unless a to-do specifies its own odds range.</small>
+              <div class="fields">
+                <label>EV fallback qualifying loss (%)
+                  <input id="ev-qualifying-loss-pct" type="number" min="0" max="50" step="0.1" value="5" required>
+                </label>
+                <label>EV fallback free-bet SNR (%)
+                  <input id="ev-freebet-snr-pct" type="number" min="10" max="100" step="0.5" value="75" required>
+                </label>
+              </div>
+              <div class="fields">
+                <label>Minimum True EV threshold
+                  <input id="ev-min-threshold" type="number" min="-100" max="1000" step="0.1" value="0" required>
+                </label>
+                <label class="check">
+                  <input id="ev-auto-prune" type="checkbox" checked>
+                  Auto-skip negative-EV offers on ingest
+                </label>
+              </div>
+              <small>Fallback EV rates apply until you have 3+ logged bets in that bet type; offers below your True EV threshold are skipped when auto-skip is enabled.</small>
               <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
               <div class="actions">
                 <button class="primary">Save settings</button>

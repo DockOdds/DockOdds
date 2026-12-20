@@ -1279,7 +1279,7 @@ pub async fn create_offer(
         free_format,
         input.stake_returned,
     );
-    if !input.allow_negative_ev && ev.evaluable && !ev.profitable {
+    if rates.auto_prune && !input.allow_negative_ev && ev.evaluable && !ev.profitable {
         return Ok((
             StatusCode::OK,
             Json(json!({

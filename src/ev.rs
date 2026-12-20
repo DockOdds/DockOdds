@@ -17,6 +17,7 @@ use crate::{
     calculator::{Mode, pence},
     ledger::Bet,
     server::{Result, Shared},
+    settings::{self, Settings},
     store::{self, Row},
     tasks::{Format, Task},
 };
@@ -87,6 +88,8 @@ pub struct HistoricalRates {
     pub freebet_single_snr: BucketRate,
     pub freebet_single_sr: BucketRate,
     pub freebet_acca: BucketRate,
+    pub min_ev_threshold: f64,
+    pub auto_prune: bool,
 }
 
 impl Default for HistoricalRates {
@@ -96,14 +99,20 @@ impl Default for HistoricalRates {
 }
 
 impl HistoricalRates {
-    /// Loads all bets from SQLite and computes the user's personal historical rates by bet type.
+    /// Loads all bets and EV settings from SQLite and computes personal historical rates by bet type.
     pub fn load(db: &Connection) -> Result<Self> {
         let bets = store::list::<Bet>(db, "bet")?;
-        Ok(Self::from_bets(&bets))
+        let cfg = settings::read(db)?;
+        Ok(Self::from_bets_with_settings(&bets, cfg))
     }
 
-    /// Computes per-bet-type empirical loss/extraction rates from a slice of logged bets.
+    /// Computes per-bet-type empirical loss/extraction rates using default fallback percentages.
     pub fn from_bets(bets: &[Row<Bet>]) -> Self {
+        Self::from_bets_with_settings(bets, Settings::default())
+    }
+
+    /// Computes per-bet-type empirical loss/extraction rates using Settings fallbacks and threshold.
+    pub fn from_bets_with_settings(bets: &[Row<Bet>], cfg: Settings) -> Self {
         #[derive(Default)]
         struct Acc {
             count: usize,
@@ -146,12 +155,28 @@ impl HistoricalRates {
             }
         }
 
+        let fallback_qual_single = if cfg.ev_qualifying_loss_pct.is_finite() {
+            -(cfg.ev_qualifying_loss_pct.clamp(0.0, 50.0) / 100.0)
+        } else {
+            DEFAULT_QUAL_SINGLE_RATE
+        };
+        let fallback_free_snr = if cfg.ev_freebet_snr_pct.is_finite() {
+            cfg.ev_freebet_snr_pct.clamp(10.0, 100.0) / 100.0
+        } else {
+            DEFAULT_FREE_SINGLE_SNR_RATE
+        };
+        let min_ev_threshold = if cfg.ev_min_threshold.is_finite() {
+            cfg.ev_min_threshold.clamp(-100.0, 1_000.0)
+        } else {
+            0.0
+        };
+
         Self {
             qualifying_single: BucketRate::from_totals(
                 qs.count,
                 qs.stake_pence,
                 qs.net_pence,
-                DEFAULT_QUAL_SINGLE_RATE,
+                fallback_qual_single,
                 -0.50,
                 0.10,
             ),
@@ -167,7 +192,7 @@ impl HistoricalRates {
                 fs_snr.count,
                 fs_snr.stake_pence,
                 fs_snr.net_pence,
-                DEFAULT_FREE_SINGLE_SNR_RATE,
+                fallback_free_snr,
                 0.10,
                 1.00,
             ),
@@ -187,6 +212,8 @@ impl HistoricalRates {
                 0.10,
                 1.00,
             ),
+            min_ev_threshold,
+            auto_prune: cfg.ev_auto_prune,
         }
     }
 
@@ -267,7 +294,13 @@ pub fn evaluate_offer(rates: &HistoricalRates, legs: &[BetLegSpec]) -> OfferEv {
     // A standalone unlinked qualifying bet without a reward is flagged as non-evaluable rather than auto-deleted.
     let evaluable = !missing_stake && has_free;
     let true_ev_pence = expected_qual_pence.saturating_add(expected_free_pence);
-    let profitable = !evaluable || true_ev_pence > 0;
+    let min_pence = pence(rates.min_ev_threshold);
+    let profitable = !evaluable
+        || if min_pence == 0 {
+            true_ev_pence > 0
+        } else {
+            true_ev_pence >= min_pence
+        };
 
     OfferEv {
         evaluable,
@@ -513,5 +546,29 @@ mod tests {
         assert_eq!(bad.expected_qual_pence, -750);
         assert_eq!(bad.expected_free_pence, 350);
         assert_eq!(bad.true_ev_pence, -400);
+    }
+
+    #[test]
+    fn respects_custom_ev_fallbacks_and_min_threshold() {
+        let mut cfg = Settings::default();
+        cfg.ev_qualifying_loss_pct = 8.0;
+        cfg.ev_freebet_snr_pct = 70.0;
+        cfg.ev_min_threshold = 2.0;
+        cfg.ev_auto_prune = false;
+
+        let rates = HistoricalRates::from_bets_with_settings(&[], cfg);
+        assert_eq!(rates.qualifying_single.rate_pct, -8.0);
+        assert_eq!(rates.freebet_single_snr.rate_pct, 70.0);
+        assert!(!rates.auto_prune);
+
+        // Bet £20 (-£1.60) Get £5 (+£3.50) => +£1.90 (< £2.00 threshold -> not profitable).
+        let below = evaluate_batch(&rates, 1, Some(20.0), Format::Single, 1, Some(5.0), Format::Single, false);
+        assert_eq!(below.true_ev_pence, 190);
+        assert!(!below.profitable);
+
+        // Bet £10 (-£0.80) Get £5 (+£3.50) => +£2.70 (>= £2.00 threshold -> profitable).
+        let above = evaluate_batch(&rates, 1, Some(10.0), Format::Single, 1, Some(5.0), Format::Single, false);
+        assert_eq!(above.true_ev_pence, 270);
+        assert!(above.profitable);
     }
 }

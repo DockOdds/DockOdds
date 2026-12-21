@@ -121,6 +121,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/tasks/validate-ev", post(ev::validate_and_prune))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/tasks/{id}/offer", put(tasks::link_offer))
+        .route("/api/tasks/{id}/stake", put(tasks::update_stake))
         .route("/api/clubs", get(clubs::list).post(clubs::add))
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
@@ -200,6 +201,7 @@ pub fn routes(app: Shared) -> Router {
             get(external_api::get_todo).delete(external_api::delete_todo),
         )
         .route("/api/v1/todos/{id}/offer", put(tasks::link_offer))
+        .route("/api/v1/todos/{id}/stake", put(tasks::update_stake))
         .route(
             "/api/v1/offers",
             get(external_api::list_offers).post(external_api::create_offer),
@@ -3689,5 +3691,195 @@ mod tests {
             .unwrap();
         assert_eq!(after["total_exchange_balance_pence"], 10_000);
         assert_eq!(after["total_deposited_pence"], 2_000);
+    }
+
+    #[tokio::test]
+    async fn updates_todo_stake_and_recalculates_ev_and_bet_logging() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let book_res = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        // Add a standalone free bet to-do with the wrong stake (£10 instead of £5.50).
+        let create_res = client
+            .post(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Coral Free Bet",
+                "mode": "freebet",
+                "stake": 10.0,
+                "note": "Entered wrong initially"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let created: Value = create_res.json().await.unwrap();
+        let task_id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["value"]["stake"], 10.0);
+
+        // Initial True EV at default 75% SNR on £10 = +£7.50 (750p).
+        let ev_before: Value = client
+            .get(format!("{}/api/tasks/ev", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let offer_before = ev_before["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                o["task_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == &task_id)
+            })
+            .unwrap();
+        assert_eq!(offer_before["ev"]["true_ev_pence"], 750);
+
+        // Reject invalid stake amounts (zero, negative, sub-penny, > £10,000).
+        for bad_stake in [0.0, -5.0, 0.001, 10_001.0] {
+            let bad = client
+                .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "stake": bad_stake }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // Clearing the stake with null is allowed.
+        let cleared: Value = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": null }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(cleared["value"]["stake"].is_null());
+
+        // Update the free bet stake to £5.50.
+        let updated: Value = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": 5.50 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(updated["id"], task_id);
+        assert_eq!(updated["value"]["stake"], 5.5);
+
+        // True EV recalculates immediately to 75% of £5.50 = £4.13 (413p).
+        let ev_after: Value = client
+            .get(format!("{}/api/tasks/ev", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let offer_after = ev_after["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                o["task_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == &task_id)
+            })
+            .unwrap();
+        assert_eq!(offer_after["ev"]["true_ev_pence"], 413);
+
+        // Logging the bet with the old £10 stake is rejected, while the updated £5.50 stake succeeds.
+        let wrong_bet = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": store::id(),
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "task_id": task_id,
+                "prices": {
+                    "back": 5.0,
+                    "lay": 5.2,
+                    "stake": 10.0,
+                    "mode": "freebet",
+                    "stake_returned": false,
+                    "commission": 2.0
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_bet.status(), StatusCode::BAD_REQUEST);
+
+        let right_bet = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": store::id(),
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "task_id": task_id,
+                "prices": {
+                    "back": 5.0,
+                    "lay": 5.2,
+                    "stake": 5.5,
+                    "mode": "freebet",
+                    "stake_returned": false,
+                    "commission": 2.0
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(right_bet.status(), StatusCode::OK);
+
+        // Updating stake on a completed/missing to-do returns 404.
+        let missing = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": 5.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 }

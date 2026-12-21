@@ -288,6 +288,79 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
 
   const actions = element("div", null, "actions row-actions");
   if (openable) actions.append(button(acca ? "Open acca" : "Open", () => open(row), "primary small"));
+
+  const editor = element("form", null, "task-stake-editor");
+  editor.hidden = true;
+  const stakeInput = element("input");
+  stakeInput.type = "number";
+  stakeInput.min = "0.01";
+  stakeInput.max = "10000";
+  stakeInput.step = "0.01";
+  stakeInput.placeholder = "Stake (£)";
+  stakeInput.setAttribute("aria-label", "Stake amount for " + task.title);
+  stakeInput.value = task.stake != null ? String(task.stake) : "";
+
+  const saveStake = button("Save", null, "primary small");
+  saveStake.type = "submit";
+  const cancelStake = button("Cancel", () => {
+    editor.hidden = true;
+    editStake.hidden = false;
+  }, "small");
+
+  const presets = element("div", null, "presets task-stake-presets");
+  for (const amount of [1, 2, 5, 10, 20, 25]) {
+    const chip = button("£" + amount, () => {
+      stakeInput.value = String(amount);
+      stakeInput.focus();
+    }, "chip");
+    presets.append(chip);
+  }
+
+  const controls = element("div", null, "task-stake-controls");
+  controls.append(stakeInput, saveStake, cancelStake);
+  editor.append(controls, presets);
+  editor.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      editor.hidden = true;
+      editStake.hidden = false;
+      editStake.focus();
+    }
+  });
+  editor.addEventListener("submit", event => {
+    event.preventDefault();
+    run(saveStake, "task-status", async () => {
+      const raw = stakeInput.value.trim();
+      let stake = null;
+      if (raw !== "") {
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0.01 || parsed > 10000) {
+          throw new Error("Enter a positive stake between £0.01 and £10,000, or leave blank.");
+        }
+        stake = parsed;
+      }
+      const updated = await api("/api/tasks/" + encodeURIComponent(row.id) + "/stake", "PUT", { stake });
+      await reload({ resetMatcher: false });
+      notice(
+        "task-status",
+        updated.value.stake != null
+          ? "Updated stake to " + money(updated.value.stake) + "."
+          : "Cleared saved stake.",
+        "success",
+      );
+    });
+  });
+  detail.append(editor);
+
+  const editStake = button("Edit stake", () => {
+    stakeInput.value = task.stake != null ? String(task.stake) : "";
+    editor.hidden = false;
+    editStake.hidden = true;
+    stakeInput.focus();
+    stakeInput.select();
+  }, "small");
+  actions.append(editStake);
+
   const remove = button("Remove", () => run(remove, "task-status", async () => {
     if (!window.confirm("Remove this to-do?")) return;
     await api("/api/tasks/" + encodeURIComponent(row.id), "DELETE");

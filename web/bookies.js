@@ -13,6 +13,7 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
   let workspace;
   let coverage;
   let directory = [];
+  let depositsReport = null;
   let category = "good";
   let selected = "";
   let coverageRequest = 0;
@@ -44,13 +45,16 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     $("bookies-provider").textContent = providerName(workspace.settings.provider);
     notice("bookies-status", "Checking saved odds…", "info");
     try {
-      const [result, books] = await Promise.all([
+      const [result, books, depReport] = await Promise.all([
         api("/api/books/availability?league=" + encodeURIComponent(competition)),
         api("/api/books/directory"),
+        api("/api/deposits").catch(() => null),
       ]);
       if (coverageRequest !== started) return;
       coverage = result;
       directory = books;
+      depositsReport = depReport;
+      renderExchangeDeposits();
       options("settings-book", bookOptions(directory), "New bookie", $("settings-book").value);
       showEditor();
       updateTabCounts();
@@ -164,6 +168,7 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     $("bookie-open-matcher").hidden = row.value.category !== "good";
     updateQuickCategory(row);
     showWelcomeOffer(row);
+    showDailyOffer(row);
     showAccountPanel(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
@@ -392,6 +397,42 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     if (row) launchWelcomeOffer(row, "bookie-welcome-status", $("bookie-welcome-start"));
   });
 
+  function showDailyOffer(row) {
+    const offer = row.value.daily_offer;
+    $("bookie-daily-summary").textContent = offer
+      ? "· " + offer.title + (offer.enabled ? "" : " (paused)")
+      : "";
+    $("book-daily-enabled").checked = offer ? Boolean(offer.enabled) : true;
+    $("book-daily-title").value = offer?.title ?? "";
+    $("book-daily-kind").value = offer?.kind ?? "spinner";
+    $("book-daily-url").value = offer?.url ?? "";
+    $("book-daily-notes").value = offer?.notes ?? "";
+    $("book-daily-remove").hidden = !offer;
+    notice("book-daily-status");
+  }
+
+  submit("book-daily-form", "book-daily-status", async () => {
+    const row = book();
+    if (!row) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "PUT", {
+      enabled: $("book-daily-enabled").checked,
+      title: $("book-daily-title").value,
+      kind: $("book-daily-kind").value,
+      url: $("book-daily-url").value,
+      notes: $("book-daily-notes").value,
+    });
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily spinner / offer saved.", "success");
+  });
+
+  $("book-daily-remove").addEventListener("click", () => run($("book-daily-remove"), "book-daily-status", async () => {
+    const row = book();
+    if (!row || !window.confirm("Remove this bookmaker's daily offer?")) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "DELETE");
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily offer removed.", "success");
+  }));
+
   function showAccountPanel(row) {
     const summaryParts = [];
     if (row.value.balance != null) summaryParts.push(money(row.value.balance));
@@ -401,7 +442,133 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
     $("book-free-balance").value = row.value.free_bet_balance != null ? row.value.free_bet_balance : "";
     $("book-balance-note").value = "";
     notice("book-balance-status", row.value.balance_updated_at ? "Last updated " + dateTime(row.value.balance_updated_at) : "", "info");
+
+    const depMeta = depositsReport?.bookmakers?.find(b => b.id === row.id);
+    const linkEl = $("book-deposit-link");
+    if (linkEl) {
+      linkEl.hidden = !depMeta?.deposit_url;
+      if (depMeta?.deposit_url) linkEl.href = depMeta.deposit_url;
+    }
+    const defDep = workspace?.settings?.value?.default_deposit_amount;
+    if (defDep && !$("book-deposit-amount").value) {
+      $("book-deposit-amount").value = String(defDep);
+    }
+    notice("book-deposit-status");
   }
+
+  function renderExchangeDeposits() {
+    const data = depositsReport;
+    if (!data) return;
+    const totalBal = (data.total_balance_pence ?? 0) / 100;
+    const netDep = (data.net_deposited_pence ?? 0) / 100;
+    $("exchange-deposits-summary").textContent = "· Total balance " + money(totalBal) + " · Net deposited " + money(netDep);
+
+    const defDep = workspace?.settings?.value?.default_deposit_amount;
+    if (defDep && !$("exchange-deposit-amount").value) {
+      $("exchange-deposit-amount").value = String(defDep);
+    }
+
+    const selectedEx = $("exchange-deposit-venue").value;
+    const exMeta = (data.exchanges ?? []).find(e => e.id === selectedEx);
+    const exLink = $("exchange-deposit-link");
+    if (exLink && exMeta?.deposit_url) {
+      exLink.href = exMeta.deposit_url;
+      exLink.textContent = "Open " + exMeta.name + " deposit ↗";
+    }
+
+    const exList = $("exchange-balances-list");
+    exList.replaceChildren(...(data.exchanges ?? []).map(ex => {
+      const li = element("li", null, "row");
+      const left = element("div");
+      const balText = ex.balance != null ? money(ex.balance) : "Not set";
+      const netText = "Net deposited: " + money((ex.net_deposited_pence ?? 0) / 100);
+      left.append(element("strong", ex.name), element("span", netText, "muted"));
+      const right = element("div", null, "row-side");
+      right.append(element("span", balText, "amount"));
+      li.append(left, right);
+      return li;
+    }));
+
+    const recList = $("recent-deposits-list");
+    const recent = (data.recent ?? []).slice(0, 10);
+    if (!recent.length) {
+      recList.replaceChildren(element("li", "No deposits or withdrawals recorded yet.", "empty-row"));
+      return;
+    }
+    recList.replaceChildren(...recent.map(row => {
+      const li = element("li", null, "row");
+      const left = element("div");
+      const sign = row.direction === "withdrawal" ? "−" : "+";
+      const label = row.venue_name + " (" + (row.direction === "withdrawal" ? "Withdrawal" : "Deposit") + ")";
+      const sub = [dateTime(row.recorded_at), row.note].filter(Boolean).join(" · ");
+      left.append(element("strong", label), element("span", sub, "muted"));
+      const right = element("div", null, "row-side");
+      right.append(element("span", sign + money((row.amount_pence ?? 0) / 100), "amount"));
+      const delBtn = button("Undo", () => run(delBtn, "exchange-deposit-status", async () => {
+        await api("/api/deposits/" + encodeURIComponent(row.id), "DELETE");
+        await load();
+        notice("exchange-deposit-status", "Removed entry and reversed balance.", "success");
+      }), "small danger-ghost");
+      right.append(delBtn);
+      li.append(left, right);
+      return li;
+    }));
+  }
+
+  $("exchange-deposit-venue")?.addEventListener("change", renderExchangeDeposits);
+
+  submit("book-deposit-form", "book-deposit-status", async () => {
+    const row = book();
+    if (!row) return;
+    const amount = number("book-deposit-amount");
+    const direction = $("book-deposit-direction").value;
+    const res = await api("/api/deposits", "POST", {
+      venue_kind: "bookmaker",
+      venue_id: row.id,
+      direction,
+      amount,
+      update_balance: true,
+      note: $("book-deposit-note").value,
+    });
+    $("book-deposit-amount").value = "";
+    $("book-deposit-note").value = "";
+    await load();
+    if (selected === row.id) {
+      const bal = res?.balance_after != null ? " (new balance " + money(res.balance_after) + ")" : "";
+      notice("book-deposit-status", "Recorded " + direction + " of " + money(amount) + bal + ".", "success");
+    }
+  });
+
+  submit("exchange-deposit-form", "exchange-deposit-status", async () => {
+    const venueId = $("exchange-deposit-venue").value;
+    const action = $("exchange-deposit-direction").value;
+    const amount = number("exchange-deposit-amount");
+    const note = $("exchange-deposit-note").value;
+    if (action === "set_balance") {
+      await api("/api/exchanges/" + encodeURIComponent(venueId) + "/balance", "PUT", {
+        balance: amount ?? 0,
+        note,
+      });
+      $("exchange-deposit-amount").value = "";
+      $("exchange-deposit-note").value = "";
+      await load();
+      notice("exchange-deposit-status", "Updated exchange balance to " + money(amount ?? 0) + ".", "success");
+      return;
+    }
+    const res = await api("/api/deposits", "POST", {
+      venue_kind: "exchange",
+      venue_id: venueId,
+      direction: action,
+      amount,
+      update_balance: true,
+      note,
+    });
+    $("exchange-deposit-amount").value = "";
+    $("exchange-deposit-note").value = "";
+    await load();
+    const bal = res?.balance_after != null ? " (new balance " + money(res.balance_after) + ")" : "";
+    notice("exchange-deposit-status", "Recorded " + action + " of " + money(amount) + bal + ".", "success");
+  });
 
   submit("book-balance-form", "book-balance-status", async () => {
     const row = book();

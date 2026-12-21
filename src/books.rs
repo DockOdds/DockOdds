@@ -129,6 +129,8 @@ pub struct DirectoryEntry {
     balance_updated_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     welcome_offer: Option<WelcomeOffer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    daily_offer: Option<crate::daily_offers::DailyOffer>,
 }
 
 /// Loads all saved bookmaker welcome offers keyed by bookmaker ID.
@@ -341,6 +343,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
     let books = store::list::<Book>(&tx, "book")?;
     let balances = all_balances(&tx)?;
     let welcomes = all_welcome_offers(&tx)?;
+    let dailies = crate::daily_offers::all_daily_offers(&tx)?;
     let blocked = blocked(&books, settings::read(&tx)?.share_linked_blocks);
     let mut rows: Vec<_> = books
         .iter()
@@ -368,6 +371,7 @@ pub async fn directory(State(app): State<Shared>) -> Result<Json<Vec<Row<Directo
                         .map(|p| p as f64 / 100.0),
                     balance_updated_at: bal.map(|b| b.updated_at),
                     welcome_offer: welcomes.get(&row.id).cloned(),
+                    daily_offer: dailies.get(&row.id).cloned(),
                 },
             }
         })

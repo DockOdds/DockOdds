@@ -1,13 +1,16 @@
 import { setupBookies } from "./bookies.js";
+import { setupCalculators } from "./calculators.js";
 import { setupClubs } from "./clubs.js";
+import { setupDailyOffers } from "./daily.js";
+import { setupGmail } from "./gmail.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
-import { $, api, badge, dateTime, element, notice, providerName, run, setCurrency, submit } from "./ui.js";
+import { $, api, badge, dateTime, element, notice, providerName, run, setCountBadge, setCurrency, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "tasks", "clubs", "history", "settings"];
+const pages = ["summaries", "bookies", "matches", "calculators", "tasks", "daily", "clubs", "gmail", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
@@ -272,6 +275,7 @@ function flashStatus(message) {
   }, 6000);
 }
 
+const calculatorsView = setupCalculators();
 const matcher = setupMatcher({
   onLogged: async info => {
     await reload({ resetMatcher: true });
@@ -284,18 +288,43 @@ const matcher = setupMatcher({
   onBookUpdated: () => reload({ resetMatcher: false }),
   onRefreshed: refreshUsage,
   switchExchange,
+  openCalculator: payload => {
+    calculatorsView.openWith(payload);
+    location.hash = "calculators";
+    window.scrollTo(0, 0);
+  },
+  openAccaCatcher: payload => {
+    calculatorsView.openAccaCatcher(payload);
+    location.hash = "calculators";
+    window.scrollTo(0, 0);
+  },
 });
-const bookies = setupBookies({ reload, switchExchange, openMatcher: (book, league, pick = null) => {
-  location.hash = "matches";
-  matcher.openBook(book, league, pick);
-  window.scrollTo(0, 0);
-} });
-const renderTasks = setupTasks({
+const tasksView = setupTasks({
   reload,
   open: task => {
     location.hash = "matches";
     matcher.open(task);
     window.scrollTo(0, 0);
+  },
+});
+const bookies = setupBookies({
+  reload,
+  switchExchange,
+  openMatcher: (book, league, pick = null) => {
+    location.hash = "matches";
+    matcher.openBook(book, league, pick);
+    window.scrollTo(0, 0);
+  },
+  openWelcomeOffer: payload => {
+    location.hash = "tasks";
+    tasksView.prefillWelcomeOffer(payload);
+  },
+});
+const dailyView = setupDailyOffers({
+  reload,
+  openAddTodo: payload => {
+    location.hash = "tasks";
+    tasksView.prefillWelcomeOffer(payload);
   },
 });
 const renderClubs = setupClubs({
@@ -314,6 +343,14 @@ const settingsView = setupSettings(reload, {
     applyTheme(theme, { reloadSheet: true });
   },
 });
+const gmailView = setupGmail({
+  reload,
+  openEmailSettings: () => {
+    settingsView.openTab("email");
+    location.hash = "settings";
+    window.scrollTo(0, 0);
+  },
+});
 
 async function reload({ resetMatcher = false } = {}) {
   const [books, tasks, clubs, settings, maintenance] = await Promise.all([
@@ -324,10 +361,17 @@ async function reload({ resetMatcher = false } = {}) {
   setCurrency(settings.value.currency);
   applyTheme(settings.theme);
   renderApiUsage(settings);
+  $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
+  const dailySummary = settings.daily_offers ?? { configured_count: 0, remaining_today: 0 };
+  const dailyOptIn = settings.value?.daily_offers_enabled ?? true;
+  $("nav-daily").hidden = !(dailyOptIn && dailySummary.configured_count > 0);
+  setCountBadge("nav-daily-count", dailySummary.remaining_today ?? 0);
   bookies.configure(workspace);
-  renderTasks(workspace);
+  tasksView.render(workspace);
   renderClubs(workspace);
+  gmailView.configure(workspace);
   settingsView.render(workspace);
+  calculatorsView.configure(workspace);
   matcher.configure(workspace, first || resetMatcher);
 }
 
@@ -424,8 +468,14 @@ function showSignIn() {
 
 async function showPage() {
   if (!$("workspace").hidden) {
-    const requested = location.hash.slice(1);
-    const page = pages.includes(requested) ? requested : "summaries";
+    const requested = location.hash.slice(1).split("?")[0];
+    const emailEnabled = Boolean(workspace?.settings?.email_scanner?.enabled);
+    const dailyOptIn = workspace?.settings?.value?.daily_offers_enabled ?? true;
+    const dailyEnabled = dailyOptIn && (workspace?.settings?.daily_offers?.configured_count ?? 0) > 0;
+    const allowed = pages.includes(requested)
+      && (requested !== "gmail" || emailEnabled)
+      && (requested !== "daily" || dailyEnabled);
+    const page = allowed ? requested : "summaries";
     for (const id of pages) {
       $(id).hidden = id !== page;
       const link = $("nav").querySelector("a[href='#" + id + "']");
@@ -433,6 +483,9 @@ async function showPage() {
       else link.removeAttribute("aria-current");
     }
     if (page === "bookies") await bookies.load();
+    if (page === "calculators") calculatorsView.computeNow();
+    if (page === "daily") await dailyView.load();
+    if (page === "gmail") await gmailView.load();
     if (page === "history") await renderHistory();
     if (page === "summaries") await renderSummaries();
   }

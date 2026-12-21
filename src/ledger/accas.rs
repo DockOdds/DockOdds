@@ -66,6 +66,8 @@ pub async fn log(State(app): State<Shared>, Json(input): Json<Input>) -> Result<
         archived: false,
         fixture: None,
         offer_id: task.plan.offer_id,
+        offer_group: task.offer_group,
+        offer_label: task.offer_label,
         task_title: Some(task.title),
         settlement: None,
         details: BTreeMap::from([("acca".into(), serde_json::to_value(acca)?)]),

@@ -58,8 +58,123 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
 
   $("settings-tabs").addEventListener("click", event => {
     const btn = event.target.closest("button[data-settings-tab]");
-    if (btn) showTab(btn.dataset.settingsTab);
+    if (btn) {
+      showTab(btn.dataset.settingsTab);
+      if (btn.dataset.settingsTab === "email") loadImap();
+    }
   });
+
+  function showImap(info) {
+    const enabled = Boolean(info?.enabled);
+    const configured = Boolean(info?.configured);
+    $("imap-enabled").checked = enabled;
+    $("imap-config-body").hidden = !enabled;
+    $("imap-email").value = info?.email ?? "";
+    $("imap-host").value = info?.host || "imap.gmail.com";
+    $("imap-port").value = info?.port || 993;
+    $("imap-mailbox").value = info?.mailbox || "INBOX";
+    $("imap-password").placeholder = info?.has_password
+      ? "Saved — leave blank to keep existing App Password"
+      : "16-character Google App Password";
+    $("imap-remove").hidden = !configured && !info?.has_password;
+    $("imap-test").disabled = !configured;
+    const cfg = info?.config ?? {};
+    const filters = cfg.filters ?? {};
+    $("imap-lookback-days").value = cfg.lookback_days ?? 7;
+    $("imap-max-messages").value = cfg.max_messages ?? 50;
+    $("imap-keywords").value = Array.isArray(cfg.keywords) ? cfg.keywords.join(", ") : "";
+    $("imap-allow-singles").checked = filters.allow_singles ?? true;
+    $("imap-allow-accas").checked = filters.allow_accas ?? true;
+    $("imap-exclude-bet-builders").checked = filters.exclude_bet_builders ?? true;
+    $("imap-exclude-non-sports").checked = filters.exclude_non_sports ?? true;
+    $("imap-auto-add").checked = Boolean(cfg.auto_add_todos);
+    $("imap-delete-after-add").checked = Boolean(cfg.delete_after_add);
+    $("imap-badge").replaceChildren(
+      !enabled
+        ? badge("Off", "neutral")
+        : configured
+          ? badge("Configured", "good")
+          : badge("Enabled · Not configured", "warn"),
+    );
+  }
+
+  $("imap-enabled").addEventListener("change", () => run($("imap-enabled"), "imap-status", async () => {
+    const enabled = $("imap-enabled").checked;
+    try {
+      await api("/api/gmail/enabled", "PUT", { enabled });
+      await reload({ resetMatcher: false });
+      await loadImap();
+      notice(
+        "imap-status",
+        enabled
+          ? "Email offer scanner enabled — the Email tab is now visible in the top navigation."
+          : "Email offer scanner disabled — the Email page is hidden.",
+        "success",
+      );
+    } catch (error) {
+      $("imap-enabled").checked = !enabled;
+      throw error;
+    }
+  }));
+
+  async function loadImap() {
+    try {
+      const info = await api("/api/gmail");
+      showImap(info);
+    } catch {
+      // Surface errors only when the user explicitly interacts with the IMAP form.
+    }
+  }
+
+  submit("imap-form", "imap-status", async () => {
+    await api("/api/gmail/imap", "PUT", {
+      email: $("imap-email").value,
+      password: $("imap-password").value,
+      host: $("imap-host").value,
+      port: Math.trunc(number("imap-port") ?? 993),
+      mailbox: $("imap-mailbox").value,
+    });
+    $("imap-password").value = "";
+    await reload({ resetMatcher: false });
+    await loadImap();
+    notice("imap-status", "Email IMAP settings saved. Click Test connection to verify.", "success");
+  });
+
+  submit("imap-rules-form", "imap-status", async () => {
+    const keywords = $("imap-keywords").value
+      .split(",")
+      .map(part => part.trim())
+      .filter(Boolean);
+    await api("/api/gmail/config", "PUT", {
+      keywords,
+      lookback_days: Math.trunc(number("imap-lookback-days") ?? 7),
+      max_messages: Math.trunc(number("imap-max-messages") ?? 50),
+      filters: {
+        allow_singles: $("imap-allow-singles").checked,
+        allow_accas: $("imap-allow-accas").checked,
+        exclude_bet_builders: $("imap-exclude-bet-builders").checked,
+        exclude_non_sports: $("imap-exclude-non-sports").checked,
+      },
+      auto_add_todos: $("imap-auto-add").checked,
+      delete_after_add: $("imap-delete-after-add").checked,
+    });
+    await loadImap();
+    notice("imap-status", "Email scanner rules saved.", "success");
+  });
+
+  $("imap-test").addEventListener("click", () => run($("imap-test"), "imap-status", async () => {
+    const res = await api("/api/gmail/test", "POST");
+    notice("imap-status", res?.message || "IMAP connection succeeded.", "success");
+  }));
+
+  $("imap-remove").addEventListener("click", () => run($("imap-remove"), "imap-status", async () => {
+    if (!window.confirm("Remove your saved email address and IMAP App Password from DockOdds?")) return;
+    await api("/api/gmail/imap", "DELETE");
+    $("imap-password").value = "";
+    await reload({ resetMatcher: false });
+    await loadImap();
+    notice("imap-status", "Email credentials removed and Email page hidden.", "success");
+  }));
 
   $("exchange").addEventListener("change", () => {
     $("commission").value = workspace.settings.commission_rates[$("exchange").value];
@@ -73,7 +188,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         currency: $("currency").value,
         exchange,
         commission: number("commission"),
-        stake: prev.stake,
+        stake: number("calculator-default-stake") ?? prev.stake,
         share_linked_blocks: $("linked-blocks").checked,
         matched_exchange: prev.matched_exchange === exchange ? null : (prev.matched_exchange ?? null),
         match_days: Math.trunc(number("match-days") ?? 7),
@@ -84,6 +199,12 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         qualifying_max_odds: number("qualifying-max-odds"),
         freebet_min_odds: number("freebet-min-odds"),
         freebet_max_odds: number("freebet-max-odds"),
+        ev_qualifying_loss_pct: number("ev-qualifying-loss-pct") ?? 5.0,
+        ev_freebet_snr_pct: number("ev-freebet-snr-pct") ?? 75.0,
+        ev_min_threshold: number("ev-min-threshold") ?? 0.0,
+        ev_auto_prune: $("ev-auto-prune").checked,
+        daily_offers_enabled: $("daily-offers-enabled").checked,
+        default_deposit_amount: number("default-deposit-amount") ?? 25,
       },
     });
     await reload({ resetMatcher: true });
@@ -119,7 +240,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await reload({ resetMatcher: false });
     notice(
       "external-api-status",
-      enabled ? "External Free-Bet REST API enabled." : "External Free-Bet REST API disabled.",
+      enabled ? "Agent REST API enabled." : "Agent REST API disabled.",
       "success",
     );
   });
@@ -417,12 +538,19 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("currency").value = value.currency ?? "GBP";
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
+      $("calculator-default-stake").value = value.stake ?? 10;
+      $("default-deposit-amount").value = value.default_deposit_amount ?? 25;
       $("match-days").value = value.match_days ?? 7;
       $("max-matches").value = value.max_matches ?? 40;
       $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";
       $("qualifying-max-odds").value = value.qualifying_max_odds ?? "";
       $("freebet-min-odds").value = value.freebet_min_odds ?? "";
       $("freebet-max-odds").value = value.freebet_max_odds ?? "";
+      $("ev-qualifying-loss-pct").value = value.ev_qualifying_loss_pct ?? 5.0;
+      $("ev-freebet-snr-pct").value = value.ev_freebet_snr_pct ?? 75.0;
+      $("ev-min-threshold").value = value.ev_min_threshold ?? 0.0;
+      $("ev-auto-prune").checked = value.ev_auto_prune ?? true;
+      $("daily-offers-enabled").checked = value.daily_offers_enabled ?? true;
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;
@@ -433,8 +561,12 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       showApiUsage(data.settings);
       showMaintenance(data.maintenance);
       showSports(data.settings.sports);
+      loadImap();
     },
     renderUsage: showApiUsage,
-    openTab: showTab,
+    openTab(tab) {
+      showTab(tab);
+      if (tab === "email") loadImap();
+    },
   };
 }

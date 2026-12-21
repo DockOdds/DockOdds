@@ -1,5 +1,5 @@
 import {
-  $, api, badge, bookName, bookOptions, button, dateTime, element, notice, options,
+  $, api, badge, bookName, bookOptions, button, dateTime, element, money, notice, number, options,
   providerName, run, setCountBadge, submit,
 } from "./ui.js";
 
@@ -9,10 +9,11 @@ const categoryMeta = {
   prospective: ["Prospective", "warn"],
 };
 
-export function setupBookies({ reload, switchExchange, openMatcher }) {
+export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeOffer }) {
   let workspace;
   let coverage;
   let directory = [];
+  let depositsReport = null;
   let category = "good";
   let selected = "";
   let coverageRequest = 0;
@@ -44,13 +45,16 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("bookies-provider").textContent = providerName(workspace.settings.provider);
     notice("bookies-status", "Checking saved odds…", "info");
     try {
-      const [result, books] = await Promise.all([
+      const [result, books, depReport] = await Promise.all([
         api("/api/books/availability?league=" + encodeURIComponent(competition)),
         api("/api/books/directory"),
+        api("/api/deposits").catch(() => null),
       ]);
       if (coverageRequest !== started) return;
       coverage = result;
       directory = books;
+      depositsReport = depReport;
+      renderExchangeDeposits();
       options("settings-book", bookOptions(directory), "New bookie", $("settings-book").value);
       showEditor();
       updateTabCounts();
@@ -98,15 +102,19 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     }
     const available = coverage.books.find(item => item.book === id);
     const mapped = row?.value.related_to ? " · similar prices to " + bookName(workspace, row.value.related_to) : "";
+    const bal = row?.value.balance != null ? " · " + money(row.value.balance) : "";
     if (available?.fixtures) {
       const count = available.fixtures;
-      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds" + mapped;
+      return count + (count === 1 ? " fixture" : " fixtures") + " with current back odds" + mapped + bal;
     }
-    return (available?.feed ? "No current back odds" : "No feed for this provider and league") + mapped;
+    return (available?.feed ? "No current back odds" : "No feed for this provider and league") + mapped + bal;
   }
 
   function statusPill(row) {
     if (row.value.category === "gubbed") return badge("Gubbed", "bad");
+    if (row.value.category === "prospective" && row.value.welcome_offer && !row.value.welcome_offer.completed) {
+      return badge(row.value.welcome_offer.title, "good");
+    }
     const count = fixtures(row.id);
     if (count > 0) return badge(count + (count === 1 ? " match" : " matches"), "good");
     return badge("No odds", "neutral");
@@ -119,6 +127,7 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
         selected = row.id;
         renderList(rows);
         showBook();
+        openStatusCard(row);
       }, "bookie-pick");
       pick.setAttribute("aria-pressed", String(row.id === selected));
       const meta = element("div", null, "bookie-pick-meta");
@@ -158,6 +167,9 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("bookie-actions").hidden = row.value.category === "gubbed";
     $("bookie-open-matcher").hidden = row.value.category !== "good";
     updateQuickCategory(row);
+    showWelcomeOffer(row);
+    showDailyOffer(row);
+    showAccountPanel(row);
     if (row.value.category === "gubbed") {
       matchRequest += 1;
       return;
@@ -217,27 +229,79 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     $("book-name").focus();
   }
 
-  function updateQuickCategory(row) {
-    const control = $("bookie-promote");
-    if (row.value.category === "prospective") {
-      control.hidden = false;
-      control.textContent = "Move to Good";
-      control.className = "primary small";
-      control.dataset.target = "good";
-    } else if (row.value.category === "good") {
-      control.hidden = false;
-      control.textContent = "Remove from Good";
-      control.className = "small";
-      control.dataset.target = "prospective";
-    } else if (row.value.saved_category === "gubbed") {
-      control.hidden = false;
-      control.textContent = "Move to Prospective";
-      control.className = "small";
-      control.dataset.target = "prospective";
-    } else {
-      control.hidden = true;
-      delete control.dataset.target;
+  function openStatusCard(row) {
+    const dialog = $("bookie-status-dialog");
+    if (!dialog || !row) return;
+    $("bookie-dialog-name").textContent = row.value.name;
+    const [label, tone] = categoryMeta[row.value.category] ?? [row.value.category, "neutral"];
+    $("bookie-dialog-badge").replaceChildren(badge(label, tone));
+    const saved = row.value.saved_category ?? row.value.category;
+    const linkedNote = row.value.category === "gubbed" && saved !== "gubbed"
+      ? "Blocked via linked bookie (saved as " + (categoryMeta[saved]?.[0] ?? saved) + "). "
+      : "";
+    $("bookie-dialog-summary").textContent = linkedNote + description(row.id);
+    for (const btn of $("bookie-dialog-choices").querySelectorAll("button[data-label]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.label === saved));
+      btn.disabled = false;
     }
+    const hasWelcome = Boolean(row.value.welcome_offer) && row.value.category !== "gubbed";
+    $("bookie-dialog-welcome").hidden = !hasWelcome;
+    $("bookie-dialog-matcher").hidden = row.value.category !== "good";
+    notice("bookie-dialog-status");
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function launchWelcomeOffer(row, statusId, trigger) {
+    if (!row?.value.welcome_offer) return;
+    await run(trigger, statusId, async () => {
+      if (row.value.saved_category === "prospective") {
+        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+          name: row.value.name, feed: row.value.feed, category: "good",
+        });
+        await reload({ resetMatcher: true });
+        await load();
+      }
+      if ($("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+      openWelcomeOffer?.({
+        bookId: row.id,
+        bookLabel: row.value.name,
+        offer: row.value.welcome_offer,
+      });
+    });
+  }
+
+  function changeBookCategory(row, target, statusId, controls, closeDialog = false) {
+    const saved = row.value.saved_category ?? row.value.category;
+    if (target === saved) {
+      if (closeDialog && $("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+      return;
+    }
+    run(null, statusId, async () => {
+      for (const item of controls) item.disabled = true;
+      try {
+        await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
+          name: row.value.name, feed: row.value.feed, category: target,
+        });
+        if (closeDialog && $("bookie-status-dialog")?.open) $("bookie-status-dialog").close();
+        await reload({ resetMatcher: true });
+        await load();
+        const [label] = categoryMeta[target] ?? [target];
+        notice("bookies-status", "Marked " + row.value.name + " as " + label + ".", "success");
+      } finally {
+        for (const item of controls) item.disabled = false;
+      }
+    });
+  }
+
+  function updateQuickCategory(row) {
+    const saved = row.value.saved_category ?? row.value.category;
+    for (const btn of $("bookie-label-switch").querySelectorAll("button[data-label]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.label === saved));
+      btn.disabled = false;
+    }
+    $("bookie-label-note").textContent = row.value.category === "gubbed" && saved !== "gubbed"
+      ? "Currently blocked via linked bookie (saved as " + (categoryMeta[saved]?.[0] ?? saved) + ")"
+      : "";
   }
 
   function chooseCategory(next) {
@@ -260,18 +324,35 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
   $("bookies-search").addEventListener("input", draw);
   $("bookies-available").addEventListener("change", draw);
   $("bookie-open-matcher").addEventListener("click", () => openMatcher(selected, league()));
-  $("bookie-promote").addEventListener("click", () => run($("bookie-promote"), "bookies-status", async () => {
+  $("bookie-label-switch").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-label]");
     const row = book();
-    const target = $("bookie-promote").dataset.target;
-    if (!row || !target) return;
-    await api("/api/books/" + encodeURIComponent(row.id), "PUT", {
-      name: row.value.name, feed: row.value.feed, category: target,
-    });
-    await reload({ resetMatcher: true });
-    await load();
-    const [label] = categoryMeta[target] ?? [target];
-    notice("bookies-status", "Moved " + row.value.name + " to " + label + ".", "success");
-  }));
+    const target = btn?.dataset.label;
+    if (!btn || !row || !target) return;
+    const controls = [...$("bookie-label-switch").querySelectorAll("button[data-label]")];
+    changeBookCategory(row, target, "bookies-status", controls, false);
+  });
+  $("bookie-dialog-choices").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-label]");
+    const row = book();
+    const target = btn?.dataset.label;
+    if (!btn || !row || !target) return;
+    const controls = [...$("bookie-dialog-choices").querySelectorAll("button[data-label]")];
+    changeBookCategory(row, target, "bookie-dialog-status", controls, true);
+  });
+  $("bookie-dialog-close").addEventListener("click", () => $("bookie-status-dialog").close());
+  $("bookie-dialog-x").addEventListener("click", () => $("bookie-status-dialog").close());
+  $("bookie-dialog-welcome").addEventListener("click", () => {
+    const row = book();
+    if (row) launchWelcomeOffer(row, "bookie-dialog-status", $("bookie-dialog-welcome"));
+  });
+  $("bookie-dialog-matcher").addEventListener("click", () => {
+    $("bookie-status-dialog").close();
+    openMatcher(selected, league());
+  });
+  $("bookie-status-dialog").addEventListener("click", event => {
+    if (event.target === $("bookie-status-dialog")) $("bookie-status-dialog").close();
+  });
   $("bookie-add").addEventListener("click", () => openEditor(""));
   $("bookie-edit").addEventListener("click", () => openEditor(selected));
   $("settings-book").addEventListener("change", showEditor);
@@ -288,6 +369,219 @@ export function setupBookies({ reload, switchExchange, openMatcher }) {
     chooseCategory(directory.find(row => row.id === id)?.value.category ?? savedCategory);
     notice("book-status", "Bookmaker saved.", "success");
   });
+  function showWelcomeOffer(row) {
+    const offer = row.value.welcome_offer;
+    $("bookie-welcome").hidden = !offer || row.value.category === "gubbed";
+    if (!offer) return;
+    $("bookie-welcome-title").textContent = "Welcome offer · " + offer.title;
+    $("bookie-welcome-badge").replaceChildren(
+      offer.completed ? badge("Started", "neutral") : badge("Available", "good"),
+    );
+    const details = [];
+    if (offer.qualifying_count > 0 && offer.qualifying_stake != null) {
+      details.push("Qualify: " + (offer.qualifying_count > 1 ? offer.qualifying_count + " × " : "") + money(offer.qualifying_stake) + (offer.qualifying_min_odds ? " (min " + offer.qualifying_min_odds.toFixed(2) + ")" : ""));
+    }
+    if (offer.free_count > 0 && offer.free_stake != null) {
+      details.push("Reward: " + (offer.free_count > 1 ? offer.free_count + " × " : "") + money(offer.free_stake) + " free bet");
+    }
+    $("bookie-welcome-terms").textContent = [details.join(" · "), offer.terms].filter(Boolean).join(" — ");
+    $("bookie-welcome-start").hidden = false;
+    $("bookie-welcome-start").textContent = offer.completed
+      ? "Load welcome offer again"
+      : "Load into Add a to-do";
+    notice("bookie-welcome-status");
+  }
+
+  $("bookie-welcome-start").addEventListener("click", () => {
+    const row = book();
+    if (row) launchWelcomeOffer(row, "bookie-welcome-status", $("bookie-welcome-start"));
+  });
+
+  function showDailyOffer(row) {
+    const offer = row.value.daily_offer;
+    $("bookie-daily-summary").textContent = offer
+      ? "· " + offer.title + (offer.enabled ? "" : " (paused)")
+      : "";
+    $("book-daily-enabled").checked = offer ? Boolean(offer.enabled) : true;
+    $("book-daily-title").value = offer?.title ?? "";
+    $("book-daily-kind").value = offer?.kind ?? "spinner";
+    $("book-daily-url").value = offer?.url ?? "";
+    $("book-daily-notes").value = offer?.notes ?? "";
+    $("book-daily-remove").hidden = !offer;
+    notice("book-daily-status");
+  }
+
+  submit("book-daily-form", "book-daily-status", async () => {
+    const row = book();
+    if (!row) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "PUT", {
+      enabled: $("book-daily-enabled").checked,
+      title: $("book-daily-title").value,
+      kind: $("book-daily-kind").value,
+      url: $("book-daily-url").value,
+      notes: $("book-daily-notes").value,
+    });
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily spinner / offer saved.", "success");
+  });
+
+  $("book-daily-remove").addEventListener("click", () => run($("book-daily-remove"), "book-daily-status", async () => {
+    const row = book();
+    if (!row || !window.confirm("Remove this bookmaker's daily offer?")) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/daily-offer", "DELETE");
+    await Promise.all([reload({ resetMatcher: false }), load()]);
+    if (selected === row.id) notice("book-daily-status", "Daily offer removed.", "success");
+  }));
+
+  function showAccountPanel(row) {
+    const summaryParts = [];
+    if (row.value.balance != null) summaryParts.push(money(row.value.balance));
+    if (row.value.free_bet_balance != null) summaryParts.push(money(row.value.free_bet_balance) + " FB");
+    $("bookie-account-summary").textContent = summaryParts.length ? "· " + summaryParts.join(" · ") : "";
+    $("book-balance").value = row.value.balance != null ? row.value.balance : "";
+    $("book-free-balance").value = row.value.free_bet_balance != null ? row.value.free_bet_balance : "";
+    $("book-balance-note").value = "";
+    notice("book-balance-status", row.value.balance_updated_at ? "Last updated " + dateTime(row.value.balance_updated_at) : "", "info");
+
+    const depMeta = depositsReport?.bookmakers?.find(b => b.id === row.id);
+    const linkEl = $("book-deposit-link");
+    if (linkEl) {
+      linkEl.hidden = !depMeta?.deposit_url;
+      if (depMeta?.deposit_url) linkEl.href = depMeta.deposit_url;
+    }
+    const defDep = workspace?.settings?.value?.default_deposit_amount;
+    if (defDep && !$("book-deposit-amount").value) {
+      $("book-deposit-amount").value = String(defDep);
+    }
+    notice("book-deposit-status");
+  }
+
+  function renderExchangeDeposits() {
+    const data = depositsReport;
+    if (!data) return;
+    const totalBal = (data.total_balance_pence ?? 0) / 100;
+    const netDep = (data.net_deposited_pence ?? 0) / 100;
+    $("exchange-deposits-summary").textContent = "· Total balance " + money(totalBal) + " · Net deposited " + money(netDep);
+
+    const defDep = workspace?.settings?.value?.default_deposit_amount;
+    if (defDep && !$("exchange-deposit-amount").value) {
+      $("exchange-deposit-amount").value = String(defDep);
+    }
+
+    const selectedEx = $("exchange-deposit-venue").value;
+    const exMeta = (data.exchanges ?? []).find(e => e.id === selectedEx);
+    const exLink = $("exchange-deposit-link");
+    if (exLink && exMeta?.deposit_url) {
+      exLink.href = exMeta.deposit_url;
+      exLink.textContent = "Open " + exMeta.name + " deposit ↗";
+    }
+
+    const exList = $("exchange-balances-list");
+    exList.replaceChildren(...(data.exchanges ?? []).map(ex => {
+      const li = element("li", null, "row");
+      const left = element("div");
+      const balText = ex.balance != null ? money(ex.balance) : "Not set";
+      const netText = "Net deposited: " + money((ex.net_deposited_pence ?? 0) / 100);
+      left.append(element("strong", ex.name), element("span", netText, "muted"));
+      const right = element("div", null, "row-side");
+      right.append(element("span", balText, "amount"));
+      li.append(left, right);
+      return li;
+    }));
+
+    const recList = $("recent-deposits-list");
+    const recent = (data.recent ?? []).slice(0, 10);
+    if (!recent.length) {
+      recList.replaceChildren(element("li", "No deposits or withdrawals recorded yet.", "empty-row"));
+      return;
+    }
+    recList.replaceChildren(...recent.map(row => {
+      const li = element("li", null, "row");
+      const left = element("div");
+      const sign = row.direction === "withdrawal" ? "−" : "+";
+      const label = row.venue_name + " (" + (row.direction === "withdrawal" ? "Withdrawal" : "Deposit") + ")";
+      const sub = [dateTime(row.recorded_at), row.note].filter(Boolean).join(" · ");
+      left.append(element("strong", label), element("span", sub, "muted"));
+      const right = element("div", null, "row-side");
+      right.append(element("span", sign + money((row.amount_pence ?? 0) / 100), "amount"));
+      const delBtn = button("Undo", () => run(delBtn, "exchange-deposit-status", async () => {
+        await api("/api/deposits/" + encodeURIComponent(row.id), "DELETE");
+        await load();
+        notice("exchange-deposit-status", "Removed entry and reversed balance.", "success");
+      }), "small danger-ghost");
+      right.append(delBtn);
+      li.append(left, right);
+      return li;
+    }));
+  }
+
+  $("exchange-deposit-venue")?.addEventListener("change", renderExchangeDeposits);
+
+  submit("book-deposit-form", "book-deposit-status", async () => {
+    const row = book();
+    if (!row) return;
+    const amount = number("book-deposit-amount");
+    const direction = $("book-deposit-direction").value;
+    const res = await api("/api/deposits", "POST", {
+      venue_kind: "bookmaker",
+      venue_id: row.id,
+      direction,
+      amount,
+      update_balance: true,
+      note: $("book-deposit-note").value,
+    });
+    $("book-deposit-amount").value = "";
+    $("book-deposit-note").value = "";
+    await load();
+    if (selected === row.id) {
+      const bal = res?.balance_after != null ? " (new balance " + money(res.balance_after) + ")" : "";
+      notice("book-deposit-status", "Recorded " + direction + " of " + money(amount) + bal + ".", "success");
+    }
+  });
+
+  submit("exchange-deposit-form", "exchange-deposit-status", async () => {
+    const venueId = $("exchange-deposit-venue").value;
+    const action = $("exchange-deposit-direction").value;
+    const amount = number("exchange-deposit-amount");
+    const note = $("exchange-deposit-note").value;
+    if (action === "set_balance") {
+      await api("/api/exchanges/" + encodeURIComponent(venueId) + "/balance", "PUT", {
+        balance: amount ?? 0,
+        note,
+      });
+      $("exchange-deposit-amount").value = "";
+      $("exchange-deposit-note").value = "";
+      await load();
+      notice("exchange-deposit-status", "Updated exchange balance to " + money(amount ?? 0) + ".", "success");
+      return;
+    }
+    const res = await api("/api/deposits", "POST", {
+      venue_kind: "exchange",
+      venue_id: venueId,
+      direction: action,
+      amount,
+      update_balance: true,
+      note,
+    });
+    $("exchange-deposit-amount").value = "";
+    $("exchange-deposit-note").value = "";
+    await load();
+    const bal = res?.balance_after != null ? " (new balance " + money(res.balance_after) + ")" : "";
+    notice("exchange-deposit-status", "Recorded " + action + " of " + money(amount) + bal + ".", "success");
+  });
+
+  submit("book-balance-form", "book-balance-status", async () => {
+    const row = book();
+    if (!row) return;
+    await api("/api/books/" + encodeURIComponent(row.id) + "/balance", "PUT", {
+      balance: number("book-balance") ?? 0,
+      free_bet_balance: number("book-free-balance"),
+      note: $("book-balance-note").value,
+    });
+    await load();
+    if (selected === row.id) notice("book-balance-status", "Account balance saved.", "success");
+  });
+
   submit("book-link-form", "bookie-link-status", async () => {
     const row = book();
     const related_to = $("bookie-link").value || null;

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::Mode,
+    calculator::{Mode, pence},
     server::{Error, Result, Shared},
     settings::valid_stake,
     store::{self, Row},
@@ -53,6 +53,10 @@ pub struct Task {
     pub plan: Plan,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub club_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_label: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -222,6 +226,34 @@ pub struct Input {
     note: String,
     #[serde(default)]
     plan: Plan,
+    #[serde(default)]
+    offer_group: Option<String>,
+    #[serde(default)]
+    offer_label: Option<String>,
+}
+
+/// Validates and trims an optional offer group ID (1–64 printable ASCII characters without spaces).
+pub(crate) fn normalise_offer_group(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() > 64 || !trimmed.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::bad(
+            "Offer link ID must be 1–64 printable ASCII characters without spaces.",
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Validates and trims an optional offer label (up to 200 bytes).
+pub(crate) fn normalise_offer_label(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() > 200 {
+        return Err(Error::bad("Offer label must be 200 bytes or fewer."));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 /// HTTP handler for `POST /api/tasks`; creates a single pending to-do.
@@ -238,6 +270,8 @@ pub async fn add(
     if input.stake.is_some_and(|stake| !valid_stake(stake)) {
         return Err(Error::bad("Enter a positive stake up to £10,000."));
     }
+    let offer_group = normalise_offer_group(input.offer_group.as_deref())?;
+    let offer_label = normalise_offer_label(input.offer_label.as_deref())?;
     let task = Task {
         book: input.book,
         title: title.into(),
@@ -249,6 +283,8 @@ pub async fn add(
         acca: input.acca,
         mixed_formats: false,
         club_id: None,
+        offer_group,
+        offer_label,
     };
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -283,6 +319,10 @@ pub struct BatchInput {
     note: String,
     #[serde(default)]
     plan: Plan,
+    #[serde(default)]
+    offer_group: Option<String>,
+    #[serde(default)]
+    allow_negative_ev: bool,
 }
 
 pub(crate) fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, total: u16) -> String {
@@ -335,6 +375,13 @@ pub async fn add_batch(
         return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
     }
 
+    let offer_group = match normalise_offer_group(input.offer_group.as_deref())? {
+        Some(custom) => Some(custom),
+        None if total > 1 => Some(store::id()),
+        None => None,
+    };
+    let offer_label = offer_group.as_ref().map(|_| title.to_owned());
+
     let mixed_formats = input.qualifying_count > 0
         && input.free_count > 0
         && input.qualifying_acca.is_some() != input.free_acca.is_some();
@@ -353,6 +400,8 @@ pub async fn add_batch(
             acca: input.qualifying_acca,
             mixed_formats,
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         });
     }
     for i in 1..=input.free_count {
@@ -367,12 +416,33 @@ pub async fn add_batch(
             acca: input.free_acca,
             mixed_formats,
             club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
         });
     }
 
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     books::active(&tx, &input.book)?;
+    if !input.allow_negative_ev && input.qualifying_count > 0 && input.free_count > 0 {
+        let rates = crate::ev::HistoricalRates::load(&tx)?;
+        let ev = crate::ev::evaluate_batch(
+            &rates,
+            input.qualifying_count,
+            input.qualifying_stake,
+            Format::for_rules(input.qualifying_acca),
+            input.free_count,
+            input.free_stake,
+            Format::for_rules(input.free_acca),
+            input.plan.free_stake_returned,
+        );
+        if ev.evaluable && !ev.profitable {
+            return Err(Error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This offer has negative expected value based on your historical qualifying loss and free-bet rates, so it was not added.",
+            ));
+        }
+    }
     let mut created = Vec::with_capacity(planned.len());
     for task in planned {
         let details = Details::load(&tx, task)?;
@@ -386,6 +456,77 @@ pub async fn add_batch(
     }
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[derive(Deserialize)]
+pub struct LinkOfferInput {
+    #[serde(default)]
+    pub offer_group: Option<String>,
+    #[serde(default)]
+    pub offer_label: Option<String>,
+}
+
+/// HTTP handler for `PUT /api/tasks/{id}/offer`; links or unlinks a pending to-do to an offer group.
+pub async fn link_offer(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<LinkOfferInput>,
+) -> Result<Json<Row<Task>>> {
+    let offer_group = normalise_offer_group(input.offer_group.as_deref())?;
+    let offer_label = normalise_offer_label(input.offer_label.as_deref())?;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut task: Task = store::get(&tx, "task", &id)?.ok_or(Error(
+        StatusCode::NOT_FOUND,
+        "This to-do was already logged or removed.",
+    ))?;
+    task.offer_group = offer_group;
+    task.offer_label = if task.offer_group.is_some() {
+        offer_label.or(task.offer_label)
+    } else {
+        None
+    };
+    store::put(&tx, "task", &id, &task)?;
+    tx.commit()?;
+    Ok(Json(Row { id, value: task }))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateStakeInput {
+    #[serde(default)]
+    pub stake: Option<f64>,
+}
+
+/// HTTP handler for `PUT /api/tasks/{id}/stake` and `PUT /api/v1/todos/{id}/stake`;
+/// updates or clears the planned stake on a pending to-do atomically.
+pub async fn update_stake(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<UpdateStakeInput>,
+) -> Result<Json<Row<Task>>> {
+    let stake = match input.stake {
+        Some(value) => {
+            if !valid_stake(value) {
+                return Err(Error::bad("Enter a positive stake up to £10,000."));
+            }
+            let rounded_pence = pence(value);
+            if rounded_pence <= 0 {
+                return Err(Error::bad("Enter a positive stake up to £10,000."));
+            }
+            Some(rounded_pence as f64 / 100.0)
+        }
+        None => None,
+    };
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut task: Task = store::get(&tx, "task", &id)?.ok_or(Error(
+        StatusCode::NOT_FOUND,
+        "This to-do was already logged or removed.",
+    ))?;
+    task.stake = stake;
+    store::put(&tx, "task", &id, &task)?;
+    tx.commit()?;
+    Ok(Json(Row { id, value: task }))
 }
 
 /// HTTP handler for `DELETE /api/tasks/{id}`; deletes a pending to-do.
@@ -415,6 +556,8 @@ mod tests {
                     ..Plan::default()
                 },
                 club_id: None,
+                offer_group: None,
+                offer_label: None,
             },
             offer,
         }

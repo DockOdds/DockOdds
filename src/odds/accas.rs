@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     calculator::pence,
+    calculators::MoneyBackScope,
     football,
     ledger::Fixture,
     server::{App, Error, Result, Shared},
@@ -40,6 +41,8 @@ pub struct Request {
     sport: Option<String>,
     league: Option<String>,
     stake: Option<f64>,
+    #[serde(default)]
+    money_back: Option<MoneyBackScope>,
     #[serde(flatten)]
     rules: AccaRules,
 }
@@ -105,7 +108,18 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
             .settings
             .max_matches
             .clamp(MIN_MAX_MATCHES, MAX_MAX_MATCHES);
-        let (accas, limited) = combinations::closest(quotes, &input.rules, usize::from(limit));
+        let (accas, limited) = if let Some(mb) = input.money_back {
+            combinations::best_money_back(
+                quotes,
+                &input.rules,
+                usize::from(limit),
+                scope.stake,
+                scope.settings.commission,
+                mb,
+            )
+        } else {
+            combinations::closest(quotes, &input.rules, usize::from(limit))
+        };
         Ok(Json(Board {
             accas,
             fixtures,
@@ -174,6 +188,9 @@ impl Request {
         {
             return Err(Error::bad("Choose a valid bookmaker, sport and league."));
         }
+        if let Some(mb) = self.money_back {
+            mb.validate()?;
+        }
         self.rules.validate()
     }
 
@@ -189,6 +206,7 @@ impl Request {
             stake: self.stake,
             mode: None,
             stake_returned: false,
+            money_back: None,
         };
         let (mut scope, details) = search_for_format(app, db, &input, Format::Accumulator)?;
         if scope.targets.is_empty() {

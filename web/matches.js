@@ -13,7 +13,7 @@ const statusMeta = {
   unverified: ["Check price times", "warn"],
 };
 
-export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExchange }) {
+export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExchange, openCalculator, openAccaCatcher }) {
   let workspace;
   let task = null;
   let version = 0;
@@ -22,13 +22,58 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   let selectedKey = "";
   let currentMatches = [];
   let accaMode = false;
+  let evRateLoaded = false;
+  let defaultRetentionPct = 75;
   const calculator = setupCalculator({
     scope,
     settings: () => workspace.settings.value,
     logging: () => workspace?.maintenance?.config,
     bookInfo: id => workspace?.books.find(row => row.id === id) ?? null,
+    beforeLog: () => ensureTaskStake(),
     onLogged,
   });
+
+  function sameStake(a, b) {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return Math.round(a * 100) === Math.round(b * 100);
+  }
+
+  function syncTaskStakeButton() {
+    const btn = $("save-task-stake");
+    if (!btn) return;
+    if (!task) {
+      btn.hidden = true;
+      return;
+    }
+    const entered = number("match-stake");
+    const valid = entered != null && entered >= 0.01 && entered <= 10000;
+    if (valid && !sameStake(entered, task.value.stake)) {
+      btn.textContent = "Update to-do stake to " + money(entered);
+      btn.hidden = false;
+    } else {
+      btn.hidden = true;
+    }
+  }
+
+  async function ensureTaskStake({ notify = false } = {}) {
+    if (!task) return false;
+    const targetId = task.id;
+    const entered = number("match-stake");
+    if (entered == null || entered < 0.01 || entered > 10000) return false;
+    if (sameStake(entered, task.value.stake)) return false;
+    const updated = await api("/api/tasks/" + encodeURIComponent(targetId) + "/stake", "PUT", { stake: entered });
+    if (!task || task.id !== targetId) return false;
+    task = { ...task, value: { ...task.value, stake: updated.value.stake } };
+    $("match-stake").value = updated.value.stake ?? workspace.settings.value.stake;
+    syncStakePresets();
+    syncTaskStakeButton();
+    if (onBookUpdated) await onBookUpdated();
+    if (notify) {
+      notice("match-status", "Updated to-do stake to " + money(updated.value.stake) + ".", "success");
+    }
+    return true;
+  }
 
   function enabledSports() {
     const sports = workspace?.settings.sports ?? [];
@@ -94,15 +139,25 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   function scope() {
     const sport = currentSportId() || null;
     const league = $("match-league").value || null;
+    const rawMode = $("match-mode").value;
+    const isMoneyBack = !accaMode && rawMode === "money_back";
+    const stake = number("match-stake");
+    const triggerVal = number("match-mb-trigger");
     return {
       book: $("match-book").value || null,
       sport,
       league,
       next_3_days: !league,
       task_id: task?.id ?? null,
-      mode: $("match-mode").value,
-      stake: number("match-stake"),
-      stake_returned: $("match-mode").value === "freebet" && $("match-returned").checked,
+      mode: isMoneyBack ? "qualifying" : rawMode,
+      stake,
+      stake_returned: rawMode === "freebet" && $("match-returned").checked,
+      money_back: isMoneyBack ? {
+        refund_amount: number("match-mb-refund") ?? stake ?? 10,
+        retention_pct: number("match-mb-retention") ?? defaultRetentionPct,
+        trigger_probability_pct: triggerVal != null && triggerVal < 100 ? triggerVal : null,
+        sequential_only: false,
+      } : null,
     };
   }
 
@@ -119,10 +174,34 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   function configure(data, reset) {
     workspace = data;
     syncExchangeDisplay(data.settings);
+    if (!evRateLoaded) {
+      evRateLoaded = true;
+      api("/api/tasks/ev").then(ev => {
+        const snr = ev?.rates?.freebet_single_snr?.rate_pct;
+        if (Number.isFinite(snr) && snr > 0 && snr <= 100) {
+          defaultRetentionPct = Math.round(snr * 10) / 10;
+          if (!$("match-mb-retention").dataset.touched) {
+            $("match-mb-retention").value = String(defaultRetentionPct);
+          }
+          if (!$("acca-mb-retention").dataset.touched) {
+            $("acca-mb-retention").value = String(defaultRetentionPct);
+          }
+        }
+      }).catch(() => {});
+    }
     const current = task && data.tasks.find(row => row.id === task.id);
     if (reset || (task && !current)) {
       open(current || null);
     } else {
+      if (task && current) {
+        const hadUnsavedStake = !sameStake(number("match-stake"), task.value.stake);
+        task = current;
+        if (!hadUnsavedStake) {
+          $("match-stake").value = current.value.stake ?? data.settings.value.stake;
+          syncStakePresets();
+        }
+        syncTaskStakeButton();
+      }
       const prevSport = $("match-sport").value;
       const prevLeague = $("match-league").value;
       const sportChoices = enabledSports().map(sport => [sport.id, sport.name]);
@@ -158,9 +237,16 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("match-mode").value = value?.mode ?? "qualifying";
     $("match-mode").disabled = Boolean(value);
     $("match-stake").value = value?.stake ?? settings.value.stake;
-    $("match-stake").readOnly = value?.stake != null;
-    $("match-stake-presets").hidden = value?.stake != null;
+    if (!$("match-mb-refund").dataset.touched) {
+      $("match-mb-refund").value = $("match-stake").value;
+    }
+    if (!$("acca-mb-refund").dataset.touched) {
+      $("acca-mb-refund").value = $("match-stake").value;
+    }
+    $("match-stake").readOnly = false;
+    $("match-stake-presets").hidden = false;
     syncStakePresets();
+    syncTaskStakeButton();
     $("match-returned").disabled = Boolean(value);
     $("match-returned").checked = Boolean(value?.plan.free_stake_returned);
     $("open-task").hidden = !value;
@@ -212,7 +298,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     selectedKey = "";
     currentMatches = [];
     setCountBadge("match-count", 0);
+    const isMoneyBack = !accaMode && $("match-mode").value === "money_back";
     $("match-returned-label").hidden = accaMode || $("match-mode").value !== "freebet";
+    $("match-money-back").hidden = !isMoneyBack;
+    $("match-money-back").disabled = !isMoneyBack;
+    $("acca-mb-fields").hidden = !accaMode || !$("acca-money-back").checked;
     clearAccas();
     $("match-list").replaceChildren();
     if (resetCalculator) calculator.reset();
@@ -222,6 +312,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   }
 
   async function compareAccas() {
+    await ensureTaskStake();
     const started = ++version;
     clearAccas();
     notice("match-status", "Comparing saved odds…", "info");
@@ -240,10 +331,19 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       await api("/api/bets/acca", "POST", { id, scope: request, exchange, legs: acca.legs });
       await onLogged({ fromCalculator: true, hadTask: true, message: "Acca logged and to-do completed." });
     } : null;
-    showAccas(data, leagueLabel, log);
+    showAccas(data, leagueLabel, log, openAccaCatcher ? acca => {
+      openAccaCatcher({
+        stake: request.stake ?? workspace.settings.value.stake,
+        commission: workspace.settings.value.commission,
+        refund_amount: request.money_back?.refund_amount ?? 0,
+        retention_pct: request.money_back?.retention_pct ?? defaultRetentionPct,
+        legs: acca.legs,
+      });
+    } : null);
   }
 
   async function compare(pick = null) {
+    await ensureTaskStake();
     const started = ++version;
     if (!pick) {
       selectedKey = "";
@@ -263,6 +363,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   }
 
   async function selectMatch(match, trigger = null) {
+    await ensureTaskStake();
     const started = ++version;
     const selected = await api("/api/matches/select", "POST", {
       scope: scope(), event_id: match.fixture.id, selection: match.selection,
@@ -396,6 +497,14 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       const diff = match.odds_diff ?? Math.abs(match.prices.lay - match.prices.back);
       badges.append(badge("Diff " + diff.toFixed(2), diffTone(diff)));
     }
+    if (match.money_back) {
+      badges.append(badge("Refund " + money(match.money_back.refund_value), "accent"));
+      if (match.money_back.is_conditional) {
+        badges.append(badge("EV @" + match.money_back.trigger_probability_pct + "%", "good"));
+      } else {
+        badges.append(badge("Money back", "good"));
+      }
+    }
     if (match.available != null) {
       badges.append(badge(money(match.available) + " lay avail", "neutral"));
     }
@@ -424,6 +533,13 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
 
   function onScopeChange(event) {
     if (event.target.id === "match-exchange") return;
+    if (["match-mb-refund", "match-mb-retention", "match-mb-trigger", "acca-mb-refund", "acca-mb-retention"].includes(event.target.id)) {
+      event.target.dataset.touched = "1";
+    }
+    if (event.target.id === "match-stake") {
+      if (!$("match-mb-refund").dataset.touched) $("match-mb-refund").value = $("match-stake").value;
+      if (!$("acca-mb-refund").dataset.touched) $("acca-mb-refund").value = $("match-stake").value;
+    }
     if (event.target.id === "match-sport") {
       fillLeaguesForSport($("match-sport").value, "");
       calculator.clearFixture();
@@ -432,9 +548,47 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     }
     clearMatches();
     syncStakePresets();
+    syncTaskStakeButton();
   }
 
   $("scope-form").addEventListener("input", onScopeChange);
+  $("scope-form").addEventListener("change", event => {
+    if (event.target.id === "acca-money-back" || event.target.id === "acca-mb-sequential") {
+      clearMatches();
+    }
+  });
+  $("match-mb-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-ret], button[data-trig]");
+    if (!chip) return;
+    if (chip.dataset.ret) {
+      $("match-mb-retention").value = chip.dataset.ret;
+      $("match-mb-retention").dataset.touched = "1";
+    }
+    if (chip.dataset.trig) {
+      $("match-mb-trigger").value = chip.dataset.trig;
+      $("match-mb-trigger").dataset.touched = "1";
+    }
+    clearMatches();
+  });
+  $("acca-mb-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-ret]");
+    if (!chip) return;
+    $("acca-mb-retention").value = chip.dataset.ret;
+    $("acca-mb-retention").dataset.touched = "1";
+    clearMatches();
+  });
+  $("open-all-calculators").addEventListener("click", () => {
+    if (!openCalculator) return;
+    const rawMode = $("match-mode").value;
+    openCalculator({
+      kind: rawMode === "money_back" ? "money_back" : "standard",
+      back: number("back"),
+      lay: number("lay"),
+      stake: number("match-stake"),
+      refund_amount: number("match-mb-refund"),
+      retention_pct: number("match-mb-retention"),
+    });
+  });
   $("match-exchange").addEventListener("change", () => run($("match-exchange"), "match-status", async () => {
     clearMatches();
     await switchExchange($("match-exchange").value);
@@ -443,7 +597,10 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const chip = event.target.closest("button[data-stake]");
     if (!chip || $("match-stake").readOnly) return;
     $("match-stake").value = chip.dataset.stake;
+    if (!$("match-mb-refund").dataset.touched) $("match-mb-refund").value = chip.dataset.stake;
+    if (!$("acca-mb-refund").dataset.touched) $("acca-mb-refund").value = chip.dataset.stake;
     syncStakePresets();
+    syncTaskStakeButton();
     clearMatches();
   });
   $("search-singles").addEventListener("click", () => {
@@ -479,9 +636,14 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (version !== started) return;
     await compare();
   });
+  $("save-task-stake")?.addEventListener("click", () => run($("save-task-stake"), "match-status", async () => {
+    await ensureTaskStake({ notify: true });
+    calculator.recalculate();
+  }));
   $("clear-task").addEventListener("click", () => open(null));
   $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
     if (!$("scope-form").reportValidity()) return;
+    await ensureTaskStake();
     const started = version;
     const estimate = await api("/api/matches/refresh", "POST", scope());
     if (version !== started) return;

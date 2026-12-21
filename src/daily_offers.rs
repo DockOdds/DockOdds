@@ -304,6 +304,7 @@ pub async fn put_book_daily_offer(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (book_id, book) = resolve_book_id(&tx, &id)?;
+    books::active(&tx, &book_id)?;
     store::put(&tx, "book-daily-offer", &book_id, &offer)?;
     tx.commit()?;
     Ok(Json(json!({

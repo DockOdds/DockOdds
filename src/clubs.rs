@@ -335,7 +335,11 @@ pub fn spawn_weekly_task(app: Shared) -> tokio::task::JoinHandle<()> {
 /// Builds the weekly bet clubs report for `now` (current UK Mon–Sun week).
 pub fn report_at(db: &Connection, now: DateTime<Utc>) -> Result<ClubsReport> {
     let (week_start, week_end) = uk_week_bounds(now);
-    let mut clubs = store::list::<Club>(db, "club")?;
+    let gubbed = books::blocked_ids(db)?;
+    let mut clubs: Vec<Row<Club>> = store::list::<Club>(db, "club")?
+        .into_iter()
+        .filter(|row| !gubbed.contains(&row.value.book))
+        .collect();
     clubs.sort_by_key(|a| a.value.title.to_lowercase());
 
     let mut counts: HashMap<String, WeeklyCounts> = HashMap::new();

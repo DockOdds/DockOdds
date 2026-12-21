@@ -547,13 +547,14 @@ pub async fn submit_free_bets(
 /// HTTP handler for `GET /api/v1/free-bets`; lists pending free-bet to-dos ordered by due date.
 pub async fn list_free_bets(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
+    let gubbed = books::blocked_ids(&db)?;
     let books_map: std::collections::HashMap<String, String> = store::list::<Book>(&db, "book")?
         .into_iter()
         .map(|row| (row.id, row.value.name))
         .collect();
     let mut items: Vec<FreeBetRecord> = store::list::<Task>(&db, "task")?
         .into_iter()
-        .filter(|row| row.value.mode == Mode::Freebet)
+        .filter(|row| row.value.mode == Mode::Freebet && !gubbed.contains(&row.value.book))
         .map(|row| {
             let book_name = books_map
                 .get(&row.value.book)
@@ -817,12 +818,14 @@ pub async fn list_todos(
         .into_iter()
         .map(|row| (row.id, row.value.name))
         .collect();
+    let gubbed = books::blocked_ids(&db)?;
     let mut items: Vec<TodoRecord> = store::list::<Task>(&db, "task")?
         .into_iter()
         .filter(|row| {
-            book_filter
-                .as_deref()
-                .is_none_or(|b| row.value.book == b)
+            !gubbed.contains(&row.value.book)
+                && book_filter
+                    .as_deref()
+                    .is_none_or(|b| row.value.book == b)
                 && query.mode.is_none_or(|m| row.value.mode == m)
         })
         .map(|row| {

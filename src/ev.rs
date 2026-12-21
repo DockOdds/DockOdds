@@ -370,7 +370,11 @@ pub struct EvReport {
 pub fn inspect_or_prune_todos(db: &mut Connection, prune_negative: bool) -> Result<EvReport> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let rates = HistoricalRates::load(&tx)?;
-    let tasks = store::list::<Task>(&tx, "task")?;
+    let gubbed = crate::books::blocked_ids(&tx)?;
+    let tasks: Vec<Row<Task>> = store::list::<Task>(&tx, "task")?
+        .into_iter()
+        .filter(|row| !gubbed.contains(&row.value.book))
+        .collect();
     let logged_bets = store::list::<Bet>(&tx, "bet")?;
 
     // Group pending tasks by offer_group (standalone free bets form single-item groups).

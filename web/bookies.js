@@ -399,6 +399,7 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
 
   function showDailyOffer(row) {
     const offer = row.value.daily_offer;
+    $("bookie-daily-panel").hidden = row.value.category === "gubbed";
     $("bookie-daily-summary").textContent = offer
       ? "· " + offer.title + (offer.enabled ? "" : " (paused)")
       : "";

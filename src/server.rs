@@ -4059,4 +4059,211 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(csv_import_2["updated"], 2);
         assert_eq!(csv_import_2["created_books"], 0);
     }
+
+    #[tokio::test]
+    async fn gubbing_bookie_removes_daily_offers_and_pending_todos_automatically() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        // Create Coral and linked sister firm Ladbrokes as Good bookmakers.
+        for payload in [
+            json!({ "name": "Coral", "feed": "coral", "category": "good" }),
+            json!({ "name": "Ladbrokes", "feed": "ladbrokes_uk", "category": "good", "related_to": "coral" }),
+        ] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        // Configure daily offers, pending to-dos, and weekly clubs for both bookmakers.
+        for (book_id, title) in [("coral", "Rewards Grabber"), ("ladbrokes", "Instant Spins")] {
+            let daily = client
+                .put(format!("{}/api/books/{book_id}/daily-offer", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({
+                    "enabled": true,
+                    "title": title,
+                    "kind": "spinner",
+                    "url": "https://example.com/spinner",
+                    "notes": "Daily spin"
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(daily.status(), StatusCode::OK);
+
+            let task = client
+                .post(format!("{}/api/tasks", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({
+                    "book": book_id,
+                    "title": format!("{book_id} Free Bet"),
+                    "mode": "freebet",
+                    "stake": 5.0
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(task.status(), StatusCode::CREATED);
+
+            let club = client
+                .post(format!("{}/api/clubs", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({
+                    "book": book_id,
+                    "title": format!("{book_id} Weekly Club"),
+                    "qualifying": 1,
+                    "qualifying_stake": 10.0,
+                    "free": 1,
+                    "free_stake": 5.0
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(club.status(), StatusCode::CREATED);
+        }
+
+        // Before gubbing: both appear in Daily offers, To-dos, and Bet clubs.
+        let daily_before: Value = client
+            .get(format!("{}/api/daily-offers", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(daily_before["total"], 2);
+        let tasks_before: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tasks_before.as_array().unwrap().len(), 2);
+
+        // Mark Coral as Gubbed -> Coral is removed from Daily offers, To-dos, and Clubs automatically.
+        let gub = client
+            .put(format!("{}/api/books/coral", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "gubbed" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gub.status(), StatusCode::NO_CONTENT);
+
+        let daily_after_coral: Value = client
+            .get(format!("{}/api/daily-offers", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(daily_after_coral["total"], 1);
+        assert_eq!(daily_after_coral["items"][0]["book"], "ladbrokes");
+
+        let tasks_after_coral: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tasks_after_coral.as_array().unwrap().len(), 1);
+        assert_eq!(tasks_after_coral[0]["value"]["book"], "ladbrokes");
+
+        let clubs_after_coral: Value = client
+            .get(format!("{}/api/clubs", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(clubs_after_coral["clubs"].as_array().unwrap().len(), 1);
+        assert_eq!(clubs_after_coral["clubs"][0]["value"]["book"], "ladbrokes");
+
+        // Adding a daily offer to a gubbed bookmaker is rejected.
+        let blocked_daily = client
+            .put(format!("{}/api/books/coral/daily-offer", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "enabled": true,
+                "title": "Rewards Grabber",
+                "kind": "spinner",
+                "url": "",
+                "notes": ""
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked_daily.status(), StatusCode::BAD_REQUEST);
+
+        // Enabling share_linked_blocks automatically removes linked sister firm Ladbrokes too.
+        let mut settings_payload: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        settings_payload["value"]["share_linked_blocks"] = json!(true);
+        let save_settings = client
+            .put(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "provider": settings_payload["provider"],
+                "value": settings_payload["value"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_settings.status(), StatusCode::NO_CONTENT);
+
+        let daily_after_linked: Value = client
+            .get(format!("{}/api/daily-offers", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(daily_after_linked["total"], 0);
+
+        let tasks_after_linked: Value = client
+            .get(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tasks_after_linked.as_array().unwrap().len(), 0);
+    }
 }

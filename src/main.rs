@@ -23,7 +23,11 @@
 mod auth;
 mod books;
 mod calculator;
+mod calculators;
 mod clubs;
+mod daily_offers;
+mod deposits;
+mod ev;
 mod external_api;
 mod football;
 mod gmail;
@@ -61,6 +65,7 @@ async fn main() -> StartupResult<()> {
     }
     let store = store::Store::new(&data_dir)?;
     ledger::repair_open_estimates(&store)?;
+    ledger::review::auto_settle_if_enabled(&store)?;
     let secrets = secrets::Secrets::open(&data_dir)?;
     let local_settings = std::env::var_os("APP_LOCAL_SETTINGS_DIR")
         .map(PathBuf::from)

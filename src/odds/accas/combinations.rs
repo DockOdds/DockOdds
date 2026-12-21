@@ -9,9 +9,28 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
+use crate::calculators::{
+    AccaCalcInput, AccaLegInput, AccaLegPlan, MoneyBackScope, calculate_acca, score_acca_money_back,
+};
+
 use super::{AccaRules, Leg, gap};
 
 const MAX_VISITS: usize = 5_000_000;
+const MIN_SEQUENTIAL_GAP_MINUTES: i64 = 120;
+
+#[derive(Serialize)]
+pub(super) struct AccaMoneyBack {
+    pub refund_amount: f64,
+    pub retention_pct: f64,
+    pub refund_value: f64,
+    pub p_all_win_pct: f64,
+    pub p_one_loss_pct: f64,
+    pub no_lay_ev_pence: i64,
+    pub lock_in_profit_pence: i64,
+    pub standard_seq_profit_pence: i64,
+    pub sequential_ok: bool,
+    pub legs_plan: Vec<AccaLegPlan>,
+}
 
 #[derive(Serialize)]
 pub(super) struct Acca {
@@ -20,6 +39,8 @@ pub(super) struct Acca {
     lay_product: f64,
     gap: f64,
     mapped_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    money_back: Option<AccaMoneyBack>,
     #[serde(skip)]
     unchecked: usize,
 }
@@ -146,6 +167,185 @@ impl Finder<'_> {
                 back,
                 lay_product,
                 gap: difference,
+                money_back: None,
+                unchecked,
+            },
+        );
+    }
+}
+
+/// Checks whether kickoff-ordered legs are separated by at least 2 hours for sequential laying.
+fn is_sequential(legs: &[Leg]) -> bool {
+    legs.windows(2).all(|pair| {
+        (pair[1].fixture.starts_at - pair[0].fixture.starts_at).num_minutes()
+            >= MIN_SEQUENTIAL_GAP_MINUTES
+    })
+}
+
+struct MoneyBackFinder<'a> {
+    input: &'a AccaRules,
+    limit: usize,
+    visits_left: usize,
+    stake: f64,
+    commission: f64,
+    mb: MoneyBackScope,
+    refund_value_exact: f64,
+    best: Vec<Acca>,
+}
+
+/// Rank distinct-fixture accumulators by highest Acca Insurance lock-in profit and no-lay EV.
+pub(super) fn best_money_back(
+    mut quotes: Vec<Leg>,
+    input: &AccaRules,
+    limit: usize,
+    stake: f64,
+    commission: f64,
+    mb: MoneyBackScope,
+) -> (Vec<Acca>, bool) {
+    // Prefer tight relative spreads and shorter odds first (highest 1-loss refund efficiency).
+    quotes.sort_by(|a, b| {
+        let ratio_a = a.lay / a.back;
+        let ratio_b = b.lay / b.back;
+        ratio_a
+            .total_cmp(&ratio_b)
+            .then_with(|| a.lay.total_cmp(&b.lay))
+            .then_with(|| a.available.is_none().cmp(&b.available.is_none()))
+            .then_with(|| a.fixture.starts_at.cmp(&b.fixture.starts_at))
+            .then_with(|| a.fixture.id.cmp(&b.fixture.id))
+            .then_with(|| a.selection.cmp(&b.selection))
+    });
+    let mut finder = MoneyBackFinder {
+        input,
+        limit,
+        visits_left: MAX_VISITS,
+        stake,
+        commission,
+        mb,
+        refund_value_exact: mb.refund_amount * (mb.retention_pct / 100.0),
+        best: Vec::with_capacity(limit),
+    };
+    let mut picked = Vec::with_capacity(input.legs);
+    let complete = finder.extend(&quotes, &mut picked, 1.0, 1.0);
+    (finder.best, !complete)
+}
+
+impl MoneyBackFinder<'_> {
+    fn extend<'a>(
+        &mut self,
+        pool: &'a [Leg],
+        picked: &mut Vec<&'a Leg>,
+        back: f64,
+        lay: f64,
+    ) -> bool {
+        let needed = self.input.legs.saturating_sub(picked.len());
+        for (index, leg) in pool.iter().enumerate().skip(needed.saturating_sub(1)) {
+            if self.visits_left == 0 {
+                return false;
+            }
+            self.visits_left -= 1;
+            if picked.iter().any(|other| {
+                other.feed != leg.feed
+                    || other.fixture.id == leg.fixture.id
+                    || (self.mb.sequential_only
+                        && (other.fixture.starts_at - leg.fixture.starts_at)
+                            .num_minutes()
+                            .abs()
+                            < MIN_SEQUENTIAL_GAP_MINUTES)
+            }) {
+                continue;
+            }
+            let next_back = back * leg.back;
+            let next_lay = lay * leg.lay;
+            picked.push(leg);
+            if needed == 1 {
+                self.consider(picked, next_back, next_lay);
+            } else if let Some(earlier) = pool.get(..index)
+                && !self.extend(earlier, picked, next_back, next_lay)
+            {
+                return false;
+            }
+            picked.pop();
+        }
+        true
+    }
+
+    fn consider(&mut self, picked: &[&Leg], back: f64, lay_product: f64) {
+        let difference = gap(back, lay_product);
+        if self.input.max_gap.is_some_and(|max| difference > max)
+            || (back < self.input.min_combined && gap(back, self.input.min_combined) > 0.0)
+        {
+            return;
+        }
+        // Order a tiny stack array by kickoff time for accurate sequential DP scoring.
+        let mut order: Vec<&Leg> = picked.to_vec();
+        order.sort_by_key(|leg| leg.fixture.starts_at);
+        let pairs: Vec<(f64, f64)> = order.iter().map(|leg| (leg.back, leg.lay)).collect();
+        let (lock_in, no_lay_ev) =
+            score_acca_money_back(&pairs, self.stake, self.commission, self.refund_value_exact);
+        let unchecked = order.iter().filter(|leg| leg.available.is_none()).count();
+
+        let position = self.best.partition_point(|row| {
+            let row_lock = row
+                .money_back
+                .as_ref()
+                .map_or(i64::MIN, |m| m.lock_in_profit_pence);
+            let row_ev = row
+                .money_back
+                .as_ref()
+                .map_or(i64::MIN, |m| m.no_lay_ev_pence);
+            lock_in
+                .cmp(&row_lock)
+                .then_with(|| no_lay_ev.cmp(&row_ev))
+                .then_with(|| row.unchecked.cmp(&unchecked))
+                .then_with(|| row.gap.total_cmp(&difference))
+                != Ordering::Greater
+        });
+        if position >= self.limit {
+            return;
+        }
+
+        let legs: Vec<Leg> = order.into_iter().cloned().collect();
+        let calc_input = AccaCalcInput {
+            stake: self.stake,
+            commission: self.commission,
+            refund_amount: self.mb.refund_amount,
+            retention_pct: self.mb.retention_pct,
+            legs: legs
+                .iter()
+                .map(|leg| AccaLegInput {
+                    label: Some(leg.selection.clone()),
+                    back: leg.back,
+                    lay: leg.lay,
+                })
+                .collect(),
+        };
+        let Ok(calc) = calculate_acca(&calc_input) else {
+            return;
+        };
+        if self.best.len() == self.limit {
+            self.best.pop();
+        }
+        let sequential_ok = is_sequential(&legs);
+        self.best.insert(
+            position,
+            Acca {
+                mapped_from: legs.first().and_then(|leg| leg.mapped_from.clone()),
+                legs,
+                back,
+                lay_product,
+                gap: difference,
+                money_back: Some(AccaMoneyBack {
+                    refund_amount: calc.refund_amount,
+                    retention_pct: calc.retention_pct,
+                    refund_value: calc.refund_value,
+                    p_all_win_pct: calc.p_all_win_pct,
+                    p_one_loss_pct: calc.p_one_loss_pct,
+                    no_lay_ev_pence: calc.no_lay_ev_pence,
+                    lock_in_profit_pence: calc.lock_in_profit_pence,
+                    standard_seq_profit_pence: calc.standard_seq_profit_pence,
+                    sequential_ok,
+                    legs_plan: calc.legs,
+                }),
                 unchecked,
             },
         );
@@ -227,5 +427,34 @@ mod tests {
         assert_eq!(best[0].gap, 0.0552);
         assert_eq!(best[1].gap, 0.08);
         assert_eq!(best[1].unchecked, 0);
+    }
+
+    #[test]
+    fn money_back_acca_finder_ranks_by_lock_in_profit_and_checks_sequential() {
+        let request = serde_json::from_value(json!({"legs": 3})).unwrap();
+        let now = Utc::now();
+        let mut l1 = leg("a", 1.5, 1.52);
+        l1.fixture.starts_at = now + chrono::Duration::hours(2);
+        let mut l2 = leg("b", 1.6, 1.62);
+        l2.fixture.starts_at = now + chrono::Duration::hours(5);
+        let mut l3 = leg("c", 1.7, 1.72);
+        l3.fixture.starts_at = now + chrono::Duration::hours(8);
+        let mut overlap = leg("d", 1.4, 1.41);
+        overlap.fixture.starts_at = now + chrono::Duration::hours(2);
+
+        let mb = MoneyBackScope {
+            refund_amount: 10.0,
+            retention_pct: 75.0,
+            trigger_probability_pct: None,
+            sequential_only: true,
+        };
+        let (best, _) = best_money_back(vec![l1, l2, l3, overlap], &request, 5, 10.0, 2.0, mb);
+        assert_eq!(best.len(), 2);
+        assert!(best.iter().all(|row| row.money_back.as_ref().unwrap().sequential_ok));
+        assert!(best[0].money_back.as_ref().unwrap().lock_in_profit_pence > 0);
+        assert!(
+            best[0].money_back.as_ref().unwrap().lock_in_profit_pence
+                >= best[1].money_back.as_ref().unwrap().lock_in_profit_pence
+        );
     }
 }

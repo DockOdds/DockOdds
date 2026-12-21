@@ -319,6 +319,7 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
   }
   ```
 - **`DELETE /api/v1/todos/{id}`** — removes a pending To-do (`204 No Content`).
+- **`PUT /api/v1/todos/{id}/stake`** — updates (or clears with `null`) the planned stake on a pending To-do (`{ "stake": 5.0 }`). Immediately reflected in True EV calculations and Odds Search.
 - **`PUT /api/v1/todos/{id}/offer`** — links a pending To-do to a shared offer (`{ "offer_group": "coral-weekend", "offer_label": "Coral Bet £10 Get £5" }`).
 
 ### Linked Offers, Profit Per Offer & True EV Validation (`/api/v1/offers`, `/api/v1/ev`)
@@ -339,13 +340,23 @@ All endpoints below use the same `Authorization: Bearer <token>` header.
 - **`POST /api/v1/todos/validate-ev`** — evaluates all pending linked To-dos against your historical EV rates and atomically deletes any offer whose True EV is negative (`<= £0.00`), returning `{ "rates", "evaluated_offers", "removed_offers", "removed_tasks", "offers" }`.
 - **`PUT /api/v1/bets/{id}/offer`** — links an already-logged qualifying or free bet to an `offer_group` + `offer_label` so its P&L rolls into that offer.
 
-### Bookmaker Account Balances (`/api/v1/balances`)
+### Bookmaker & Exchange Balances and Deposits (`/api/v1/balances`, `/api/v1/deposits`)
 - **`GET /api/v1/balances`** — lists recorded balances across all bookmakers plus `total_balance` and `total_free_bet_balance`.
 - **`GET /api/v1/bookmakers/{id}/balance`** — returns one bookmaker's recorded balance (accepts ID or display name).
 - **`PUT /api/v1/bookmakers/{id}/balance`** — logs how much is in a bookmaker account:
   ```json
   { "balance": 64.50, "free_bet_balance": 10.0, "note": "After settlement" }
   ```
+- **`PUT /api/v1/exchanges/{id}/balance`** — sets a lay exchange cash balance (`smarkets`, `betfair_ex_uk`, or `matchbook`):
+  ```json
+  { "balance": 250.0, "note": "Smarkets lay float" }
+  ```
+- **`GET /api/v1/deposits`** — returns exchange balances (Smarkets, Betfair Exchange, Matchbook), bookmaker balances, net deposits per venue, official cashier URLs, and the latest 50 deposit/withdrawal transactions.
+- **`POST /api/v1/deposits`** — atomically records a deposit or withdrawal for any bookmaker or exchange (`"venue_kind": "bookmaker" | "exchange"`, `"direction": "deposit" | "withdrawal"`) and adjusts that venue's cash balance:
+  ```json
+  { "venue_kind": "exchange", "venue_id": "smarkets", "direction": "deposit", "amount": 50.0, "note": "Weekend top-up" }
+  ```
+- **`DELETE /api/v1/deposits/{id}`** — removes a deposit/withdrawal log entry and reverses its balance adjustment (`204 No Content`).
 
 ### Daily Spinners & Daily Offers (`/api/v1/daily-offers`)
 - **`GET /api/v1/daily-offers`** — lists all configured daily spinners, free-to-play games, and daily offers for active (non-gubbed) bookmakers with today's UK completion status (`date`, `total`, `done_today`, `remaining_today`, `items`). Pass `?pending_only=true` to return only offers still left to action today.

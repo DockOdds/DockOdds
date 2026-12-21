@@ -123,6 +123,9 @@ pub const DEFAULT_EV_QUALIFYING_LOSS_PCT: f64 = 5.0;
 /// Default fallback single free-bet (SNR) extraction percentage before historical bets accumulate.
 pub const DEFAULT_EV_FREEBET_SNR_PCT: f64 = 75.0;
 
+/// Default pre-filled deposit amount in Bookies & Exchange deposit forms.
+pub const DEFAULT_DEPOSIT_AMOUNT: f64 = 25.0;
+
 fn default_match_days() -> u8 {
     DEFAULT_MATCH_DAYS
 }
@@ -141,6 +144,10 @@ fn default_ev_freebet_snr_pct() -> f64 {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_deposit_amount() -> f64 {
+    DEFAULT_DEPOSIT_AMOUNT
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -182,6 +189,8 @@ pub struct Settings {
     pub ev_auto_prune: bool,
     #[serde(default = "default_true")]
     pub daily_offers_enabled: bool,
+    #[serde(default = "default_deposit_amount")]
+    pub default_deposit_amount: f64,
 }
 
 impl Settings {
@@ -230,6 +239,7 @@ impl Default for Settings {
             ev_min_threshold: 0.0,
             ev_auto_prune: true,
             daily_offers_enabled: true,
+            default_deposit_amount: DEFAULT_DEPOSIT_AMOUNT,
         }
     }
 }
@@ -572,6 +582,13 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     {
         return Err(Error::bad(
             "Minimum True EV threshold must be between -100 and 1000.",
+        ));
+    }
+    if !value.default_deposit_amount.is_finite()
+        || !(1.0..=10_000.0).contains(&value.default_deposit_amount)
+    {
+        return Err(Error::bad(
+            "Default deposit amount must be between 1 and 10,000.",
         ));
     }
     let _guard = app.refresh.guard.lock().await;

@@ -600,6 +600,7 @@ button.chip.bookie-label-gubbed[aria-pressed="true"] { border-color: var(--negat
 }
 .task-context h2 { margin: 0 0 .35rem; }
 .task-context p, #refresh-estimate { white-space: pre-line; overflow-wrap: anywhere; }
+.task-context-actions { flex-shrink: 0; }
 
 /* Forms & controls */
 form { display: grid; align-items: start; justify-items: start; gap: .82rem; }
@@ -903,6 +904,24 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   border: 1px solid var(--line);
   border-radius: .6rem;
   padding: .7rem .85rem;
+}
+.task-stake-editor {
+  margin-top: .55rem;
+  gap: .45rem;
+}
+.task-stake-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.task-stake-controls input {
+  width: 7.5rem;
+  padding: .34rem .55rem;
+  font-size: .88rem;
+}
+.task-stake-presets {
+  gap: .3rem;
 }
 
 /* Daily offers card grid */

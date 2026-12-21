@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::Mode,
+    calculator::{Mode, pence},
     server::{Error, Result, Shared},
     settings::valid_stake,
     store::{self, Row},
@@ -486,6 +486,44 @@ pub async fn link_offer(
     } else {
         None
     };
+    store::put(&tx, "task", &id, &task)?;
+    tx.commit()?;
+    Ok(Json(Row { id, value: task }))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateStakeInput {
+    #[serde(default)]
+    pub stake: Option<f64>,
+}
+
+/// HTTP handler for `PUT /api/tasks/{id}/stake` and `PUT /api/v1/todos/{id}/stake`;
+/// updates or clears the planned stake on a pending to-do atomically.
+pub async fn update_stake(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<UpdateStakeInput>,
+) -> Result<Json<Row<Task>>> {
+    let stake = match input.stake {
+        Some(value) => {
+            if !valid_stake(value) {
+                return Err(Error::bad("Enter a positive stake up to £10,000."));
+            }
+            let rounded_pence = pence(value);
+            if rounded_pence <= 0 {
+                return Err(Error::bad("Enter a positive stake up to £10,000."));
+            }
+            Some(rounded_pence as f64 / 100.0)
+        }
+        None => None,
+    };
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut task: Task = store::get(&tx, "task", &id)?.ok_or(Error(
+        StatusCode::NOT_FOUND,
+        "This to-do was already logged or removed.",
+    ))?;
+    task.stake = stake;
     store::put(&tx, "task", &id, &task)?;
     tx.commit()?;
     Ok(Json(Row { id, value: task }))

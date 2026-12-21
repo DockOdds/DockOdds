@@ -1179,7 +1179,7 @@
           <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
           <button type="button" role="tab" data-settings-tab="email" aria-pressed="false" aria-selected="false">Email (IMAP)</button>
           <button type="button" role="tab" data-settings-tab="sports" aria-pressed="false" aria-selected="false">Sports</button>
-          <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log</button>
+          <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log &amp; Data</button>
           <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
         </div>
 
@@ -1463,31 +1463,60 @@
         </div>
 
         <div class="settings-panel-group" data-settings-panel="ledger" hidden>
-          <section class="panel settings-narrow">
-            <h2>Bet history &amp; auto-log</h2>
-            <form id="maintenance-form" method="post">
-              <label>Keep bet history (days)
-                <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
-              </label>
-              <small>Settled bets older than this are rolled into carried-forward totals automatically.</small>
-              <label class="check">
-                <input id="auto-log-profit" type="checkbox">
-                Auto-log profit using strategy
-              </label>
-              <label>Auto-log profit strategy
-                <select id="profit-strategy">
-                  <option value="lesser">Lesser (lower of Back / Lay wins)</option>
-                  <option value="greater">Greater (higher of Back / Lay wins)</option>
-                  <option value="fifty_fifty">50-50 (midpoint of Back &amp; Lay wins)</option>
-                </select>
-              </label>
-              <small>When ticked, logging a bet settles its profit automatically using this strategy instead of leaving it open.</small>
+          <div class="stack settings-narrow">
+            <section class="panel">
+              <h2>Bet history &amp; auto-log</h2>
+              <form id="maintenance-form" method="post">
+                <label>Keep bet history (days)
+                  <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
+                </label>
+                <small>Settled bets older than this are rolled into carried-forward totals automatically.</small>
+                <label class="check">
+                  <input id="auto-log-profit" type="checkbox">
+                  Auto-log profit using strategy
+                </label>
+                <label>Auto-log profit strategy
+                  <select id="profit-strategy">
+                    <option value="lesser">Lesser (lower of Back / Lay wins)</option>
+                    <option value="greater">Greater (higher of Back / Lay wins)</option>
+                    <option value="fifty_fifty">50-50 (midpoint of Back &amp; Lay wins)</option>
+                  </select>
+                </label>
+                <small>When ticked, logging a bet settles its profit automatically using this strategy instead of leaving it open.</small>
+                <div class="actions">
+                  <button type="submit" class="primary">Save preferences</button>
+                </div>
+              </form>
+              <p class="notice" id="maintenance-status" role="status"></p>
+            </section>
+            <section class="panel">
+              <h2>Export &amp; import data</h2>
+              <p class="muted small">Back up your full DockOdds workspace as JSON, export your bet log as CSV, or import a DockOdds backup or converted bet log.</p>
               <div class="actions">
-                <button type="submit" class="primary">Save preferences</button>
+                <button type="button" id="export-json" class="primary">Export full workspace (.json)</button>
+                <button type="button" id="export-csv">Export bet log (.csv)</button>
               </div>
-            </form>
-            <p class="notice" id="maintenance-status" role="status"></p>
-          </section>
+              <small>Exports never include passwords, API keys, IMAP credentials, or External API tokens.</small>
+              <p class="notice" id="export-status" role="status"></p>
+              <form id="import-form" method="post" class="subpanel">
+                <h3>Import from file</h3>
+                <label>Backup or bet log file (.json or .csv)
+                  <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv" required>
+                </label>
+                <label id="import-mode-label">JSON import mode
+                  <select id="import-mode">
+                    <option value="merge" selected>Merge with existing data (recommended)</option>
+                    <option value="replace">Replace workspace data (full restore)</option>
+                  </select>
+                </label>
+                <small>CSV imports always merge safely and deduplicate identical rows. See <code>docs/data-import-export.md</code> for converting OddsMonkey, Outplayed, Profit Squad, or spreadsheet exports into DockOdds format.</small>
+                <div class="actions">
+                  <button type="submit" id="import-submit" class="primary">Import file</button>
+                </div>
+              </form>
+              <p class="notice" id="import-status" role="status"></p>
+            </section>
+          </div>
         </div>
 
         <div class="settings-panel-group" data-settings-panel="appearance" hidden>

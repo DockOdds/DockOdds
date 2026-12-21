@@ -38,36 +38,36 @@ pub struct Fixture {
     pub starts_at: DateTime<Utc>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Bet {
     pub(crate) book: String,
-    event: String,
-    selection: String,
+    pub(crate) event: String,
+    pub(crate) selection: String,
     pub(crate) mode: Mode,
     pub(crate) logged_at: DateTime<Utc>,
-    expected_pence: Option<i64>,
-    prices: Option<Prices>,
-    exchange: Option<String>,
+    pub(crate) expected_pence: Option<i64>,
+    pub(crate) prices: Option<Prices>,
+    pub(crate) exchange: Option<String>,
     #[serde(default)]
-    task_id: Option<String>,
+    pub(crate) task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) club_id: Option<String>,
     #[serde(default)]
     pub(crate) archived: bool,
     #[serde(default)]
-    fixture: Option<Fixture>,
+    pub(crate) fixture: Option<Fixture>,
     #[serde(default)]
-    offer_id: Option<String>,
+    pub(crate) offer_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) offer_group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) offer_label: Option<String>,
     #[serde(default)]
-    task_title: Option<String>,
+    pub(crate) task_title: Option<String>,
     #[serde(default)]
-    settlement: Option<review::Settlement>,
+    pub(crate) settlement: Option<review::Settlement>,
     #[serde(flatten)]
-    details: BTreeMap<String, serde_json::Value>,
+    pub(crate) details: BTreeMap<String, serde_json::Value>,
 }
 
 impl Bet {

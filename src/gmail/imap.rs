@@ -238,13 +238,14 @@ async fn connect_and_open(creds: &Credentials, writable: bool) -> Result<Session
 fn build_tls_connector() -> Result<TlsConnector> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| Error::bad("Could not initialise TLS protocol versions."))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    // Cargo.toml selects `ring` to keep Docker builds free of aws-lc-rs C/CMake dependencies.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| Error::bad("Could not initialise TLS protocol versions."))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Ok(TlsConnector::from(Arc::new(config)))
 }
 

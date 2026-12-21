@@ -165,6 +165,7 @@ Development is focused on making DockOdds easier to deploy, more accurate, and m
 
 - **Password-free local desktop access:** Add `-f compose.yaml -f docker/compose.local.yaml` to your `docker compose up -d` command to also expose a loopback-only password-free port at `http://127.0.0.1:18081`.
 - **Environment & secret CLI:** Copy [.env.example](.env.example) to `.env` for optional overrides (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`, `BET_RETENTION_DAYS`). Keys can also be set via CLI (`docker compose run --rm matchedbetter secret set odds-api-key`) and live privately in `/data/private/secrets.sqlite` (`0600`).
+- **Export & import data (JSON & CSV):** Back up or restore your full workspace as JSON (`dockodds.export.v1`, excluding passwords and API keys) or export/import your bet log as CSV under **Settings → Bet Log & Data**. See [docs/data-import-export.md](docs/data-import-export.md) for conversion tables and a Python script for OddsMonkey, Outplayed, Profit Squad, and spreadsheet exports.
 - **Optional External Free-Bet REST API:** Disabled by default in **Settings → APIs & Quota**. Enable with a SHA-256-hashed Bearer token to submit free bets from external scripts, webhooks, iOS Shortcuts, or Home Assistant (`POST /api/v1/free-bets`). See [docs/rest-api.md](docs/rest-api.md).
 
 ### Code map
@@ -173,7 +174,7 @@ Development is focused on making DockOdds easier to deploy, more accurate, and m
 - [src/settings.rs](src/settings.rs) — exchange, sports catalog, qualifying/free-bet odds bounds, theme CSS, and provider settings.
 - [src/external_api.rs](src/external_api.rs) — optional Bearer-authenticated Free-Bet REST API ([docs/rest-api.md](docs/rest-api.md)).
 - [src/tasks](src/tasks), [src/clubs.rs](src/clubs.rs) & [src/ledger.rs](src/ledger.rs) — offer to-dos, weekly bet clubs & Monday 01:00 UK scheduler, atomic bet logging, settlements, and auto-logged profit.
-- [src/maintenance.rs](src/maintenance.rs) — configurable bet-history retention and rollup.
+- [src/maintenance.rs](src/maintenance.rs) & [src/transfer.rs](src/transfer.rs) — configurable bet-history retention, rollup, and portable JSON/CSV workspace export & import ([docs/data-import-export.md](docs/data-import-export.md)).
 - [web](web) — browser UI modules.
 - [docs](docs) — [dockodds.co.uk](https://dockodds.co.uk) website and REST API documentation.
 - [docker](docker) — hardened distroless Dockerfile, healthcheck, and local Compose override.

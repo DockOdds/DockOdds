@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::{
     auth::Auth, books, calculator, calculators, clubs, daily_offers, deposits, ev, external_api,
-    gmail, ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
+    gmail, ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks, transfer,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -175,6 +175,17 @@ pub fn routes(app: Shared) -> Router {
         .route(
             "/api/maintenance",
             get(maintenance::show).put(maintenance::save),
+        )
+        .route("/api/data/export", get(transfer::export_json))
+        .route("/api/data/export/bets.csv", get(transfer::export_bets_csv))
+        .route(
+            "/api/data/import",
+            post(transfer::import_json).layer(DefaultBodyLimit::max(transfer::MAX_IMPORT_BODY_BYTES)),
+        )
+        .route(
+            "/api/data/import/bets-csv",
+            post(transfer::import_bets_csv)
+                .layer(DefaultBodyLimit::max(transfer::MAX_IMPORT_BODY_BYTES)),
         )
         .route(
             "/api/settings/keys/{source}",
@@ -3881,5 +3892,171 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn exports_and_imports_workspace_json_and_bets_csv_safely() {
+        let password_a = format!("pw-{}", store::id());
+        let password_b = format!("pw-{}", store::id());
+        let server_a = spawn_test_server(&password_a).await;
+        let server_b = spawn_test_server(&password_b).await;
+        let client = reqwest::Client::new();
+        let cookie_a = sign_in(&client, &server_a.base, &password_a).await;
+        let cookie_b = sign_in(&client, &server_b.base, &password_b).await;
+
+        // Seed bookie, deposit, and bet in workspace A.
+        let book_res = client
+            .post(format!("{}/api/books", server_a.base))
+            .header(header::COOKIE, &cookie_a)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        let dep_res = client
+            .post(format!("{}/api/deposits", server_a.base))
+            .header(header::COOKIE, &cookie_a)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "venue_kind": "bookmaker",
+                "venue_id": "coral",
+                "direction": "deposit",
+                "amount": 25.0,
+                "note": "Initial float"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dep_res.status(), StatusCode::CREATED);
+
+        let bet_res = client
+            .post(format!("{}/api/bets", server_a.base))
+            .header(header::COOKIE, &cookie_a)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": store::id(),
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "prices": {
+                    "back": 2.0,
+                    "lay": 2.04,
+                    "stake": 10.0,
+                    "mode": "qualifying",
+                    "stake_returned": false,
+                    "commission": 2.0
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bet_res.status(), StatusCode::OK);
+
+        // Export full JSON from workspace A and ensure secrets/password never appear.
+        let export_res = client
+            .get(format!("{}/api/data/export", server_a.base))
+            .header(header::COOKIE, &cookie_a)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(export_res.status(), StatusCode::OK);
+        let disp = export_res
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(disp.contains("dockodds-export-"));
+        let exported_text = export_res.text().await.unwrap();
+        assert!(!exported_text.contains(&password_a));
+        let mut exported_json: Value = serde_json::from_str(&exported_text).unwrap();
+        assert_eq!(exported_json["format"], "dockodds.export.v1");
+        assert_eq!(exported_json["data"]["books"].as_array().unwrap().len(), 1);
+        assert_eq!(exported_json["data"]["bets"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            exported_json["data"]["deposits"].as_array().unwrap().len(),
+            1
+        );
+
+        // Pad with extra bets so payload exceeds the default 32 KiB body cap (~45 KiB).
+        let bets_arr = exported_json["data"]["bets"].as_array_mut().unwrap();
+        let template_bet = bets_arr[0].clone();
+        for idx in 0..120 {
+            let mut copy = template_bet.clone();
+            copy["id"] = json!(format!("{idx:032x}"));
+            copy["value"]["event"] = json!(format!("Match {idx} with padded fixture title"));
+            bets_arr.push(copy);
+        }
+        let large_body = serde_json::to_string(&exported_json).unwrap();
+        assert!(large_body.len() > 36 * 1024);
+
+        // Restore into workspace B using replace mode.
+        let import_res = client
+            .post(format!("{}/api/data/import?mode=replace", server_b.base))
+            .header(header::COOKIE, &cookie_b)
+            .header("x-matched-better", "web")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(large_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(import_res.status(), StatusCode::OK);
+        let import_report: Value = import_res.json().await.unwrap();
+        assert_eq!(import_report["mode"], "replace");
+        assert_eq!(import_report["books"], 1);
+        assert_eq!(import_report["bets"], 121);
+        assert_eq!(import_report["deposits"], 1);
+
+        // Export bets CSV from workspace A, then import a custom converted CSV into workspace B.
+        let csv_export = client
+            .get(format!("{}/api/data/export/bets.csv", server_a.base))
+            .header(header::COOKIE, &cookie_a)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csv_export.status(), StatusCode::OK);
+        let csv_text = csv_export.text().await.unwrap();
+        assert!(csv_text.starts_with("id,date,bookmaker,event,selection,bet_type,"));
+        assert!(csv_text.contains("Coral,Arsenal v Chelsea,Arsenal,qualifying,10.00"));
+
+        let converted_csv = "\
+date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commission_pct,stake_returned,profit,status,offer_group,offer_label
+20/12/2026,Sky Bet,Man Utd v Everton,Man Utd,Qualifying,£10.00,2.1,2.14,Smarkets,2%,false,-£0.38,settled,sky-dec,Sky Bet Club
+21/12/2026,Sky Bet,Chelsea v Fulham,Chelsea,Free Bet (SNR),£5.00,5.0,5.2,Smarkets,2%,false,£3.76,settled,sky-dec,Sky Bet Club
+";
+        let csv_import_1: Value = client
+            .post(format!("{}/api/data/import/bets-csv", server_b.base))
+            .header(header::COOKIE, &cookie_b)
+            .header("x-matched-better", "web")
+            .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+            .body(converted_csv)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(csv_import_1["imported"], 2);
+        assert_eq!(csv_import_1["created_books"], 1);
+
+        // Re-importing the same CSV is idempotent (0 new, 2 updated).
+        let csv_import_2: Value = client
+            .post(format!("{}/api/data/import/bets-csv", server_b.base))
+            .header(header::COOKIE, &cookie_b)
+            .header("x-matched-better", "web")
+            .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+            .body(converted_csv)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(csv_import_2["imported"], 0);
+        assert_eq!(csv_import_2["updated"], 2);
+        assert_eq!(csv_import_2["created_books"], 0);
     }
 }

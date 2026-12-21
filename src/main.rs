@@ -40,6 +40,7 @@ mod server;
 mod settings;
 mod store;
 mod tasks;
+mod transfer;
 mod web;
 
 use std::{path::PathBuf, sync::Arc};

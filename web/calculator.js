@@ -46,7 +46,7 @@ const EXCHANGE_HOME = {
   matchbook: "https://www.matchbook.com/",
 };
 
-export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }) {
+export function setupCalculator({ scope, settings, logging, bookInfo, beforeLog, onLogged }) {
   let fixture = null;
   let matchLinks = null;
   let calculation = null;
@@ -178,21 +178,24 @@ export function setupCalculator({ scope, settings, logging, bookInfo, onLogged }
 
   async function logBet(status, message) {
     if (saving) return;
-    const current = scope();
-    const currentPrices = prices();
+    const initial = scope();
     const exchange = settings()?.exchange;
-    calculation = computeCalculation(currentPrices);
-    showCalculation(calculation, logging?.());
-    if (!calculation || !exchange) {
-      showExpected();
-      throw new Error("Enter back odds, lay odds, stake, and choose a lay exchange before logging.");
-    }
-    const event = $("event").value.trim();
-    const selection = $("selection").value.trim();
-    const hadTask = Boolean(current.task_id);
     saving = true;
     showExpected();
     try {
+      if (initial.task_id && beforeLog) {
+        await beforeLog();
+      }
+      const current = scope();
+      const currentPrices = prices();
+      calculation = computeCalculation(currentPrices);
+      showCalculation(calculation, logging?.());
+      if (!calculation || !exchange) {
+        throw new Error("Enter back odds, lay odds, stake, and choose a lay exchange before logging.");
+      }
+      const event = $("event").value.trim();
+      const selection = $("selection").value.trim();
+      const hadTask = Boolean(current.task_id);
       const { money_back: _mb, ...betPrices } = currentPrices;
       const logged = await api("/api/bets", "POST", {
         id: requestId,

@@ -29,8 +29,51 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     settings: () => workspace.settings.value,
     logging: () => workspace?.maintenance?.config,
     bookInfo: id => workspace?.books.find(row => row.id === id) ?? null,
+    beforeLog: () => ensureTaskStake(),
     onLogged,
   });
+
+  function sameStake(a, b) {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return Math.round(a * 100) === Math.round(b * 100);
+  }
+
+  function syncTaskStakeButton() {
+    const btn = $("save-task-stake");
+    if (!btn) return;
+    if (!task) {
+      btn.hidden = true;
+      return;
+    }
+    const entered = number("match-stake");
+    const valid = entered != null && entered >= 0.01 && entered <= 10000;
+    if (valid && !sameStake(entered, task.value.stake)) {
+      btn.textContent = "Update to-do stake to " + money(entered);
+      btn.hidden = false;
+    } else {
+      btn.hidden = true;
+    }
+  }
+
+  async function ensureTaskStake({ notify = false } = {}) {
+    if (!task) return false;
+    const targetId = task.id;
+    const entered = number("match-stake");
+    if (entered == null || entered < 0.01 || entered > 10000) return false;
+    if (sameStake(entered, task.value.stake)) return false;
+    const updated = await api("/api/tasks/" + encodeURIComponent(targetId) + "/stake", "PUT", { stake: entered });
+    if (!task || task.id !== targetId) return false;
+    task = { ...task, value: { ...task.value, stake: updated.value.stake } };
+    $("match-stake").value = updated.value.stake ?? workspace.settings.value.stake;
+    syncStakePresets();
+    syncTaskStakeButton();
+    if (onBookUpdated) await onBookUpdated();
+    if (notify) {
+      notice("match-status", "Updated to-do stake to " + money(updated.value.stake) + ".", "success");
+    }
+    return true;
+  }
 
   function enabledSports() {
     const sports = workspace?.settings.sports ?? [];
@@ -150,6 +193,15 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (reset || (task && !current)) {
       open(current || null);
     } else {
+      if (task && current) {
+        const hadUnsavedStake = !sameStake(number("match-stake"), task.value.stake);
+        task = current;
+        if (!hadUnsavedStake) {
+          $("match-stake").value = current.value.stake ?? data.settings.value.stake;
+          syncStakePresets();
+        }
+        syncTaskStakeButton();
+      }
       const prevSport = $("match-sport").value;
       const prevLeague = $("match-league").value;
       const sportChoices = enabledSports().map(sport => [sport.id, sport.name]);
@@ -191,9 +243,10 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (!$("acca-mb-refund").dataset.touched) {
       $("acca-mb-refund").value = $("match-stake").value;
     }
-    $("match-stake").readOnly = value?.stake != null;
-    $("match-stake-presets").hidden = value?.stake != null;
+    $("match-stake").readOnly = false;
+    $("match-stake-presets").hidden = false;
     syncStakePresets();
+    syncTaskStakeButton();
     $("match-returned").disabled = Boolean(value);
     $("match-returned").checked = Boolean(value?.plan.free_stake_returned);
     $("open-task").hidden = !value;
@@ -259,6 +312,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   }
 
   async function compareAccas() {
+    await ensureTaskStake();
     const started = ++version;
     clearAccas();
     notice("match-status", "Comparing saved odds…", "info");
@@ -289,6 +343,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   }
 
   async function compare(pick = null) {
+    await ensureTaskStake();
     const started = ++version;
     if (!pick) {
       selectedKey = "";
@@ -308,6 +363,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   }
 
   async function selectMatch(match, trigger = null) {
+    await ensureTaskStake();
     const started = ++version;
     const selected = await api("/api/matches/select", "POST", {
       scope: scope(), event_id: match.fixture.id, selection: match.selection,
@@ -492,6 +548,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     }
     clearMatches();
     syncStakePresets();
+    syncTaskStakeButton();
   }
 
   $("scope-form").addEventListener("input", onScopeChange);
@@ -543,6 +600,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (!$("match-mb-refund").dataset.touched) $("match-mb-refund").value = chip.dataset.stake;
     if (!$("acca-mb-refund").dataset.touched) $("acca-mb-refund").value = chip.dataset.stake;
     syncStakePresets();
+    syncTaskStakeButton();
     clearMatches();
   });
   $("search-singles").addEventListener("click", () => {
@@ -578,9 +636,14 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (version !== started) return;
     await compare();
   });
+  $("save-task-stake")?.addEventListener("click", () => run($("save-task-stake"), "match-status", async () => {
+    await ensureTaskStake({ notify: true });
+    calculator.recalculate();
+  }));
   $("clear-task").addEventListener("click", () => open(null));
   $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
     if (!$("scope-form").reportValidity()) return;
+    await ensureTaskStake();
     const started = version;
     const estimate = await api("/api/matches/refresh", "POST", scope());
     if (version !== started) return;

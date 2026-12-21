@@ -203,6 +203,8 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         ev_freebet_snr_pct: number("ev-freebet-snr-pct") ?? 75.0,
         ev_min_threshold: number("ev-min-threshold") ?? 0.0,
         ev_auto_prune: $("ev-auto-prune").checked,
+        daily_offers_enabled: $("daily-offers-enabled").checked,
+        default_deposit_amount: number("default-deposit-amount") ?? 25,
       },
     });
     await reload({ resetMatcher: true });
@@ -537,6 +539,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("exchange").value = value.exchange;
       $("commission").value = value.commission;
       $("calculator-default-stake").value = value.stake ?? 10;
+      $("default-deposit-amount").value = value.default_deposit_amount ?? 25;
       $("match-days").value = value.match_days ?? 7;
       $("max-matches").value = value.max_matches ?? 40;
       $("qualifying-min-odds").value = value.qualifying_min_odds ?? "";
@@ -547,6 +550,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("ev-freebet-snr-pct").value = value.ev_freebet_snr_pct ?? 75.0;
       $("ev-min-threshold").value = value.ev_min_threshold ?? 0.0;
       $("ev-auto-prune").checked = value.ev_auto_prune ?? true;
+      $("daily-offers-enabled").checked = value.daily_offers_enabled ?? true;
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;

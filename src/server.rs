@@ -19,8 +19,8 @@ use axum::{
 use serde_json::json;
 
 use crate::{
-    auth::Auth, books, calculator, calculators, clubs, ev, external_api, gmail, ledger,
-    maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
+    auth::Auth, books, calculator, calculators, clubs, daily_offers, deposits, ev, external_api,
+    gmail, ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -90,6 +90,12 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/books/{id}/link", put(odds::availability::link))
         .route("/api/books/{id}/balance", put(books::put_balance))
         .route(
+            "/api/exchanges/{id}/balance",
+            put(deposits::put_exchange_balance),
+        )
+        .route("/api/deposits", get(deposits::list).post(deposits::record))
+        .route("/api/deposits/{id}", delete(deposits::remove))
+        .route(
             "/api/books/{id}/welcome-offer",
             put(books::put_welcome_offer).delete(books::delete_welcome_offer),
         )
@@ -97,6 +103,16 @@ pub fn routes(app: Shared) -> Router {
             "/api/books/{id}/welcome-offer/start",
             post(books::start_welcome_offer),
         )
+        .route(
+            "/api/books/{id}/daily-offer",
+            put(daily_offers::put_book_daily_offer).delete(daily_offers::delete_book_daily_offer),
+        )
+        .route("/api/daily-offers", get(daily_offers::list))
+        .route(
+            "/api/daily-offers/{id}/done",
+            post(daily_offers::mark_done).delete(daily_offers::undo_done),
+        )
+        .route("/api/daily-offers/{id}/bets", post(daily_offers::add_bets))
         .route("/api/calculate", post(calculator::run))
         .route("/api/calculators", post(calculators::run))
         .route("/api/tasks", get(tasks::list).post(tasks::add))
@@ -105,6 +121,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/tasks/validate-ev", post(ev::validate_and_prune))
         .route("/api/tasks/{id}", delete(tasks::remove))
         .route("/api/tasks/{id}/offer", put(tasks::link_offer))
+        .route("/api/tasks/{id}/stake", put(tasks::update_stake))
         .route("/api/clubs", get(clubs::list).post(clubs::add))
         .route("/api/clubs/{id}", delete(clubs::remove))
         .route("/api/clubs/{id}/run", post(clubs::run_now))
@@ -184,6 +201,7 @@ pub fn routes(app: Shared) -> Router {
             get(external_api::get_todo).delete(external_api::delete_todo),
         )
         .route("/api/v1/todos/{id}/offer", put(tasks::link_offer))
+        .route("/api/v1/todos/{id}/stake", put(tasks::update_stake))
         .route(
             "/api/v1/offers",
             get(external_api::list_offers).post(external_api::create_offer),
@@ -194,6 +212,22 @@ pub fn routes(app: Shared) -> Router {
             "/api/v1/bookmakers/{id}/balance",
             get(external_api::get_book_balance).put(external_api::set_book_balance),
         )
+        .route(
+            "/api/v1/exchanges/{id}/balance",
+            put(deposits::put_exchange_balance),
+        )
+        .route("/api/v1/deposits", get(deposits::list).post(deposits::record))
+        .route("/api/v1/deposits/{id}", delete(deposits::remove))
+        .route(
+            "/api/v1/bookmakers/{id}/daily-offer",
+            put(daily_offers::put_book_daily_offer).delete(daily_offers::delete_book_daily_offer),
+        )
+        .route("/api/v1/daily-offers", get(daily_offers::list))
+        .route(
+            "/api/v1/daily-offers/{id}/done",
+            post(daily_offers::mark_done).delete(daily_offers::undo_done),
+        )
+        .route("/api/v1/daily-offers/{id}/bets", post(daily_offers::add_bets))
         .route(
             "/api/v1/bets",
             get(external_api::list_bets).post(external_api::log_bet),
@@ -3396,5 +3430,456 @@ mod tests {
             acca_rows[0]["money_back"]["legs_plan"].as_array().unwrap().len(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn daily_offers_config_cards_done_and_v1_api_flow() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let _ = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        let _ = client
+            .put(format!("{}/api/settings/external-api", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap();
+        let token_res: Value = client
+            .post(format!("{}/api/settings/external-api/token", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let bearer = format!("Bearer {}", token_res["token"].as_str().unwrap());
+
+        // Initially 0 daily offers configured -> Daily Offers tab stays hidden.
+        let initial_settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial_settings["daily_offers"]["configured_count"], 0);
+
+        // Configure a daily spinner via /api/v1/bookmakers/{id}/daily-offer (accepts name or ID).
+        let put_res = client
+            .put(format!("{}/api/v1/bookmakers/Coral/daily-offer", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "enabled": true,
+                "title": "Rewards Grabber",
+                "kind": "spinner",
+                "url": "https://promo.coral.co.uk/en/promo/p/rewards-grabber",
+                "notes": "Free daily claw machine"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_res.status(), StatusCode::OK);
+
+        let board: Value = client
+            .get(format!("{}/api/v1/daily-offers?pending_only=true", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["total"], 1);
+        assert_eq!(board["remaining_today"], 1);
+        assert_eq!(board["items"][0]["book"], "coral");
+        assert_eq!(board["items"][0]["offer"]["title"], "Rewards Grabber");
+
+        // Mark done, then undo, then add a won £5 free bet + £10 qualifier atomically.
+        let done_res = client
+            .post(format!("{}/api/v1/daily-offers/coral/done", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({ "outcome": "done", "note": "No prize today" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(done_res.status(), StatusCode::OK);
+
+        let pending_after_done: Value = client
+            .get(format!("{}/api/v1/daily-offers?pending_only=true", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(pending_after_done["remaining_today"], 0);
+        assert_eq!(pending_after_done["items"].as_array().unwrap().len(), 0);
+
+        let undo_res = client
+            .delete(format!("{}/api/v1/daily-offers/coral/done", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(undo_res.status(), StatusCode::NO_CONTENT);
+
+        let bets_res: Value = client
+            .post(format!("{}/api/v1/daily-offers/coral/bets", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .json(&json!({
+                "qualifying_count": 1,
+                "qualifying_stake": 10.0,
+                "free_count": 1,
+                "free_stake": 5.0,
+                "note": "Daily bet & get"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bets_res["added"], 2);
+        assert_eq!(bets_res["completion"]["outcome"], "added_offer");
+
+        let todos: Value = client
+            .get(format!("{}/api/v1/todos", server.base))
+            .header(header::AUTHORIZATION, &bearer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(todos["count"], 2);
+        assert_eq!(todos["todos"][0]["offer_group"], bets_res["offer_group"]);
+        assert_eq!(todos["todos"][1]["offer_group"], bets_res["offer_group"]);
+    }
+
+    #[tokio::test]
+    async fn deposits_and_smarkets_exchange_balances_update_atomically() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let add_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Sky Bet", "feed": "skybet", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_book.status(), StatusCode::CREATED);
+
+        // Set initial Smarkets exchange balance.
+        let sm_bal: Value = client
+            .put(format!("{}/api/exchanges/smarkets/balance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "balance": 100.0, "note": "Starting float" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sm_bal["balance_pence"], 10_000);
+
+        // Record £50 deposit into Smarkets (balance -> £150).
+        let sm_dep: Value = client
+            .post(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "venue_kind": "exchange",
+                "venue_id": "smarkets",
+                "direction": "deposit",
+                "amount": 50.0,
+                "note": "Weekend top-up"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sm_dep["balance_after_pence"], 15_000);
+        let sm_dep_id = sm_dep["id"].as_str().unwrap().to_owned();
+
+        // Record £20 deposit into Sky Bet (balance -> £20).
+        let sky_dep: Value = client
+            .post(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "venue_kind": "bookmaker",
+                "venue_id": "skybet",
+                "direction": "deposit",
+                "amount": 20.0,
+                "note": "Darts promo"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sky_dep["balance_after_pence"], 2_000);
+
+        // Check rollup report.
+        let report: Value = client
+            .get(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(report["total_deposited_pence"], 7_000);
+        assert_eq!(report["total_exchange_balance_pence"], 15_000);
+        assert_eq!(report["total_bookmaker_balance_pence"], 2_000);
+        assert_eq!(report["total_balance_pence"], 17_000);
+        assert_eq!(report["recent"].as_array().unwrap().len(), 2);
+        let sm_summary = report["exchanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "smarkets")
+            .unwrap();
+        assert_eq!(
+            sm_summary["deposit_url"],
+            "https://smarkets.com/account/deposit"
+        );
+
+        // Deleting the Smarkets deposit reverses the balance back to £100.
+        let del = client
+            .delete(format!("{}/api/deposits/{sm_dep_id}", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status(), StatusCode::NO_CONTENT);
+
+        let after: Value = client
+            .get(format!("{}/api/deposits", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after["total_exchange_balance_pence"], 10_000);
+        assert_eq!(after["total_deposited_pence"], 2_000);
+    }
+
+    #[tokio::test]
+    async fn updates_todo_stake_and_recalculates_ev_and_bet_logging() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let book_res = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        // Add a standalone free bet to-do with the wrong stake (£10 instead of £5.50).
+        let create_res = client
+            .post(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Coral Free Bet",
+                "mode": "freebet",
+                "stake": 10.0,
+                "note": "Entered wrong initially"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let created: Value = create_res.json().await.unwrap();
+        let task_id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["value"]["stake"], 10.0);
+
+        // Initial True EV at default 75% SNR on £10 = +£7.50 (750p).
+        let ev_before: Value = client
+            .get(format!("{}/api/tasks/ev", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let offer_before = ev_before["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                o["task_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == &task_id)
+            })
+            .unwrap();
+        assert_eq!(offer_before["ev"]["true_ev_pence"], 750);
+
+        // Reject invalid stake amounts (zero, negative, sub-penny, > £10,000).
+        for bad_stake in [0.0, -5.0, 0.001, 10_001.0] {
+            let bad = client
+                .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "stake": bad_stake }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // Clearing the stake with null is allowed.
+        let cleared: Value = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": null }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(cleared["value"]["stake"].is_null());
+
+        // Update the free bet stake to £5.50.
+        let updated: Value = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": 5.50 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(updated["id"], task_id);
+        assert_eq!(updated["value"]["stake"], 5.5);
+
+        // True EV recalculates immediately to 75% of £5.50 = £4.13 (413p).
+        let ev_after: Value = client
+            .get(format!("{}/api/tasks/ev", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let offer_after = ev_after["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                o["task_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == &task_id)
+            })
+            .unwrap();
+        assert_eq!(offer_after["ev"]["true_ev_pence"], 413);
+
+        // Logging the bet with the old £10 stake is rejected, while the updated £5.50 stake succeeds.
+        let wrong_bet = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": store::id(),
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "task_id": task_id,
+                "prices": {
+                    "back": 5.0,
+                    "lay": 5.2,
+                    "stake": 10.0,
+                    "mode": "freebet",
+                    "stake_returned": false,
+                    "commission": 2.0
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_bet.status(), StatusCode::BAD_REQUEST);
+
+        let right_bet = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": store::id(),
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "task_id": task_id,
+                "prices": {
+                    "back": 5.0,
+                    "lay": 5.2,
+                    "stake": 5.5,
+                    "mode": "freebet",
+                    "stake_returned": false,
+                    "commission": 2.0
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(right_bet.status(), StatusCode::OK);
+
+        // Updating stake on a completed/missing to-do returns 404.
+        let missing = client
+            .put(format!("{}/api/tasks/{task_id}/stake", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "stake": 5.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 }

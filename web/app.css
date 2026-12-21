@@ -600,6 +600,7 @@ button.chip.bookie-label-gubbed[aria-pressed="true"] { border-color: var(--negat
 }
 .task-context h2 { margin: 0 0 .35rem; }
 .task-context p, #refresh-estimate { white-space: pre-line; overflow-wrap: anywhere; }
+.task-context-actions { flex-shrink: 0; }
 
 /* Forms & controls */
 form { display: grid; align-items: start; justify-items: start; gap: .82rem; }
@@ -903,6 +904,74 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   border: 1px solid var(--line);
   border-radius: .6rem;
   padding: .7rem .85rem;
+}
+.task-stake-editor {
+  margin-top: .55rem;
+  gap: .45rem;
+}
+.task-stake-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.task-stake-controls input {
+  width: 7.5rem;
+  padding: .34rem .55rem;
+  font-size: .88rem;
+}
+.task-stake-presets {
+  gap: .3rem;
+}
+
+/* Daily offers card grid */
+.daily-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  align-items: center;
+  margin-bottom: .75rem;
+}
+.daily-toolbar .bookie-tabs { margin-bottom: 0; }
+.daily-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: .95rem;
+}
+.daily-card {
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  padding: 1rem 1.1rem;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: border-color .14s ease, opacity .14s ease;
+}
+.daily-card:hover { border-color: var(--wash-border); }
+.daily-card-done {
+  background: var(--surface-subtle);
+  border-color: var(--wash-border);
+  border-left: 4px solid var(--positive);
+}
+.daily-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .6rem;
+}
+.daily-card-head h3 { margin: 0; font-size: 1.02rem; }
+.daily-card-title { margin: .15rem 0 0; font-weight: 640; color: var(--green); font-size: .92rem; }
+.daily-card-notes { flex: 1 1 auto; }
+.daily-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  align-items: center;
+  margin-top: auto;
+  padding-top: .5rem;
+  border-top: 1px solid var(--line);
 }
 .club-detail { display: grid; gap: .25rem; min-width: 0; flex: 1; }
 .club-progress { display: grid; gap: .25rem; margin-top: .2rem; max-width: 24rem; }

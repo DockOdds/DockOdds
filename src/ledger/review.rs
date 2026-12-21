@@ -30,7 +30,7 @@ use super::Bet;
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Settlement {
-    net_pence: i64,
+    pub(super) net_pence: i64,
     date: NaiveDate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     withdrawals: Vec<Withdrawal>,

@@ -1,4 +1,7 @@
-import { $, badge, button, dateTime, element, money, newRequestId, notice, number, run, setCountBadge } from "./ui.js";
+import {
+  $, amountClass, badge, button, copyText, dateTime, element, money, newRequestId, notice, number,
+  run, setCountBadge, signedMoney,
+} from "./ui.js";
 
 const odds = new Intl.NumberFormat("en-GB", {
   minimumFractionDigits: 2, maximumFractionDigits: 6,
@@ -34,7 +37,14 @@ export function setAccaRules(rules) {
 }
 
 export function accaRequest({ book, sport, league, stake, task_id }) {
-  return { book, sport, league, stake, task_id, ...accaRules() };
+  const moneyBackEnabled = $("acca-money-back")?.checked;
+  const money_back = moneyBackEnabled ? {
+    refund_amount: number("acca-mb-refund") ?? stake ?? 10,
+    retention_pct: number("acca-mb-retention") ?? 75,
+    trigger_probability_pct: null,
+    sequential_only: Boolean($("acca-mb-sequential")?.checked),
+  } : null;
+  return { book, sport, league, stake, task_id, money_back, ...accaRules() };
 }
 
 export function clearAccas() {
@@ -43,22 +53,27 @@ export function clearAccas() {
   notice("acca-status");
 }
 
-export function showAccas(board, leagueLabel, log) {
+export function showAccas(board, leagueLabel, log, openInCatcher = null) {
   const { accas, fixtures, limited, mapped_exchange } = board;
+  const mbActive = Boolean($("acca-money-back")?.checked);
+  $("acca-title").textContent = mbActive ? "Best Money Back accas" : "Closest accas";
   const messages = [fixtures + (fixtures === 1 ? " eligible fixture." : " eligible fixtures.")];
   if (mapped_exchange) messages.push("Lay prices from " + mapped_exchange + ".");
+  if (mbActive) messages.push("Ranked by highest sequential Lock-In profit & No-Lay EV.");
   if (limited) messages.push("Partial results. Choose a league or tighten the per-leg filters to narrow the search.");
   if (fixtures < Number($("acca-legs").value)) {
     messages.push("Too few distinct fixtures with current saved prices for this number of legs.");
   } else if (!accas.length) {
-    messages.push("No combinations met these filters at one bookmaker.");
+    messages.push(mbActive && $("acca-mb-sequential")?.checked
+      ? "No non-overlapping combinations met these filters. Uncheck non-overlapping kickoffs or widen filters."
+      : "No combinations met these filters at one bookmaker.");
   }
   setCountBadge("acca-count", accas.length);
   notice("acca-status", messages.join(" "), "info");
-  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0, log)));
+  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0, log, openInCatcher)));
 }
 
-function accaRow(acca, leagueLabel, open, log) {
+function accaRow(acca, leagueLabel, open, log, openInCatcher) {
   const row = element("li");
   const details = element("details");
   details.open = open;
@@ -69,23 +84,40 @@ function accaRow(acca, leagueLabel, open, log) {
     element("span", "Lay product " + odds.format(acca.lay_product)),
     badge("Gap " + odds.format(acca.gap), "accent"),
   );
+  if (acca.money_back) {
+    const mb = acca.money_back;
+    const lock = mb.lock_in_profit_pence / 100;
+    const ev = mb.no_lay_ev_pence / 100;
+    prices.append(
+      badge("Lock-in " + signedMoney(lock), lock >= 0 ? "good" : "bad"),
+      badge("No-lay EV " + signedMoney(ev), ev >= 0 ? "good" : "warn"),
+      badge("1-loss " + mb.p_one_loss_pct.toFixed(1) + "%", "neutral"),
+      badge(mb.sequential_ok ? "Sequential OK" : "Overlapping kickoffs", mb.sequential_ok ? "good" : "warn"),
+    );
+  }
   summary.append(prices, element("span", acca.legs.map(leg => leg.selection).join(" · "), "acca-picks"));
   if (acca.mapped_from) summary.append(badge("Back prices from " + acca.mapped_from, "warn"));
   if (acca.legs.some(leg => leg.available == null)) summary.append(badge("Check liquidity", "warn"));
   details.append(summary);
   appendLegs(details, acca, leagueLabel);
+  const actions = element("div", null, "actions acca-actions");
+  if (openInCatcher) {
+    actions.append(button("Open in Acca Catcher →", () => openInCatcher(acca), "small"));
+  }
   if (log) {
     const id = newRequestId();
     const save = button("Log acca and complete to-do", () =>
-      run(save, "acca-status", () => log(acca, id)), "primary full-width");
-    details.append(save);
+      run(save, "acca-status", () => log(acca, id)), "primary small");
+    actions.append(save);
   }
+  if (actions.childElementCount) details.append(actions);
   row.append(details);
   return row;
 }
 
 export function appendLegs(details, acca, leagueLabel) {
-  for (const leg of acca.legs) {
+  const plans = acca.money_back?.legs_plan ?? [];
+  acca.legs.forEach((leg, idx) => {
     const item = element("div", null, "acca-leg");
     const info = element("div");
     info.append(
@@ -98,7 +130,26 @@ export function appendLegs(details, acca, leagueLabel) {
       element("span", "Back " + odds.format(leg.back) + " · Lay " + odds.format(leg.lay)),
       element("small", leg.available == null ? "Check liquidity" : money(leg.available) + " available"),
     );
+    const plan = plans[idx];
+    if (plan) {
+      const planRow = element("div", null, "calc-plan-actions");
+      const c0 = button(
+        "Lay " + money(plan.lay_if_0_losses),
+        () => copyText(plan.lay_if_0_losses.toFixed(2), c0),
+        "calc-copy",
+      );
+      planRow.append(c0);
+      if (plan.lay_if_1_loss > 0) {
+        const c1 = button(
+          "If 1 loss: " + money(plan.lay_if_1_loss),
+          () => copyText(plan.lay_if_1_loss.toFixed(2), c1),
+          "calc-copy",
+        );
+        planRow.append(c1);
+      }
+      quotes.append(planRow);
+    }
     item.append(info, quotes);
     details.append(item);
-  }
+  });
 }

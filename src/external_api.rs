@@ -1212,6 +1212,8 @@ pub struct CreateOfferInput {
     note: String,
     #[serde(default)]
     offer_group: Option<String>,
+    #[serde(default)]
+    allow_negative_ev: bool,
 }
 
 /// HTTP handler for `POST /api/v1/offers`; creates linked qualifying + free-bet to-dos sharing one `offer_group`.
@@ -1256,13 +1258,44 @@ pub async fn create_offer(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (book_id, book) = resolve_active_book(&tx, &input.book)?;
-    let mut created = Vec::with_capacity(usize::from(total));
-
+    let rates = crate::ev::HistoricalRates::load(&tx)?;
     let qual_format = if input.qualifying_acca.is_some() {
         Format::Accumulator
     } else {
         Format::Single
     };
+    let free_format = if input.free_acca.is_some() {
+        Format::Accumulator
+    } else {
+        Format::Single
+    };
+    let ev = crate::ev::evaluate_batch(
+        &rates,
+        input.qualifying_count,
+        input.qualifying_stake,
+        qual_format,
+        input.free_count,
+        input.free_stake,
+        free_format,
+        input.stake_returned,
+    );
+    if rates.auto_prune && !input.allow_negative_ev && ev.evaluable && !ev.profitable {
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "skipped_negative_ev": true,
+                "offer_group": null,
+                "title": title,
+                "book": book_id,
+                "count": 0,
+                "ev": ev,
+                "todos": [],
+            })),
+        ));
+    }
+
+    let mut created = Vec::with_capacity(usize::from(total));
+
     let qual_plan = Plan {
         league: league.clone(),
         due: input.due,
@@ -1295,11 +1328,6 @@ pub async fn create_offer(
         created.push(to_todo_record(id, book.name.clone(), &details.task));
     }
 
-    let free_format = if input.free_acca.is_some() {
-        Format::Accumulator
-    } else {
-        Format::Single
-    };
     let free_plan = Plan {
         league,
         due: input.due,
@@ -1336,10 +1364,12 @@ pub async fn create_offer(
     Ok((
         StatusCode::CREATED,
         Json(json!({
+            "skipped_negative_ev": false,
             "offer_group": offer_group,
             "title": title,
             "book": book_id,
             "count": created.len(),
+            "ev": ev,
             "todos": created,
         })),
     ))

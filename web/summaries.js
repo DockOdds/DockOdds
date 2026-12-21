@@ -1,5 +1,5 @@
 import {
-  $, accountName, amountClass, api, badge, bookName, dateTime, element, money, notice, signedMoney,
+  $, accountName, amountClass, api, badge, bookName, dateTime, element, money, notice, setCountBadge, signedMoney,
 } from "./ui.js";
 
 const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -8,23 +8,140 @@ const signedPounds = pence => signedMoney(pence / 100);
 
 export function setupSummaries(workspace) {
   let revision = 0;
-  return async function load() {
+  let activeTab = "overview";
+
+  function switchTab(nextTab) {
+    activeTab = nextTab === "balances" ? "balances" : "overview";
+    const tabs = $("summary-tabs");
+    if (tabs) {
+      for (const btn of tabs.querySelectorAll("button[data-summary-tab]")) {
+        const isCurrent = btn.dataset.summaryTab === activeTab;
+        btn.setAttribute("aria-pressed", String(isCurrent));
+        btn.setAttribute("aria-selected", String(isCurrent));
+      }
+    }
+    for (const panel of document.querySelectorAll("[data-summary-panel]")) {
+      panel.hidden = panel.dataset.summaryPanel !== activeTab;
+    }
+  }
+
+  $("summary-tabs")?.addEventListener("click", event => {
+    const btn = event.target.closest("button[data-summary-tab]");
+    if (btn) switchTab(btn.dataset.summaryTab);
+  });
+
+  async function load() {
     const started = ++revision;
     try {
-      const report = await api("/api/ledger");
+      const [report, evReport, deposits, directory] = await Promise.all([
+        api("/api/ledger"),
+        api("/api/tasks/ev").catch(() => null),
+        api("/api/deposits").catch(() => null),
+        api("/api/books/directory").catch(() => []),
+      ]);
       const current = workspace();
       if (revision !== started || !current) return;
       renderTotals(report);
       renderActivity(report);
-      renderOffers(current, report.offers ?? []);
+      renderOffers(current, report.offers ?? [], evReport?.rates ?? null);
       renderMonths(report);
       renderVenues(current, report.withdrawals);
       renderManual(current, report.manual);
+      renderFundedBalances(deposits, directory);
       notice("summary-status");
     } catch (error) {
       if (revision === started) notice("summary-status", error.message, true);
     }
-  };
+  }
+
+  return load;
+}
+
+function renderFundedBalances(deposits, directory) {
+  const dirMap = new Map((directory ?? []).map(row => [row.id, row.value]));
+  const funded = [];
+
+  for (const ex of deposits?.exchanges ?? []) {
+    const cashPence = ex.balance_pence ?? 0;
+    if (cashPence > 0) {
+      funded.push({
+        kind: "exchange",
+        name: ex.name,
+        cashPence,
+        freeBetPence: 0,
+        netDepositedPence: ex.net_deposited_pence ?? 0,
+        updatedAt: ex.updated_at,
+        depositUrl: ex.deposit_url,
+      });
+    }
+  }
+
+  for (const bk of deposits?.bookmakers ?? []) {
+    const cashPence = bk.balance_pence ?? 0;
+    const dir = dirMap.get(bk.id);
+    const fbPence = dir?.free_bet_balance != null ? Math.round(dir.free_bet_balance * 100) : 0;
+    if (cashPence > 0 || fbPence > 0) {
+      funded.push({
+        kind: "bookmaker",
+        name: bk.name,
+        cashPence,
+        freeBetPence: fbPence,
+        netDepositedPence: bk.net_deposited_pence ?? 0,
+        updatedAt: dir?.balance_updated_at ?? null,
+        depositUrl: bk.deposit_url,
+      });
+    }
+  }
+
+  funded.sort((a, b) => (b.cashPence + b.freeBetPence) - (a.cashPence + a.freeBetPence) || a.name.localeCompare(b.name));
+  setCountBadge("summary-funded-count", funded.length);
+
+  const bookieCash = funded.filter(f => f.kind === "bookmaker").reduce((s, f) => s + f.cashPence, 0);
+  const exchangeCash = funded.filter(f => f.kind === "exchange").reduce((s, f) => s + f.cashPence, 0);
+  const totalFreeBet = funded.reduce((s, f) => s + f.freeBetPence, 0);
+  const bookieCount = funded.filter(f => f.kind === "bookmaker").length;
+  const exchangeCount = funded.filter(f => f.kind === "exchange").length;
+
+  showTotals("summary-funded-totals", [
+    ["Total cash held", bookieCash + exchangeCash, count(funded.length, "funded account"), false],
+    ["In bookmakers", bookieCash, count(bookieCount, "funded bookie"), false],
+    ["In exchanges", exchangeCash, count(exchangeCount, "funded exchange"), false],
+    ["Free bet balances", totalFreeBet, "Tracked across active bookmakers", false],
+  ]);
+
+  const list = $("summary-funded-bookies");
+  if (!list) return;
+  if (!funded.length) {
+    list.replaceChildren(element("li", "No bookmakers or exchanges currently have a recorded balance above £0.00.", "empty-row"));
+    return;
+  }
+
+  list.replaceChildren(...funded.map(item => {
+    const li = element("li", null, "row");
+    const left = element("div");
+    const head = element("div", null, "chips");
+    head.append(element("strong", item.name));
+    head.append(badge(item.kind === "exchange" ? "Exchange" : "Bookie", item.kind === "exchange" ? "accent" : "neutral"));
+    if (item.freeBetPence > 0) head.append(badge(pounds(item.freeBetPence) + " FB", "good"));
+    left.append(head);
+
+    const bits = [];
+    if (item.netDepositedPence !== 0) bits.push("Net deposited: " + signedPounds(item.netDepositedPence));
+    if (item.updatedAt) bits.push("Updated " + dateTime(item.updatedAt));
+    if (bits.length) left.append(element("span", bits.join(" · "), "muted small"));
+
+    const right = element("div", null, "row-side");
+    right.append(element("strong", pounds(item.cashPence), "amount"));
+    if (item.depositUrl) {
+      const link = element("a", "Cashier ↗", "calc-link");
+      link.href = item.depositUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      right.append(link);
+    }
+    li.append(left, right);
+    return li;
+  }));
 }
 
 function renderTotals(report) {
@@ -75,7 +192,29 @@ function renderActivity(report) {
   }));
 }
 
-function renderOffers(workspace, offers) {
+function formatEvBucket(label, bucket) {
+  if (!bucket) return null;
+  const sign = bucket.rate_pct > 0 ? "+" : "";
+  const basis = bucket.from_history ? bucket.sample_size + " logged" : "default";
+  return label + " " + sign + bucket.rate_pct.toFixed(1) + "% (" + basis + ")";
+}
+
+function renderOffers(workspace, offers, rates) {
+  const ratesNode = $("summary-ev-rates");
+  if (ratesNode) {
+    if (rates) {
+      const parts = [
+        formatEvBucket("Quali single", rates.qualifying_single),
+        formatEvBucket("Quali acca", rates.qualifying_acca),
+        formatEvBucket("Free SNR", rates.freebet_single_snr),
+        formatEvBucket("Free SR", rates.freebet_single_sr),
+        formatEvBucket("Free acca", rates.freebet_acca),
+      ].filter(Boolean);
+      ratesNode.textContent = "Your empirical EV model: " + parts.join(" · ");
+    } else {
+      ratesNode.textContent = "";
+    }
+  }
   const totalNet = offers.reduce((sum, item) => sum + item.net_pence, 0);
   const completed = offers.filter(item => item.status === "complete");
   const completedNet = completed.reduce((sum, item) => sum + item.net_pence, 0);

@@ -23,7 +23,11 @@
 mod auth;
 mod books;
 mod calculator;
+mod calculators;
 mod clubs;
+mod daily_offers;
+mod deposits;
+mod ev;
 mod external_api;
 mod football;
 mod gmail;

@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     books,
     calculator::Mode,
+    calculators::MoneyBackScope,
     football,
     server::{App, Error, Result, Shared},
     settings::{self, Exchange, Settings, Source, valid_stake},
@@ -49,6 +50,8 @@ pub struct Scope {
     mode: Option<Mode>,
     #[serde(default)]
     stake_returned: bool,
+    #[serde(default)]
+    money_back: Option<MoneyBackScope>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +80,7 @@ struct Search {
     mode: Mode,
     stake: f64,
     stake_returned: bool,
+    money_back: Option<MoneyBackScope>,
     deadline: Option<NaiveDate>,
     filters: Filters,
     hours: u16,
@@ -182,20 +186,33 @@ fn search_for_format(
             "Choose a matched bet type and a positive stake.",
         ));
     }
+    if let Some(mb) = input.money_back {
+        mb.validate()?;
+    }
     let stake_returned =
         task_info.map_or(input.stake_returned, |task| task.plan.free_stake_returned);
     let placement = store::get::<Placement>(db, "settings", "placement")?.unwrap_or_default();
     let (settings_min_odds, settings_max_odds) = settings.odds_bounds(mode);
-    let mut preferred = if mode == Mode::Freebet {
+    let mut preferred = if input.money_back.is_some() && task_info.is_none() {
+        // Standalone money-back search spans all odds so optimal risk-free or EV returns rank first.
+        Filters {
+            min_back: None,
+            max_back: None,
+            max_liability: placement.qualifying.max_liability,
+            min_liquidity: placement.qualifying.min_liquidity,
+        }
+    } else if mode == Mode::Freebet {
         placement.freebet
     } else {
         placement.qualifying
     };
-    if settings_min_odds.is_some() {
-        preferred.min_back = settings_min_odds;
-    }
-    if settings_max_odds.is_some() {
-        preferred.max_back = settings_max_odds;
+    if input.money_back.is_none() || task_info.is_some() {
+        if settings_min_odds.is_some() {
+            preferred.min_back = settings_min_odds;
+        }
+        if settings_max_odds.is_some() {
+            preferred.max_back = settings_max_odds;
+        }
     }
 
     let (resolved_exchange, mapped_exchange) = match settings.resolve_exchange(source) {
@@ -250,6 +267,7 @@ fn search_for_format(
         has_task_filters,
         stake,
         stake_returned: mode == Mode::Freebet && stake_returned,
+        money_back: input.money_back,
         deadline: task.as_ref().and_then(tasks::Details::deadline),
         filters: task_info.map_or(preferred, |task| {
             apply_placement(task.plan.filters, preferred)

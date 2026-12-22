@@ -3,7 +3,7 @@ import { setupCalculator } from "./calculator.js";
 import {
   $, amountClass, api, badge, bookName, button, dateTime, element, exchangeName,
   goodBookOptions, modeName, money, notice, number, options, providerName, run, setCountBadge,
-  signedMoney, submit,
+  signedMoney, submit, todoTitleWithBook,
 } from "./ui.js";
 
 const statusMeta = {
@@ -250,7 +250,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("match-returned").disabled = Boolean(value);
     $("match-returned").checked = Boolean(value?.plan.free_stake_returned);
     $("open-task").hidden = !value;
-    $("open-task-title").textContent = value?.title ?? "";
+    $("open-task-title").textContent = value ? todoTitleWithBook(workspace, value.book, value.title) : "";
     $("open-task-terms").textContent = taskTerms(value);
     syncExchangeDisplay(settings);
     $("search-kind").hidden = Boolean(task);

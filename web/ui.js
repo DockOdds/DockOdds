@@ -168,6 +168,18 @@ export function bookName(workspace, id) {
   return workspace.books.find(row => row.id === id)?.value.name ?? id;
 }
 
+export function todoTitleWithBook(workspace, bookId, rawTitle) {
+  const title = (rawTitle ?? "").trim();
+  const book = bookId ? bookName(workspace, bookId).trim() : "";
+  if (!book) return title;
+  if (!title) return book;
+  const norm = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normBook = norm(book);
+  const normTitle = norm(title);
+  if (normBook && normTitle.startsWith(normBook)) return title;
+  return book + " - " + title;
+}
+
 export function accountName(workspace, venue, account) {
   if (venue === "bookmaker") return bookName(workspace, account);
   return { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook" }[account] ?? account ?? "exchange";

@@ -1,7 +1,7 @@
 import { accaRules } from "./accas.js";
 import {
   $, api, badge, bookName, button, dueBadge, element, goodBookOptions, modeName, money,
-  newRequestId, notice, number, options, run, setCountBadge, signedMoney, submit,
+  newRequestId, notice, number, options, run, setCountBadge, signedMoney, submit, todoTitleWithBook,
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
@@ -227,7 +227,7 @@ function taskGroupCard(rows, workspace, evByTaskId, open, reload) {
   const head = element("div", null, "task-group-head");
   const titleBox = element("div");
   titleBox.append(
-    element("strong", first.offer_label || first.title),
+    element("strong", todoTitleWithBook(workspace, first.book, first.offer_label || first.title)),
     element("span", parts.join(" · "), "muted small"),
   );
   const headBadges = element("div", null, "badge-row");
@@ -252,8 +252,9 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
   const openable = (task.format === "single" || acca) && task.mode !== "manual";
   const detail = element("div");
   const due = [task.plan.due, task.offer?.expiry].filter(Boolean).sort()[0];
+  const displayTitle = todoTitleWithBook(workspace, task.book, task.title);
   const summary = [bookName(workspace, task.book), task.stake && money(task.stake)].filter(Boolean);
-  detail.append(element("strong", task.title), element("span", summary.join(" · "), "muted"));
+  detail.append(element("strong", displayTitle), element("span", summary.join(" · "), "muted"));
 
   const badges = element("div", null, "badge-row");
   badges.append(badge(modeName(task.mode), task.mode === "freebet" ? "accent" : "neutral"));

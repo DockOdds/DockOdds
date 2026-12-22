@@ -604,6 +604,9 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
     )?;
     store::put(&tx, "commission", value.exchange.key(), &value.commission)?;
     store::put(&tx, "settings", "default", &value)?;
+    if value.share_linked_blocks {
+        crate::books::prune_blocked_work(&tx)?;
+    }
     let mut football = store::get::<Value>(&tx, "settings", "football")?.unwrap_or_else(
         || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
     );

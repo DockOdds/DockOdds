@@ -23,6 +23,20 @@ export function setupDailyOffers({ reload, openAddTodo }) {
   let activeItem = null;
   let revision = 0;
 
+  function closeMenus(except = null) {
+    for (const menu of $("daily-grid").querySelectorAll("details.daily-card-menu[open]")) {
+      if (menu !== except) menu.open = false;
+    }
+  }
+
+  document.addEventListener("click", event => {
+    const inside = event.target.closest?.("details.daily-card-menu");
+    closeMenus(inside || null);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeMenus();
+  });
+
   $("daily-status-filter").addEventListener("click", event => {
     const btn = event.target.closest("button[data-daily-status]");
     if (!btn) return;
@@ -162,7 +176,32 @@ export function setupDailyOffers({ reload, openAddTodo }) {
     } else {
       badges.append(badge("To do", "neutral"));
     }
-    head.append(titleWrap, badges);
+    const headSide = element("div", null, "daily-card-head-side");
+    headSide.append(badges);
+
+    const menu = element("details", null, "daily-card-menu");
+    const trigger = element("summary", "⋯", "daily-menu-trigger");
+    trigger.setAttribute("aria-label", "More actions for " + item.book_name);
+    trigger.title = "More actions";
+    const menuPanel = element("div", null, "daily-menu-panel");
+    menuPanel.setAttribute("role", "menu");
+    const removeBtn = button("Remove daily check", () => {
+      menu.open = false;
+      run(removeBtn, "daily-status", async () => {
+        if (!window.confirm("Remove daily check for " + item.book_name + " (" + item.offer.title + ")? You can add it again anytime in Bookies.")) {
+          return;
+        }
+        await api("/api/books/" + encodeURIComponent(item.book) + "/daily-offer", "DELETE");
+        await Promise.all([load(), reload({ resetMatcher: false })]);
+        notice("daily-status", "Removed daily check for " + item.book_name + ".", "success");
+      });
+    }, "daily-menu-item daily-menu-danger");
+    removeBtn.setAttribute("role", "menuitem");
+    menuPanel.append(removeBtn);
+    menu.append(trigger, menuPanel);
+    headSide.append(menu);
+
+    head.append(titleWrap, headSide);
     card.append(head);
 
     if (item.offer.notes) {

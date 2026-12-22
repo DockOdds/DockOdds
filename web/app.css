@@ -961,6 +961,72 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   align-items: flex-start;
   gap: .6rem;
 }
+.daily-card-head-side {
+  display: flex;
+  align-items: flex-start;
+  gap: .35rem;
+  flex-shrink: 0;
+}
+.daily-card-menu {
+  position: relative;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.daily-menu-trigger {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border: 1px solid var(--line-strong);
+  border-radius: .45rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  user-select: none;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.daily-menu-trigger::-webkit-details-marker { display: none; }
+.daily-menu-trigger:hover,
+.daily-card-menu[open] .daily-menu-trigger {
+  background: var(--wash);
+  border-color: var(--green);
+  color: var(--ink);
+}
+.daily-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + .3rem);
+  z-index: 12;
+  min-width: 11.5rem;
+  padding: .3rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: .6rem;
+  box-shadow: 0 10px 24px rgba(12, 31, 25, 0.14);
+  display: grid;
+  gap: .2rem;
+}
+.daily-menu-item {
+  width: 100%;
+  min-height: 2rem;
+  padding: .38rem .65rem;
+  border: 0;
+  border-radius: .42rem;
+  background: transparent;
+  text-align: left;
+  font-size: .85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.daily-menu-danger { color: var(--negative); }
+.daily-menu-danger:hover { background: var(--negative-bg); color: var(--negative); }
 .daily-card-head h3 { margin: 0; font-size: 1.02rem; }
 .daily-card-title { margin: .15rem 0 0; font-weight: 640; color: var(--green); font-size: .92rem; }
 .daily-card-notes { flex: 1 1 auto; }

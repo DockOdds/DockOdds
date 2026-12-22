@@ -446,6 +446,38 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Summary>>>> 
     ))
 }
 
+/// Returns the set of directly or transitively gubbed bookmaker IDs, respecting `share_linked_blocks`.
+pub fn blocked_ids(db: &Connection) -> Result<HashSet<String>> {
+    let books = store::list::<Book>(db, "book")?;
+    let include_linked = settings::read(db)?.share_linked_blocks;
+    Ok(blocked(&books, include_linked)
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Atomically removes saved daily-offer configs and pending to-dos belonging to gubbed bookmakers.
+pub fn prune_blocked_work(tx: &Connection) -> Result<usize> {
+    let gubbed = blocked_ids(tx)?;
+    if gubbed.is_empty() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    for row in store::list::<Value>(tx, "book-daily-offer")? {
+        if gubbed.contains(&row.id) {
+            store::remove(tx, "book-daily-offer", &row.id)?;
+            removed = removed.saturating_add(1);
+        }
+    }
+    for row in store::list::<Task>(tx, "task")? {
+        if gubbed.contains(&row.value.book) {
+            store::remove(tx, "task", &row.id)?;
+            removed = removed.saturating_add(1);
+        }
+    }
+    Ok(removed)
+}
+
 /// Returns all non-blocked bookmakers sorted alphabetically by display name.
 pub fn visible(db: &Connection) -> Result<Vec<Row<Book>>> {
     let books = store::list::<Book>(db, "book")?;
@@ -571,6 +603,7 @@ fn save(store: &store::Store, id: Option<&str>, input: Input) -> Result<()> {
         book.related_to = related_to;
     }
     store::put(&tx, "book", target_id, &book)?;
+    prune_blocked_work(&tx)?;
     tx.commit()?;
     Ok(())
 }

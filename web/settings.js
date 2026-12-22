@@ -530,6 +530,141 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     }));
   }
 
+  async function downloadExport(url, fallbackName, statusId, trigger) {
+    await run(trigger, statusId, async () => {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (response.status === 401) {
+        window.dispatchEvent(new CustomEvent("session-expired"));
+        throw new Error("Sign in to export workspace data.");
+      }
+      if (!response.ok) {
+        const text = await response.text();
+        let message = "Export failed.";
+        try {
+          message = JSON.parse(text).error || message;
+        } catch {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") || "";
+      const match = /filename="([^"]+)"/i.exec(disposition);
+      const filename = match ? match[1] : fallbackName;
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+      notice(statusId, "Downloaded " + filename + ".", "success");
+    });
+  }
+
+  $("export-json")?.addEventListener("click", () => {
+    downloadExport("/api/data/export", "dockodds-export.json", "export-status", $("export-json"));
+  });
+
+  $("export-csv")?.addEventListener("click", () => {
+    downloadExport("/api/data/export/bets.csv", "dockodds-bets.csv", "export-status", $("export-csv"));
+  });
+
+  $("import-file")?.addEventListener("change", () => {
+    const file = $("import-file").files?.[0];
+    const isCsv = Boolean(file && file.name.toLowerCase().endsWith(".csv"));
+    if ($("import-mode-label")) $("import-mode-label").hidden = isCsv;
+  });
+
+  submit("import-form", "import-status", async () => {
+    const file = $("import-file")?.files?.[0];
+    if (!file) throw new Error("Choose a DockOdds .json or .csv file first.");
+    if (file.size > 4 * 1024 * 1024) {
+      throw new Error("Import files must be 4 MiB or smaller.");
+    }
+    const text = await file.text();
+    const trimmed = text.replace(/^\uFEFF/, "").trim();
+    if (!trimmed) throw new Error("The selected file is empty.");
+    const isJson = file.name.toLowerCase().endsWith(".json") || trimmed.startsWith("{");
+
+    if (isJson) {
+      const mode = $("import-mode")?.value === "replace" ? "replace" : "merge";
+      if (
+        mode === "replace"
+        && !window.confirm("Replace all current bookmakers, to-dos, bet clubs, deposits, bets, and settings with this backup? Passwords and API keys will not be changed.")
+      ) {
+        return;
+      }
+      const response = await fetch("/api/data/import?mode=" + encodeURIComponent(mode), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "x-matched-better": "web",
+        },
+        body: trimmed,
+      });
+      if (response.status === 401) {
+        window.dispatchEvent(new CustomEvent("session-expired"));
+        throw new Error("Sign in to import workspace data.");
+      }
+      const raw = await response.text();
+      let result = null;
+      try {
+        result = JSON.parse(raw);
+      } catch {}
+      if (!response.ok) throw new Error(result?.error || "Could not import JSON file.");
+      $("import-form").reset();
+      if ($("import-mode-label")) $("import-mode-label").hidden = false;
+      await reload({ resetMatcher: true });
+      const parts = [
+        result.books ? result.books + " bookies" : null,
+        result.bets ? result.bets + " bets" : null,
+        result.tasks ? result.tasks + " to-dos" : null,
+        result.deposits ? result.deposits + " deposits" : null,
+        result.clubs ? result.clubs + " clubs" : null,
+        result.settings_imported ? "settings" : null,
+      ].filter(Boolean);
+      notice(
+        "import-status",
+        "Imported (" + result.mode + "): " + (parts.length ? parts.join(", ") : result.total_records + " records") + ".",
+        "success",
+      );
+      return;
+    }
+
+    const response = await fetch("/api/data/import/bets-csv", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "x-matched-better": "web",
+      },
+      body: text,
+    });
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent("session-expired"));
+      throw new Error("Sign in to import bets.");
+    }
+    const raw = await response.text();
+    let result = null;
+    try {
+      result = JSON.parse(raw);
+    } catch {}
+    if (!response.ok) throw new Error(result?.error || "Could not import CSV file.");
+    $("import-form").reset();
+    if ($("import-mode-label")) $("import-mode-label").hidden = false;
+    await reload({ resetMatcher: true });
+    const summary = [
+      result.imported + " new bet" + (result.imported === 1 ? "" : "s"),
+      result.updated ? result.updated + " updated" : null,
+      result.created_books ? result.created_books + " bookie" + (result.created_books === 1 ? "" : "s") + " added" : null,
+    ].filter(Boolean).join(", ");
+    notice("import-status", "CSV import complete: " + summary + ".", "success");
+  });
+
   return {
     render(data) {
       workspace = data;

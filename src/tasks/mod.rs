@@ -184,11 +184,13 @@ pub fn find(db: &Connection, id: &str) -> Result<Details> {
     Details::load(db, task)
 }
 
-/// HTTP handler for `GET /api/tasks`; lists pending to-dos ordered by deadline, mode, and title.
+/// HTTP handler for `GET /api/tasks`; lists pending to-dos for active bookmakers ordered by deadline, mode, and title.
 pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Details>>>> {
     let db = app.store.open()?;
+    let gubbed = books::blocked_ids(&db)?;
     let mut tasks = store::list::<Task>(&db, "task")?
         .into_iter()
+        .filter(|row| !gubbed.contains(&row.value.book))
         .map(|row| {
             Ok(Row {
                 id: row.id,

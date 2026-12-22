@@ -28,16 +28,16 @@ use crate::{
 
 use super::Bet;
 
-#[derive(Deserialize, Serialize)]
-pub(super) struct Settlement {
-    pub(super) net_pence: i64,
-    date: NaiveDate,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Settlement {
+    pub(crate) net_pence: i64,
+    pub(crate) date: NaiveDate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     withdrawals: Vec<Withdrawal>,
 }
 
 impl Settlement {
-    pub(super) fn auto(net_pence: i64, date: NaiveDate) -> Self {
+    pub(crate) fn auto(net_pence: i64, date: NaiveDate) -> Self {
         Self {
             net_pence,
             date,
@@ -46,14 +46,14 @@ impl Settlement {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Venue {
     Bookmaker,
     Exchange,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Withdrawal {
     venue: Venue,
     amount_pence: i64,

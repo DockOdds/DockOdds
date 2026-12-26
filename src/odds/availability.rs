@@ -107,21 +107,29 @@ pub async fn link(
             input.sport.as_deref(),
         )?;
         let book = books::active(&tx, target)?;
+        let source_book = books::active(&tx, &id)?;
         let settings = settings::read(&tx)?;
         let exchange = settings
             .resolve_exchange(provider)
             .map_or(settings.exchange, |(ex, _)| ex);
         let now = Utc::now();
-        let mut has_feed = false;
+        let mut target_has_feed = false;
+        let mut source_has_feed = false;
         let mut total_fixtures = 0usize;
         for league in &leagues {
+            if Feed::for_book(provider, league, &source_book, exchange).is_some() {
+                source_has_feed = true;
+            }
             let (feed, fixtures) = available(&tx, provider, exchange, league, target, &book, now)?;
-            has_feed |= feed;
+            target_has_feed |= feed;
             total_fixtures = total_fixtures.saturating_add(fixtures);
         }
-        if total_fixtures == 0 && !has_feed {
+        let allow_cold_direct_link = !source_has_feed
+            && target_has_feed
+            && !any_saved_fixtures(&tx, provider, exchange, &leagues, now)?;
+        if total_fixtures == 0 && !allow_cold_direct_link {
             return Err(Error::bad(
-                "Choose a bookmaker with a supported feed or saved odds for this sport or league.",
+                "Choose a bookmaker with current saved odds for this sport or league.",
             ));
         }
     }
@@ -270,6 +278,24 @@ pub fn similar_candidates_for_leagues(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(list)
+}
+
+fn any_saved_fixtures(
+    db: &Connection,
+    source: Source,
+    exchange: Exchange,
+    leagues: &[String],
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    for row in books::visible(db)? {
+        for league in leagues {
+            let (_, fixtures) = available(db, source, exchange, league, &row.id, &row.value, now)?;
+            if fixtures > 0 {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn available(

@@ -4329,6 +4329,21 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(settings_body["provider"], "propline");
         assert_eq!(settings_body["keys"]["propline"], true);
         assert_eq!(settings_body["api_limits"]["propline"], 1500);
+        let usage = settings_body["api_usage"].as_array().unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["provider"], "propline");
+        assert_eq!(usage[0]["active"], true);
+        assert_eq!(usage[0]["limit"], 1500);
+        assert_eq!(usage[0]["spent"], 0);
+
+        let propline_budget = odds::Budget::new(
+            &server.store,
+            settings::Source::PropLine,
+            &propline_key,
+            1500,
+        );
+        propline_budget.reconcile(Some(995), None).unwrap();
+        propline_budget.reserve(5).unwrap();
 
         let book_res = client
             .post(format!("{}/api/books", server.base))
@@ -4382,22 +4397,61 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         )
         .unwrap();
 
-        let board: Value = client
+        // Default odds matches search (no league specified, next_3_days / all football)
+        let default_board: Value = client
             .post(format!("{}/api/matches", server.base))
             .header(header::COOKIE, &cookie)
             .header("x-matched-better", "web")
-            .json(&json!({ "book": "ladbrokes", "league": "soccer_epl" }))
+            .json(&json!({ "book": "ladbrokes", "sport": "football", "next_3_days": true }))
             .send()
             .await
             .unwrap()
             .json()
             .await
             .unwrap();
-        assert_eq!(board["provider"], "propline");
-        let rows = board["matches"].as_array().unwrap();
+        assert_eq!(default_board["provider"], "propline");
+        let rows = default_board["matches"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["selection"], "Arsenal");
         assert_eq!(rows[0]["status"], "ready");
         assert_eq!(rows[0]["available"], 250.0);
+
+        // Counter reflects spent, remaining, limit, and last_refreshed_at
+        let counted: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let counted_usage = counted["api_usage"].as_array().unwrap();
+        assert_eq!(counted_usage[0]["provider"], "propline");
+        assert_eq!(counted_usage[0]["spent"], 5);
+        assert_eq!(counted_usage[0]["remaining"], 990);
+        assert_eq!(counted_usage[0]["limit"], 1500);
+        assert!(counted_usage[0]["last_refreshed_at"].is_string());
+
+        // Removing the API key removes PropLine from keys and usage counter
+        let delete_key = client
+            .delete(format!("{}/api/settings/keys/propline", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(delete_key.status(), StatusCode::NO_CONTENT);
+        let after_delete: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after_delete["keys"]["propline"], false);
+        assert_eq!(after_delete["api_usage"].as_array().unwrap().len(), 0);
     }
 }

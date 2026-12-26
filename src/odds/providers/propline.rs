@@ -74,6 +74,15 @@ pub(crate) fn american_to_decimal(american: i32) -> Option<f64> {
     (rounded.is_finite() && 1.0 < rounded && rounded <= 10_000.0).then_some(rounded)
 }
 
+/// Maps DockOdds league keys to canonical PropLine sport keys where known.
+pub(crate) fn remote_league_key(league: &str) -> &str {
+    match league {
+        "soccer_uefa_champs_league" => "soccer_uefa_champions_league",
+        "soccer_spain_la_liga" => "soccer_la_liga",
+        other => other,
+    }
+}
+
 /// Fetches fresh back and exchange lay odds (with liquidity depth) from PropLine v1.
 pub async fn fetch(
     client: &Client,
@@ -98,9 +107,10 @@ pub async fn fetch(
     }
 
     budget.reserve(1)?;
+    let remote_league = remote_league_key(league);
     let venues = format!("{},{}", feed.remote_back, feed.remote_lay);
     let response = client
-        .get(format!("{ORIGIN}/sports/{league}/odds"))
+        .get(format!("{ORIGIN}/sports/{remote_league}/odds"))
         .header("X-API-Key", key)
         .query(&[
             ("bookmakers", venues.as_str()),
@@ -112,6 +122,12 @@ pub async fn fetch(
         .await
         .map_err(unreachable)?;
     budget.reconcile(remaining_header(&response), None)?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Snapshot {
+            fetched_at: Utc::now(),
+            events: Vec::new(),
+        });
+    }
     check_response(&response)?;
 
     let raw_events: Vec<PropLineEvent> = response.json().await.map_err(unreachable)?;
@@ -264,18 +280,29 @@ fn build_lay_firm(
     })
 }
 
+fn header_u32(response: &Response, name: &str) -> Option<u32> {
+    response
+        .headers()
+        .get(name)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn remaining_header(response: &Response) -> Option<u32> {
-    for name in ["x-daily-remaining", "x-requests-remaining", "ratelimit-remaining"] {
-        if let Some(value) = response
-            .headers()
-            .get(name)
-            .and_then(|raw| raw.to_str().ok())
-            .and_then(|text| text.parse::<u32>().ok())
-        {
-            return Some(value);
-        }
+    if let Some(remaining) = header_u32(response, "x-daily-remaining") {
+        return Some(remaining);
     }
-    None
+    if let (Some(limit), Some(used)) = (
+        header_u32(response, "x-daily-limit"),
+        header_u32(response, "x-daily-used"),
+    ) {
+        return Some(limit.saturating_sub(used));
+    }
+    header_u32(response, "x-requests-remaining")
+        .or_else(|| header_u32(response, "ratelimit-remaining"))
 }
 
 #[cfg(test)]

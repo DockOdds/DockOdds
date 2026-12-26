@@ -134,6 +134,29 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("match-exchange-similar-panel").hidden = true;
     $("match-exchange-similar-note").textContent = "";
     $("match-exchange-similar").replaceChildren();
+    $("match-provider-panel").hidden = true;
+    $("match-provider-note").textContent = "";
+    $("match-provider-select").replaceChildren();
+  }
+
+  function showProviderPrompt(data, { synced = false, mapped = "" } = {}) {
+    const configured = (data.available_providers ?? []).length
+      ? data.available_providers
+      : Object.entries(workspace?.settings?.keys ?? {})
+          .filter(([, hasKey]) => Boolean(hasKey))
+          .map(([id]) => ({ id, name: providerName(id), active: id === data.provider }));
+    if (!configured.length) return false;
+    const choices = configured.map(item => [
+      item.id,
+      item.active ? item.name + " (current)" : item.name,
+    ]);
+    const preferred = configured.find(item => !item.active)?.id ?? configured[0].id;
+    const prefix = synced ? "Synced — no matches found with " : "No saved matches found with ";
+    $("match-provider-note").textContent =
+      prefix + providerName(data.provider) + "." + mapped + " Select a configured odds API supplier:";
+    options("match-provider-select", choices, "Choose odds API supplier", preferred);
+    $("match-provider-panel").hidden = false;
+    return true;
   }
 
   function scope() {
@@ -424,8 +447,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
           "No direct feed for " + name + " in this league. Pick a bookmaker with saved odds to use similar prices:";
         options("match-similar", choices, "Choose bookmaker with odds");
         $("match-similar-panel").hidden = false;
+        showProviderPrompt(data, { synced, mapped });
+      } else if (showProviderPrompt(data, { synced, mapped })) {
+        notice("match-status");
       } else {
-        notice("match-status", "No direct feed for this bookmaker and league, and no other bookmakers have saved odds for this league yet.");
+        notice("match-status", "No direct feed for this bookmaker and league, and no other odds API suppliers are configured yet.");
       }
     }
     else if (!data.matches.length) {
@@ -438,8 +464,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         $("match-similar-note").textContent = "Or use similar prices from a bookmaker with saved odds:";
         options("match-similar", choices, "Choose bookmaker with odds");
         $("match-similar-panel").hidden = false;
+        showProviderPrompt(data, { synced, mapped });
+      } else if (showProviderPrompt(data, { synced, mapped })) {
+        notice("match-status");
       } else {
-        notice("match-status", (synced ? "Synced — no" : "No") + " saved matches meet these requirements." + mapped);
+        notice("match-status", "No odds API suppliers configured yet. Add an API key in Settings → APIs & Quota or enter prices manually.");
       }
     }
     else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
@@ -631,6 +660,16 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     await api("/api/books/" + encodeURIComponent(bookId) + "/link", "PUT", {
       related_to, league: league || null, sport: sport || null, provider,
     });
+    if (version !== started) return;
+    if (onBookUpdated) await onBookUpdated();
+    if (version !== started) return;
+    await compare();
+  });
+  submit("match-provider-form", "match-status", async () => {
+    const provider = $("match-provider-select").value;
+    if (!provider) return;
+    const started = version;
+    await api("/api/settings/provider", "PUT", { provider });
     if (version !== started) return;
     if (onBookUpdated) await onBookUpdated();
     if (version !== started) return;

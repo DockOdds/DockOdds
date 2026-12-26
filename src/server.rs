@@ -155,6 +155,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
         .route("/api/settings", get(settings::show).put(settings::save))
+        .route("/api/settings/provider", put(settings::save_provider))
         .route(
             "/api/settings/matched-exchange",
             put(settings::save_matched_exchange),
@@ -4456,5 +4457,105 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(after_delete["keys"]["propline"], false);
         assert_eq!(after_delete["api_usage"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn board_lists_configured_api_providers_and_switches_provider() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let book_res = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        // Switching to an unconfigured API supplier is rejected.
+        let unconfigured = client
+            .put(format!("{}/api/settings/provider", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "provider": "oddspapi" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unconfigured.status(), StatusCode::BAD_REQUEST);
+
+        // Configure all three REST API suppliers using runtime-generated test keys.
+        let odds_key = format!("oddskey-{}", store::id());
+        let papi_key = format!("papikey-{}", store::id());
+        let propline_key = format!("plkey-{}", store::id());
+        for (source, key) in [
+            ("the_odds_api", &odds_key),
+            ("oddspapi", &papi_key),
+            ("propline", &propline_key),
+        ] {
+            let res = client
+                .put(format!("{}/api/settings/keys/{source}", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "key": key }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+
+        // Searching saved odds with no matches returns all configured API suppliers.
+        let board_before: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board_before["provider"], "the_odds_api");
+        assert_eq!(board_before["matches"].as_array().unwrap().len(), 0);
+        let providers = board_before["available_providers"].as_array().unwrap();
+        assert_eq!(providers.len(), 3);
+        assert_eq!(providers[0]["id"], "the_odds_api");
+        assert_eq!(providers[0]["active"], true);
+        assert_eq!(providers[1]["id"], "oddspapi");
+        assert_eq!(providers[1]["active"], false);
+        assert_eq!(providers[2]["id"], "propline");
+        assert_eq!(providers[2]["active"], false);
+
+        // Switch active supplier to propline via PUT /api/settings/provider.
+        let switch_res = client
+            .put(format!("{}/api/settings/provider", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "provider": "propline" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(switch_res.status(), StatusCode::NO_CONTENT);
+
+        let board_after: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board_after["provider"], "propline");
+        let after_providers = board_after["available_providers"].as_array().unwrap();
+        assert_eq!(after_providers[0]["active"], false);
+        assert_eq!(after_providers[1]["active"], false);
+        assert_eq!(after_providers[2]["active"], true);
     }
 }

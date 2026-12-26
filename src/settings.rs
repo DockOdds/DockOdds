@@ -34,6 +34,18 @@ pub enum Source {
 }
 
 impl Source {
+    /// All external REST API odds providers that accept a configured API key.
+    pub const API_PROVIDERS: &'static [Self] = &[Self::TheOddsApi, Self::Oddspapi, Self::PropLine];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TheOddsApi => "The Odds API",
+            Self::Oddspapi => "OddsPapi",
+            Self::PropLine => "PropLine",
+            Self::Manual => "Manual entry",
+        }
+    }
+
     pub fn key_name(self) -> Option<&'static str> {
         match self {
             Self::TheOddsApi => Some("odds-api-key"),
@@ -629,6 +641,33 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
         || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
     );
     football["provider"] = json!(update.provider);
+    store::put(&tx, "settings", "football", &football)?;
+    tx.commit()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct ProviderInput {
+    provider: Source,
+}
+
+/// HTTP handler for `PUT /api/settings/provider`; switches the active odds API supplier.
+pub async fn save_provider(
+    State(app): State<Shared>,
+    Json(input): Json<ProviderInput>,
+) -> Result<StatusCode> {
+    if input.provider != Source::Manual && provider_key(&app, input.provider)?.is_none() {
+        return Err(Error::bad(
+            "Add an API key for that odds supplier in Settings first.",
+        ));
+    }
+    let _guard = app.refresh.guard.lock().await;
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut football = store::get::<Value>(&tx, "settings", "football")?.unwrap_or_else(
+        || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
+    );
+    football["provider"] = json!(input.provider);
     store::put(&tx, "settings", "football", &football)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)

@@ -175,8 +175,8 @@ pub struct Settings {
     pub odds_monthly_limit: Option<u32>,
     #[serde(default)]
     pub oddspapi_monthly_limit: Option<u32>,
-    #[serde(default)]
-    pub propline_monthly_limit: Option<u32>,
+    #[serde(default, alias = "propline_monthly_limit")]
+    pub propline_daily_limit: Option<u32>,
     #[serde(default)]
     pub qualifying_min_odds: Option<f64>,
     #[serde(default)]
@@ -237,7 +237,7 @@ impl Default for Settings {
             max_matches: DEFAULT_MAX_MATCHES,
             odds_monthly_limit: None,
             oddspapi_monthly_limit: None,
-            propline_monthly_limit: None,
+            propline_daily_limit: None,
             qualifying_min_odds: None,
             qualifying_max_odds: None,
             freebet_min_odds: None,
@@ -442,6 +442,7 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
             "propline": provider_key(&app, Source::PropLine)?.is_some(),
         },
         "quota_resets_on": crate::odds::refresh::next_quota_reset(),
+        "daily_quota_resets_on": crate::odds::refresh::next_daily_reset(),
         "api_limits": {
             "the_odds_api": app.refresh.effective_limit(&db, Source::TheOddsApi)?,
             "oddspapi": app.refresh.effective_limit(&db, Source::Oddspapi)?,
@@ -573,7 +574,7 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
             .oddspapi_monthly_limit
             .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
         || value
-            .propline_monthly_limit
+            .propline_daily_limit
             .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
     {
         return Err(Error::bad(
@@ -667,7 +668,7 @@ pub async fn save_api_limits(
     value.odds_monthly_limit = Some(input.the_odds_api);
     value.oddspapi_monthly_limit = Some(input.oddspapi);
     if let Some(cap) = input.propline {
-        value.propline_monthly_limit = Some(cap);
+        value.propline_daily_limit = Some(cap);
     }
     store::put(&tx, "settings", "default", &value)?;
     tx.commit()?;

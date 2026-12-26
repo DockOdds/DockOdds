@@ -195,7 +195,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         max_matches: Math.trunc(number("max-matches") ?? 40),
         odds_monthly_limit: prev.odds_monthly_limit ?? null,
         oddspapi_monthly_limit: prev.oddspapi_monthly_limit ?? null,
-        propline_monthly_limit: prev.propline_monthly_limit ?? null,
+        propline_daily_limit: prev.propline_daily_limit ?? null,
         qualifying_min_odds: number("qualifying-min-odds"),
         qualifying_max_odds: number("qualifying-max-odds"),
         freebet_min_odds: number("freebet-min-odds"),
@@ -219,7 +219,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       propline: Math.trunc(number("limit-propline") ?? 1000),
     });
     await reload({ resetMatcher: false });
-    notice("api-limits-status", "Monthly API caps saved.", "success");
+    notice("api-limits-status", "API usage caps saved.", "success");
   });
 
   function showExternalApi(info) {
@@ -475,17 +475,19 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     if (!list || !settings) return;
     const byProvider = new Map((settings.api_usage ?? []).map(item => [item.provider, item]));
     const defaultReset = settings.quota_resets_on ?? "";
+    const defaultDailyReset = settings.daily_quota_resets_on ?? "";
     const limits = settings.api_limits ?? {};
 
     list.replaceChildren(...apiProviders.map(id => {
       const usage = byProvider.get(id);
+      const isDaily = (usage?.period ?? (id === "propline" ? "daily" : "monthly")) === "daily";
       const configured = Boolean(settings.keys?.[id]);
       const active = settings.provider === id;
       const spent = usage?.spent ?? 0;
       const defaultCap = id === "oddspapi" ? 250 : id === "propline" ? 1000 : 500;
       const limit = usage?.limit ?? limits[id] ?? defaultCap;
       const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : (spent > 0 ? 100 : 0);
-      const resetsOn = usage?.resets_on ?? defaultReset;
+      const resetsOn = usage?.resets_on ?? (isDaily ? defaultDailyReset : defaultReset);
 
       const card = element("li", null, "api-usage-card");
 
@@ -514,16 +516,19 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         box.append(element("dt", label), element("dd", value));
         stats.append(box);
       };
-      addStat("Monthly usage", spent + " / " + limit + " (" + pct + "%)");
+      addStat(isDaily ? "Daily usage" : "Monthly usage", spent + " / " + limit + " (" + pct + "%)");
       addStat(
         "Provider balance",
         !configured
           ? "Add key to track"
           : usage?.remaining != null
-            ? usage.remaining + " remaining"
+            ? usage.remaining + (isDaily ? " remaining today" : " remaining")
             : "Not checked yet"
       );
-      addStat("Quota refresh date", formatResetDate(resetsOn));
+      addStat(
+        "Quota refresh date",
+        isDaily ? "Daily 00:00 UTC (" + formatResetDate(resetsOn) + ")" : formatResetDate(resetsOn)
+      );
       addStat(
         "Last refreshed",
         usage?.last_refreshed_at ? dateTime(usage.last_refreshed_at) : "Never"

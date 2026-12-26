@@ -330,7 +330,7 @@ fn validate_settings(value: &Settings) -> Result<()> {
             .oddspapi_monthly_limit
             .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
         || value
-            .propline_monthly_limit
+            .propline_daily_limit
             .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
     {
         return Err(Error::bad("Imported monthly API limits are out of range."));

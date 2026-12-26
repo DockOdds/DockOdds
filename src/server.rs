@@ -4332,9 +4332,11 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         let usage = settings_body["api_usage"].as_array().unwrap();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0]["provider"], "propline");
+        assert_eq!(usage[0]["period"], "daily");
         assert_eq!(usage[0]["active"], true);
         assert_eq!(usage[0]["limit"], 1500);
         assert_eq!(usage[0]["spent"], 0);
+        assert_eq!(usage[0]["resets_on"], settings_body["daily_quota_resets_on"]);
 
         let propline_budget = odds::Budget::new(
             &server.store,
@@ -4342,7 +4344,7 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             &propline_key,
             1500,
         );
-        propline_budget.reconcile(Some(995), None).unwrap();
+        propline_budget.reconcile_daily(Some(995), Some(5)).unwrap();
         propline_budget.reserve(5).unwrap();
 
         let book_res = client
@@ -4428,7 +4430,8 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         let counted_usage = counted["api_usage"].as_array().unwrap();
         assert_eq!(counted_usage[0]["provider"], "propline");
-        assert_eq!(counted_usage[0]["spent"], 5);
+        assert_eq!(counted_usage[0]["period"], "daily");
+        assert_eq!(counted_usage[0]["spent"], 10);
         assert_eq!(counted_usage[0]["remaining"], 990);
         assert_eq!(counted_usage[0]["limit"], 1500);
         assert!(counted_usage[0]["last_refreshed_at"].is_string());

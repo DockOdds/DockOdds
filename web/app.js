@@ -216,15 +216,17 @@ function renderApiUsage(settings) {
   const primary = items.find(item => item.active) ?? items[0];
   const primaryStats = usageStats(primary, theme);
   const primaryName = providerName(primary.provider) ?? primary.provider;
+  const primaryWindow = primary.period === "daily" ? "today" : "this month";
   toggle.className = ["api-pct-btn", primaryStats.tone].filter(Boolean).join(" ");
   toggle.replaceChildren(element("span", null, "api-dot"), document.createTextNode(primaryStats.pct + "%"));
-  toggle.title = primaryName + ": " + primaryStats.used + " of " + primaryStats.limit + " used (" + primaryStats.pct + "%) · Click to show or hide API usage";
-  toggle.setAttribute("aria-label", primaryName + " usage: " + primaryStats.pct + "%. Toggle API usage pane.");
+  toggle.title = primaryName + ": " + primaryStats.used + " of " + primaryStats.limit + " used " + primaryWindow + " (" + primaryStats.pct + "%) · Click to show or hide API usage";
+  toggle.setAttribute("aria-label", primaryName + " " + (primary.period === "daily" ? "daily " : "") + "usage: " + primaryStats.pct + "%. Toggle API usage pane.");
   host.hidden = false;
 
   list.replaceChildren(...items.map(item => {
     const { used, limit, ratio, pct, tone } = usageStats(item, theme);
     const fullName = providerName(item.provider) ?? item.provider;
+    const isDaily = item.period === "daily";
     const classes = ["api-pane-item", item.active ? "api-pane-active" : "", tone].filter(Boolean);
     const card = element("div", null, classes.join(" "));
 
@@ -234,7 +236,10 @@ function renderApiUsage(settings) {
     title.append(element("span", fullName));
     if (item.active) title.append(badge("Default", "good"));
 
-    const subParts = [pct + "% used", used + "/" + limit];
+    const subParts = [
+      pct + (isDaily ? "% today" : "% used"),
+      used + "/" + limit + (isDaily ? "/day" : ""),
+    ];
     if (item.remaining != null) subParts.push(item.remaining + " left");
     const sub = element("div", subParts.join(" · "), "api-pane-sub");
     meta.append(title, sub);
@@ -242,12 +247,16 @@ function renderApiUsage(settings) {
 
     const parts = [
       fullName + (item.active ? " (default)" : ""),
-      used + " of " + limit + " used (" + pct + "%)",
+      used + " of " + limit + (isDaily ? " used today (" : " used (") + pct + "%)",
     ];
     if (item.remaining != null) parts.push("Provider balance: " + item.remaining + " remaining");
     if (item.checked_at) parts.push("Checked " + dateTime(item.checked_at));
     if (item.resets_on) {
-      parts.push("Quota refreshes " + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z")));
+      parts.push(
+        isDaily
+          ? "Daily quota resets 00:00 UTC (" + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z")) + ")"
+          : "Quota refreshes " + resetDateFmt.format(new Date(item.resets_on + "T00:00:00Z"))
+      );
     }
     card.title = parts.join(" · ");
     return card;

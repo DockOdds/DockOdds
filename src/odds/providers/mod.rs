@@ -24,7 +24,7 @@ use super::{
     Search,
     cache::{Feed, Snapshot},
 };
-pub use quota::Budget;
+pub use quota::{Budget, QuotaPeriod};
 
 /// Builds the shared outbound HTTP client with a 12-second timeout and redirects disabled.
 pub fn client() -> StartupResult<Client> {

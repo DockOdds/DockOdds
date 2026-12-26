@@ -103,7 +103,8 @@ pub async fn fetch(
             .await
             .map_err(unreachable)?;
         check_response(&response)?;
-        budget.reconcile(remaining_header(&response), None)?;
+        let (remaining, daily_used) = daily_quota_headers(&response);
+        budget.reconcile_daily(remaining, daily_used)?;
     }
 
     budget.reserve(1)?;
@@ -121,7 +122,8 @@ pub async fn fetch(
         .send()
         .await
         .map_err(unreachable)?;
-    budget.reconcile(remaining_header(&response), None)?;
+    let (remaining, daily_used) = daily_quota_headers(&response);
+    budget.reconcile_daily(remaining, daily_used)?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Snapshot {
             fetched_at: Utc::now(),
@@ -291,18 +293,19 @@ fn header_u32(response: &Response, name: &str) -> Option<u32> {
         .ok()
 }
 
-fn remaining_header(response: &Response) -> Option<u32> {
-    if let Some(remaining) = header_u32(response, "x-daily-remaining") {
-        return Some(remaining);
-    }
-    if let (Some(limit), Some(used)) = (
-        header_u32(response, "x-daily-limit"),
-        header_u32(response, "x-daily-used"),
-    ) {
-        return Some(limit.saturating_sub(used));
-    }
-    header_u32(response, "x-requests-remaining")
-        .or_else(|| header_u32(response, "ratelimit-remaining"))
+fn daily_quota_headers(response: &Response) -> (Option<u32>, Option<u32>) {
+    let limit = header_u32(response, "x-daily-limit");
+    let used = header_u32(response, "x-daily-used");
+    let remaining = header_u32(response, "x-daily-remaining")
+        .or_else(|| limit.zip(used).map(|(cap, spent)| cap.saturating_sub(spent)))
+        .or_else(|| header_u32(response, "x-requests-remaining"))
+        .or_else(|| header_u32(response, "ratelimit-remaining"));
+    let inferred_used = used.or_else(|| {
+        limit
+            .zip(remaining)
+            .map(|(cap, left)| cap.saturating_sub(left))
+    });
+    (remaining, inferred_used)
 }
 
 #[cfg(test)]

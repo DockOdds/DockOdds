@@ -112,6 +112,19 @@ impl Feed {
                     remote_lay,
                 })
             }
+            Source::SharpApi => {
+                let remote_back = sharpapi_book(book)?;
+                if remote_back == remote_lay {
+                    return None;
+                }
+                Some(Self {
+                    key: format!("sharpapi/{league}/{remote_back}/{lay}"),
+                    back: remote_back.clone(),
+                    lay,
+                    remote_back,
+                    remote_lay,
+                })
+            }
             _ => None,
         }
     }
@@ -164,6 +177,65 @@ fn papi_book(name: &str) -> Option<String> {
         | "ladbrokes" | "livescorebet" | "midnite" | "paddypower" | "skybet" | "unibet"
         | "virginbet" | "williamhill" => Some(name),
         "betmgm" => Some("betmgm.co.uk".into()),
+        _ => None,
+    }
+}
+
+/// Maps a workspace bookmaker onto its SharpAPI sportsbook ID, if supported.
+fn sharpapi_book(book: &Book) -> Option<String> {
+    let feed = book.feed.trim().to_ascii_lowercase();
+    let by_feed = match feed.as_str() {
+        "bet365" => Some("bet365"),
+        "ladbrokes" | "ladbrokes_uk" => Some("ladbrokes"),
+        "paddypower" | "paddy_power" => Some("paddy_power"),
+        "skybet" | "sky_bet" => Some("sky_bet"),
+        "coral" => Some("coral"),
+        "williamhill" | "william_hill" => Some("william_hill"),
+        "betway" => Some("betway"),
+        "unibet" | "unibet_uk" => Some("unibet"),
+        "betmgm" | "betmgm_uk" => Some("betmgm"),
+        "888sport" | "sport888" => Some("888sport"),
+        "betfred" | "betfred_uk" => Some("betfred"),
+        "betvictor" => Some("betvictor"),
+        "virginbet" | "virgin_bet" => Some("virgin_bet"),
+        "boylesports" => Some("boylesports"),
+        "pinnacle" => Some("pinnacle"),
+        "draftkings" => Some("draftkings"),
+        "fanduel" => Some("fanduel"),
+        "caesars" | "williamhill_us" => Some("caesars"),
+        "betrivers" => Some("betrivers"),
+        "fanatics" => Some("fanatics"),
+        "bovada" => Some("bovada"),
+        "betonline" | "betonlineag" => Some("betonline"),
+        "hardrock" | "hard_rock" | "hardrockbet" => Some("hard_rock"),
+        "ballybet" | "bally_bet" => Some("bally_bet"),
+        "parx" | "betparx" => Some("betparx"),
+        "espnbet" | "espn_bet" => Some("espn_bet"),
+        "fliff" => Some("fliff"),
+        "circa" => Some("circa"),
+        "superbet" => Some("superbet"),
+        "winamax" => Some("winamax"),
+        "betclic" => Some("betclic"),
+        "tipico" => Some("tipico"),
+        "bwin" => Some("bwin"),
+        _ => None,
+    };
+    if let Some(key) = by_feed {
+        return Some(key.into());
+    }
+    let name = identity(&book.name);
+    match name.as_str() {
+        "bet365" | "ladbrokes" | "coral" | "betway" | "unibet" | "betmgm" | "888sport"
+        | "betfred" | "betvictor" | "boylesports" | "pinnacle" | "draftkings" | "fanduel"
+        | "caesars" | "betrivers" | "fanatics" | "bovada" | "betonline" | "betparx" | "fliff"
+        | "circa" | "superbet" | "winamax" | "betclic" | "tipico" | "bwin" => Some(name),
+        "paddypower" => Some("paddy_power".into()),
+        "skybet" => Some("sky_bet".into()),
+        "williamhill" => Some("william_hill".into()),
+        "virginbet" => Some("virgin_bet".into()),
+        "hardrock" | "hardrockbet" => Some("hard_rock".into()),
+        "ballybet" => Some("bally_bet".into()),
+        "espnbet" => Some("espn_bet".into()),
         _ => None,
     }
 }
@@ -256,6 +328,13 @@ mod tests {
             "oddspapi/betmgm.co.uk/matchbook"
         );
         assert!(Feed::for_book(Source::Oddspapi, "soccer_efl_champ", &betmgm, Exchange::BetfairExUk).is_none());
+
+        let sharp_lad = Feed::for_book(Source::SharpApi, "soccer_epl", &ladbrokes, Exchange::Smarkets).unwrap();
+        assert_eq!(sharp_lad.key, "sharpapi/soccer_epl/ladbrokes/smarkets");
+        assert_eq!(sharp_lad.remote_lay, "smarkets_lay");
+        let sharp_bf = Feed::for_book(Source::SharpApi, "soccer_epl", &ladbrokes, Exchange::BetfairExUk).unwrap();
+        assert_eq!(sharp_bf.key, "sharpapi/soccer_epl/ladbrokes/betfair_ex_uk");
+        assert_eq!(sharp_bf.remote_lay, "betfair_lay");
     }
 
     #[test]

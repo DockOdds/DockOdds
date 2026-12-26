@@ -37,10 +37,10 @@ impl<'a> Budget<'a> {
     /// Creates a quota budget scoped to the SHA-256 hash of `key` and monthly `limit`.
     pub fn new(store: &'a Store, source: Source, key: &str, limit: u32) -> Self {
         let hash = format!("{:x}", Sha256::digest(key));
-        let id = if source == Source::Oddspapi {
-            format!("oddspapi/{hash}")
-        } else {
-            hash
+        let id = match source {
+            Source::Oddspapi => format!("oddspapi/{hash}"),
+            Source::SharpApi => format!("sharpapi/{hash}"),
+            Source::TheOddsApi | Source::Manual => hash,
         };
         Self {
             store,

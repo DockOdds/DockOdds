@@ -1,6 +1,6 @@
 import { $, api, badge, button, copyText, dateTime, element, notice, number, providerName, run, submit } from "./ui.js";
 
-const apiProviders = ["the_odds_api", "oddspapi"];
+const apiProviders = ["the_odds_api", "oddspapi", "sharpapi"];
 const resetDateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const themePresets = {
   forest: {
@@ -195,6 +195,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         max_matches: Math.trunc(number("max-matches") ?? 40),
         odds_monthly_limit: prev.odds_monthly_limit ?? null,
         oddspapi_monthly_limit: prev.oddspapi_monthly_limit ?? null,
+        sharpapi_monthly_limit: prev.sharpapi_monthly_limit ?? null,
         qualifying_min_odds: number("qualifying-min-odds"),
         qualifying_max_odds: number("qualifying-max-odds"),
         freebet_min_odds: number("freebet-min-odds"),
@@ -215,6 +216,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     await api("/api/settings/api-limits", "PUT", {
       the_odds_api: Math.trunc(number("limit-odds-api") ?? 500),
       oddspapi: Math.trunc(number("limit-oddspapi") ?? 250),
+      sharpapi: Math.trunc(number("limit-sharpapi") ?? 1000),
     });
     await reload({ resetMatcher: false });
     notice("api-limits-status", "Monthly API caps saved.", "success");
@@ -480,7 +482,8 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       const configured = Boolean(settings.keys?.[id]);
       const active = settings.provider === id;
       const spent = usage?.spent ?? 0;
-      const limit = usage?.limit ?? limits[id] ?? (id === "oddspapi" ? 250 : 500);
+      const defaultCap = id === "oddspapi" ? 250 : id === "sharpapi" ? 1000 : 500;
+      const limit = usage?.limit ?? limits[id] ?? defaultCap;
       const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : (spent > 0 ? 100 : 0);
       const resetsOn = usage?.resets_on ?? defaultReset;
 
@@ -689,6 +692,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;
+      $("limit-sharpapi").value = api_limits?.sharpapi ?? 1000;
       showTab(activeTab);
       showKey();
       showExternalApi(data.settings.external_api);

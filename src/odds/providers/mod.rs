@@ -8,6 +8,7 @@
 mod odds_api;
 mod papi;
 mod quota;
+mod sharpapi;
 
 use std::time::Duration;
 
@@ -38,6 +39,7 @@ pub fn estimate(source: Source) -> Result<(u32, &'static str)> {
     match source {
         Source::TheOddsApi => Ok((1, "credit")),
         Source::Oddspapi => Ok((2, "odds requests")),
+        Source::SharpApi => Ok((1, "request")),
         Source::Manual => Err(Error::bad("Manual entry uses no odds provider.")),
     }
 }
@@ -65,6 +67,18 @@ pub async fn fetch(
             .await
         }
         Source::Oddspapi => papi::fetch(client, feed, key, budget).await,
+        Source::SharpApi => {
+            sharpapi::fetch(
+                client,
+                league,
+                feed,
+                search.next_3_days,
+                search.hours,
+                key,
+                budget,
+            )
+            .await
+        }
         Source::Manual => Err(Error::bad("Manual entry uses no odds provider.")),
     }
 }

@@ -15,7 +15,12 @@ use crate::{
     secrets::{Secrets, hash_password, valid_provider_key},
 };
 
-const NAMES: &[&str] = &["app-password", "odds-api-key", "oddspapi-api-key"];
+const NAMES: &[&str] = &[
+    "app-password",
+    "odds-api-key",
+    "oddspapi-api-key",
+    "sharpapi-api-key",
+];
 
 /// Dispatches `dockodds secret <subcommand>` operations against `data`.
 ///

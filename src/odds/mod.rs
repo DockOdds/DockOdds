@@ -337,6 +337,13 @@ fn apply_placement(mut required: Filters, preferred: Filters) -> Filters {
 }
 
 #[derive(Serialize)]
+pub struct AvailableProvider {
+    id: Source,
+    name: &'static str,
+    active: bool,
+}
+
+#[derive(Serialize)]
 pub struct Board {
     provider: Source,
     exchange_linked: bool,
@@ -344,6 +351,7 @@ pub struct Board {
     feed_linked: bool,
     mapped_from: Option<String>,
     provider_configured: bool,
+    available_providers: Vec<AvailableProvider>,
     deadline_passed: bool,
     sport: String,
     next_3_days: bool,
@@ -469,6 +477,16 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
     } else {
         Vec::new()
     };
+    let mut available_providers = Vec::with_capacity(Source::API_PROVIDERS.len());
+    for &candidate in Source::API_PROVIDERS {
+        if settings::provider_key(app, candidate)?.is_some() {
+            available_providers.push(AvailableProvider {
+                id: candidate,
+                name: candidate.name(),
+                active: candidate == search.source,
+            });
+        }
+    }
     Ok(Board {
         provider: search.source,
         exchange_linked: search.resolved_exchange.is_some(),
@@ -476,6 +494,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         feed_linked: !search.targets.is_empty(),
         mapped_from,
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
+        available_providers,
         deadline_passed,
         sport: search.sport.clone(),
         next_3_days: search.next_3_days,

@@ -99,6 +99,7 @@
             <select id="setup-provider">
               <option value="the_odds_api" selected>The Odds API (500/mo free)</option>
               <option value="oddspapi">OddsPapi (Premier League)</option>
+              <option value="propline">PropLine (UK books + exchanges)</option>
               <option value="manual">Manual entry (no API key)</option>
             </select>
           </label>
@@ -1192,6 +1193,7 @@
                   <select id="provider">
                     <option value="the_odds_api">The Odds API</option>
                     <option value="oddspapi">OddsPapi (Premier League)</option>
+                    <option value="propline">PropLine</option>
                     <option value="manual">Manual entry</option>
                   </select>
                 </label>
@@ -1286,7 +1288,7 @@
                   <span id="key-badge"></span>
                 </div>
                 <form id="key-form" method="post">
-                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option></select></label>
+                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option><option value="propline">PropLine</option></select></label>
                   <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
                   <div class="actions">
                     <button type="submit" class="primary">Save key</button>
@@ -1301,6 +1303,7 @@
                   <div class="fields">
                     <label>The Odds API cap <input id="limit-odds-api" type="number" min="0" max="1000000" step="1" required></label>
                     <label>OddsPapi cap <input id="limit-oddspapi" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>PropLine cap <input id="limit-propline" type="number" min="0" max="1000000" step="1" required></label>
                   </div>
                   <small>Hard monthly safety limits enforced before any paid refresh (defaults come from environment variables).</small>
                   <div class="actions">

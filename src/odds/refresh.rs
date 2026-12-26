@@ -38,6 +38,7 @@ pub struct Refresh {
     pub guard: tokio::sync::Mutex<()>,
     odds_limit: u32,
     papi_limit: u32,
+    propline_limit: u32,
 }
 
 #[derive(Serialize)]
@@ -67,8 +68,11 @@ fn latest_fetch(db: &rusqlite::Connection, source: Source) -> Result<Option<Date
         Source::Oddspapi => {
             "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id LIKE 'oddspapi/%'"
         }
+        Source::PropLine => {
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id LIKE 'propline/%'"
+        }
         Source::TheOddsApi => {
-            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id NOT LIKE 'oddspapi/%'"
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id NOT LIKE 'oddspapi/%' AND id NOT LIKE 'propline/%'"
         }
         Source::Manual => return Ok(None),
     };
@@ -87,6 +91,7 @@ impl Refresh {
             guard: tokio::sync::Mutex::new(()),
             odds_limit: limit("ODDS_MONTHLY_LIMIT", 500)?,
             papi_limit: limit("ODDSPAPI_MONTHLY_LIMIT", 250)?,
+            propline_limit: limit("PROPLINE_MONTHLY_LIMIT", 1000)?,
         })
     }
 
@@ -106,6 +111,7 @@ impl Refresh {
         let override_limit = match source {
             Source::TheOddsApi => saved.odds_monthly_limit,
             Source::Oddspapi => saved.oddspapi_monthly_limit,
+            Source::PropLine => saved.propline_monthly_limit,
             Source::Manual => None,
         };
         Ok(override_limit.unwrap_or_else(|| self.limit_for(source)))
@@ -113,10 +119,10 @@ impl Refresh {
 
     /// Returns the environment-configured fallback monthly request/credit cap for `source`.
     pub fn limit_for(&self, source: Source) -> u32 {
-        if source == Source::Oddspapi {
-            self.papi_limit
-        } else {
-            self.odds_limit
+        match source {
+            Source::Oddspapi => self.papi_limit,
+            Source::PropLine => self.propline_limit,
+            Source::TheOddsApi | Source::Manual => self.odds_limit,
         }
     }
 
@@ -133,7 +139,7 @@ impl Refresh {
     ) -> Result<Vec<ApiUsage>> {
         let resets_on = next_quota_reset();
         let mut items = Vec::new();
-        for source in [Source::TheOddsApi, Source::Oddspapi] {
+        for source in [Source::TheOddsApi, Source::Oddspapi, Source::PropLine] {
             let Some(key) = settings::provider_key(app, source)? else {
                 continue;
             };

@@ -4266,4 +4266,138 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(tasks_after_linked.as_array().unwrap().len(), 0);
     }
+
+    #[tokio::test]
+    async fn propline_key_limits_and_saved_snapshot_matching() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let propline_key = format!("plkey-{}", store::id());
+        let save_key = client
+            .put(format!("{}/api/settings/keys/propline", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "key": propline_key }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_key.status(), StatusCode::NO_CONTENT);
+
+        let save_limits = client
+            .put(format!("{}/api/settings/api-limits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "the_odds_api": 500, "oddspapi": 250, "propline": 1500 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_limits.status(), StatusCode::NO_CONTENT);
+
+        let current: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let save_settings = client
+            .put(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "provider": "propline",
+                "value": current["value"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_settings.status(), StatusCode::NO_CONTENT);
+
+        let settings_body: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(settings_body["provider"], "propline");
+        assert_eq!(settings_body["keys"]["propline"], true);
+        assert_eq!(settings_body["api_limits"]["propline"], 1500);
+
+        let book_res = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Ladbrokes", "feed": "ladbrokes", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        let now = Utc::now();
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "odds",
+            "propline/soccer_epl/ladbrokes/smarkets",
+            &json!({
+                "fetched_at": now,
+                "events": [{
+                    "id": "pl-evt-1",
+                    "home_team": "Arsenal",
+                    "away_team": "Chelsea",
+                    "commence_time": now + Duration::hours(6),
+                    "bookmakers": [
+                        {
+                            "key": "ladbrokes",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h",
+                                "last_update": now,
+                                "outcomes": [
+                                    { "name": "Arsenal", "price": 2.10, "last_update": now, "bet_limit": null }
+                                ]
+                            }]
+                        },
+                        {
+                            "key": "smarkets",
+                            "last_update": now,
+                            "markets": [{
+                                "key": "h2h_lay",
+                                "last_update": now,
+                                "outcomes": [
+                                    { "name": "Arsenal", "price": 2.12, "last_update": now, "bet_limit": 250.0 }
+                                ]
+                            }]
+                        }
+                    ]
+                }]
+            }),
+        )
+        .unwrap();
+
+        let board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "ladbrokes", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(board["provider"], "propline");
+        let rows = board["matches"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["selection"], "Arsenal");
+        assert_eq!(rows[0]["status"], "ready");
+        assert_eq!(rows[0]["available"], 250.0);
+    }
 }

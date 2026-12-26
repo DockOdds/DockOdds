@@ -99,6 +99,7 @@
             <select id="setup-provider">
               <option value="the_odds_api" selected>The Odds API (500/mo free)</option>
               <option value="oddspapi">OddsPapi (Premier League)</option>
+              <option value="propline">PropLine (1,000/day free)</option>
               <option value="manual">Manual entry (no API key)</option>
             </select>
           </label>
@@ -1192,6 +1193,7 @@
                   <select id="provider">
                     <option value="the_odds_api">The Odds API</option>
                     <option value="oddspapi">OddsPapi (Premier League)</option>
+                    <option value="propline">PropLine</option>
                     <option value="manual">Manual entry</option>
                   </select>
                 </label>
@@ -1286,7 +1288,7 @@
                   <span id="key-badge"></span>
                 </div>
                 <form id="key-form" method="post">
-                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option></select></label>
+                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option><option value="propline">PropLine</option></select></label>
                   <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
                   <div class="actions">
                     <button type="submit" class="primary">Save key</button>
@@ -1296,13 +1298,14 @@
                 <p class="notice" id="key-status" role="status"></p>
               </section>
               <section class="panel">
-                <h2>Monthly API caps</h2>
+                <h2>API usage caps</h2>
                 <form id="api-limits-form" method="post">
                   <div class="fields">
-                    <label>The Odds API cap <input id="limit-odds-api" type="number" min="0" max="1000000" step="1" required></label>
-                    <label>OddsPapi cap <input id="limit-oddspapi" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>The Odds API monthly cap <input id="limit-odds-api" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>OddsPapi monthly cap <input id="limit-oddspapi" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>PropLine daily cap <input id="limit-propline" type="number" min="0" max="1000000" step="1" required></label>
                   </div>
-                  <small>Hard monthly safety limits enforced before any paid refresh (defaults come from environment variables).</small>
+                  <small>Hard safety limits enforced before any paid refresh (monthly for The Odds API &amp; OddsPapi; daily UTC for PropLine).</small>
                   <div class="actions">
                     <button type="submit" class="primary">Save caps</button>
                   </div>
@@ -1313,7 +1316,7 @@
             <div class="stack">
               <section class="panel">
                 <h2>API usage &amp; refresh dates</h2>
-                <p class="muted small">Monthly app limits reset on the 1st of each month (UTC). Balances update automatically on each confirmed fetch.</p>
+                <p class="muted small">Monthly limits reset on the 1st of each month (UTC); PropLine daily limits reset at 00:00 UTC. Balances update automatically on each confirmed fetch.</p>
                 <ul class="rows api-usage-list" id="settings-api-usage"></ul>
               </section>
               <section class="panel">

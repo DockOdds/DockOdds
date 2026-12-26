@@ -1,0 +1,422 @@
+//! ============================================================================
+//! Module:      crate::odds::providers::propline
+//! Purpose:     PropLine v1 client with daily quota reconciliation and lay depth.
+//! Details:     Authenticates via `X-API-Key`, verifies quota via `/v1/sports`,
+//!              requests `h2h` with `includeDepth=true` and `includeLinks=true`,
+//!              converts American back and exchange `lay_price` quotes into
+//!              decimal odds, and preserves exchange `lay_liquidity` depth.
+//! ============================================================================
+
+use chrono::{DateTime, Duration, Utc};
+use reqwest::{Client, Response};
+use serde::Deserialize;
+
+use crate::{
+    odds::cache::{Event, Feed, Firm, Market, Outcome, Snapshot},
+    server::Result,
+};
+
+use super::{Budget, check_response, unreachable};
+
+const ORIGIN: &str = "https://api.prop-line.com/v1";
+
+#[derive(Deserialize)]
+struct PropLineEvent {
+    id: String,
+    #[serde(default)]
+    home_team: String,
+    #[serde(default)]
+    away_team: String,
+    commence_time: Option<DateTime<Utc>>,
+    #[serde(default)]
+    bookmakers: Vec<PropLineFirm>,
+}
+
+#[derive(Deserialize)]
+struct PropLineFirm {
+    key: String,
+    last_update: Option<DateTime<Utc>>,
+    link: Option<String>,
+    #[serde(default)]
+    markets: Vec<PropLineMarket>,
+}
+
+#[derive(Deserialize)]
+struct PropLineMarket {
+    key: String,
+    last_update: Option<DateTime<Utc>>,
+    suspended_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    outcomes: Vec<PropLineOutcome>,
+}
+
+#[derive(Deserialize)]
+struct PropLineOutcome {
+    name: String,
+    price: Option<i32>,
+    price_decimal: Option<f64>,
+    lay_price: Option<i32>,
+    lay_liquidity: Option<f64>,
+    book_updated_at: Option<DateTime<Utc>>,
+    side: Option<String>,
+}
+
+/// Converts integer American odds (`>= +100` or `<= -100`) to bounded decimal odds.
+pub(crate) fn american_to_decimal(american: i32) -> Option<f64> {
+    let raw = if american >= 100 {
+        1.0 + f64::from(american) / 100.0
+    } else if american <= -100 {
+        1.0 + 100.0 / f64::from(american).abs()
+    } else {
+        return None;
+    };
+    let rounded = (raw * 10_000.0).round() / 10_000.0;
+    (rounded.is_finite() && 1.0 < rounded && rounded <= 10_000.0).then_some(rounded)
+}
+
+/// Maps DockOdds league keys to canonical PropLine sport keys where known.
+pub(crate) fn remote_league_key(league: &str) -> &str {
+    match league {
+        "soccer_uefa_champs_league" => "soccer_uefa_champions_league",
+        "soccer_spain_la_liga" => "soccer_la_liga",
+        other => other,
+    }
+}
+
+/// Fetches fresh back and exchange lay odds (with liquidity depth) from PropLine v1.
+pub async fn fetch(
+    client: &Client,
+    league: &str,
+    feed: &Feed,
+    key: &str,
+    budget: &Budget<'_>,
+) -> Result<Snapshot> {
+    if budget
+        .read()?
+        .checked_at
+        .is_none_or(|at| at <= Utc::now() - Duration::hours(6))
+    {
+        let response = client
+            .get(format!("{ORIGIN}/sports"))
+            .header("X-API-Key", key)
+            .send()
+            .await
+            .map_err(unreachable)?;
+        check_response(&response)?;
+        let (remaining, daily_used) = daily_quota_headers(&response);
+        budget.reconcile_daily(remaining, daily_used)?;
+    }
+
+    budget.reserve(1)?;
+    let remote_league = remote_league_key(league);
+    let venues = format!("{},{}", feed.remote_back, feed.remote_lay);
+    let response = client
+        .get(format!("{ORIGIN}/sports/{remote_league}/odds"))
+        .header("X-API-Key", key)
+        .query(&[
+            ("bookmakers", venues.as_str()),
+            ("markets", "h2h"),
+            ("includeDepth", "true"),
+            ("includeLinks", "true"),
+        ])
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let (remaining, daily_used) = daily_quota_headers(&response);
+    budget.reconcile_daily(remaining, daily_used)?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Snapshot {
+            fetched_at: Utc::now(),
+            events: Vec::new(),
+        });
+    }
+    check_response(&response)?;
+
+    let raw_events: Vec<PropLineEvent> = response.json().await.map_err(unreachable)?;
+    let events = normalize_events(raw_events, feed);
+    Ok(Snapshot {
+        fetched_at: Utc::now(),
+        events,
+    })
+}
+
+/// Normalizes PropLine events into DockOdds snapshots with decimal `h2h` and `h2h_lay` markets.
+fn normalize_events(raw_events: Vec<PropLineEvent>, feed: &Feed) -> Vec<Event> {
+    let mut events = Vec::with_capacity(raw_events.len());
+    for raw in raw_events {
+        let home_team = raw.home_team.trim().to_owned();
+        let away_team = raw.away_team.trim().to_owned();
+        let Some(commence_time) = raw.commence_time else {
+            continue;
+        };
+        if raw.id.is_empty() || home_team.is_empty() || away_team.is_empty() {
+            continue;
+        }
+
+        let mut bookmakers = Vec::with_capacity(2);
+        for firm in raw.bookmakers {
+            if firm.key == feed.remote_back
+                && let Some(back) =
+                    build_back_firm(&firm, &feed.back, &home_team, &away_team)
+            {
+                bookmakers.push(back);
+            }
+            if firm.key == feed.remote_lay
+                && let Some(lay) = build_lay_firm(&firm, feed.lay, &home_team, &away_team)
+            {
+                bookmakers.push(lay);
+            }
+        }
+        if !bookmakers.is_empty() {
+            events.push(Event {
+                id: raw.id,
+                home_team,
+                away_team,
+                commence_time,
+                bookmakers,
+            });
+        }
+    }
+    events
+}
+
+fn outcome_name(outcome: &PropLineOutcome, home_team: &str, away_team: &str) -> String {
+    match outcome.side.as_deref() {
+        Some("home") => home_team.to_owned(),
+        Some("away") => away_team.to_owned(),
+        Some("draw") => "Draw".to_owned(),
+        _ => outcome.name.trim().to_owned(),
+    }
+}
+
+fn build_back_firm(
+    firm: &PropLineFirm,
+    mapped_key: &str,
+    home_team: &str,
+    away_team: &str,
+) -> Option<Firm> {
+    let h2h = firm
+        .markets
+        .iter()
+        .find(|market| market.key == "h2h" && market.suspended_at.is_none())?;
+    let mut outcomes = Vec::with_capacity(h2h.outcomes.len());
+    for item in &h2h.outcomes {
+        let price = item
+            .price_decimal
+            .filter(|v| v.is_finite() && *v > 1.0 && *v <= 10_000.0)
+            .or_else(|| item.price.and_then(american_to_decimal));
+        let Some(price) = price else {
+            continue;
+        };
+        let name = outcome_name(item, home_team, away_team);
+        if name.is_empty() {
+            continue;
+        }
+        outcomes.push(Outcome {
+            name,
+            price,
+            last_update: item.book_updated_at.or(h2h.last_update).or(firm.last_update),
+            bet_limit: None,
+            link: None,
+        });
+    }
+    if outcomes.is_empty() {
+        return None;
+    }
+    Some(Firm {
+        key: mapped_key.to_owned(),
+        last_update: firm.last_update.or(h2h.last_update),
+        markets: vec![Market {
+            key: "h2h".to_owned(),
+            last_update: h2h.last_update.or(firm.last_update),
+            outcomes,
+            link: None,
+        }],
+        link: firm.link.clone(),
+    })
+}
+
+fn build_lay_firm(
+    firm: &PropLineFirm,
+    lay_key: &str,
+    home_team: &str,
+    away_team: &str,
+) -> Option<Firm> {
+    let h2h = firm
+        .markets
+        .iter()
+        .find(|market| market.key == "h2h" && market.suspended_at.is_none())?;
+    let mut outcomes = Vec::with_capacity(h2h.outcomes.len());
+    for item in &h2h.outcomes {
+        let Some(price) = item.lay_price.and_then(american_to_decimal) else {
+            continue;
+        };
+        let name = outcome_name(item, home_team, away_team);
+        if name.is_empty() {
+            continue;
+        }
+        let bet_limit = item
+            .lay_liquidity
+            .filter(|size| size.is_finite() && *size >= 0.0);
+        outcomes.push(Outcome {
+            name,
+            price,
+            last_update: item.book_updated_at.or(h2h.last_update).or(firm.last_update),
+            bet_limit,
+            link: None,
+        });
+    }
+    if outcomes.is_empty() {
+        return None;
+    }
+    Some(Firm {
+        key: lay_key.to_owned(),
+        last_update: firm.last_update.or(h2h.last_update),
+        markets: vec![Market {
+            key: "h2h_lay".to_owned(),
+            last_update: h2h.last_update.or(firm.last_update),
+            outcomes,
+            link: None,
+        }],
+        link: firm.link.clone(),
+    })
+}
+
+fn header_u32(response: &Response, name: &str) -> Option<u32> {
+    response
+        .headers()
+        .get(name)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn daily_quota_headers(response: &Response) -> (Option<u32>, Option<u32>) {
+    let limit = header_u32(response, "x-daily-limit");
+    let used = header_u32(response, "x-daily-used");
+    let remaining = header_u32(response, "x-daily-remaining")
+        .or_else(|| limit.zip(used).map(|(cap, spent)| cap.saturating_sub(spent)))
+        .or_else(|| header_u32(response, "x-requests-remaining"))
+        .or_else(|| header_u32(response, "ratelimit-remaining"));
+    let inferred_used = used.or_else(|| {
+        limit
+            .zip(remaining)
+            .map(|(cap, left)| cap.saturating_sub(left))
+    });
+    (remaining, inferred_used)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn converts_american_odds_to_decimal_safely() {
+        assert_eq!(american_to_decimal(100), Some(2.0));
+        assert_eq!(american_to_decimal(150), Some(2.5));
+        assert_eq!(american_to_decimal(-100), Some(2.0));
+        assert_eq!(american_to_decimal(-200), Some(1.5));
+        assert_eq!(american_to_decimal(0), None);
+        assert_eq!(american_to_decimal(99), None);
+        assert_eq!(american_to_decimal(-99), None);
+    }
+
+    #[test]
+    fn normalizes_back_and_exchange_lay_depth_with_side_alignment() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 26, 21, 0, 0).unwrap();
+        let feed = Feed {
+            key: "propline/soccer_epl/bet365/smarkets".into(),
+            back: "bet365".into(),
+            lay: "smarkets".into(),
+            remote_back: "bet365".into(),
+            remote_lay: "smarkets".into(),
+        };
+        let raw = vec![PropLineEvent {
+            id: "pl-evt-1".into(),
+            home_team: "Arsenal".into(),
+            away_team: "Chelsea".into(),
+            commence_time: Some(now + Duration::hours(5)),
+            bookmakers: vec![
+                PropLineFirm {
+                    key: "bet365".into(),
+                    last_update: Some(now),
+                    link: Some("https://www.bet365.com/event/1".into()),
+                    markets: vec![PropLineMarket {
+                        key: "h2h".into(),
+                        last_update: Some(now),
+                        suspended_at: None,
+                        outcomes: vec![
+                            PropLineOutcome {
+                                name: "Arsenal FC".into(),
+                                price: Some(110),
+                                price_decimal: None,
+                                lay_price: None,
+                                lay_liquidity: None,
+                                book_updated_at: Some(now),
+                                side: Some("home".into()),
+                            },
+                            PropLineOutcome {
+                                name: "Draw".into(),
+                                price: Some(250),
+                                price_decimal: None,
+                                lay_price: None,
+                                lay_liquidity: None,
+                                book_updated_at: Some(now),
+                                side: Some("draw".into()),
+                            },
+                        ],
+                    }],
+                },
+                PropLineFirm {
+                    key: "smarkets".into(),
+                    last_update: Some(now),
+                    link: Some("https://smarkets.com/event/123".into()),
+                    markets: vec![PropLineMarket {
+                        key: "h2h".into(),
+                        last_update: Some(now),
+                        suspended_at: None,
+                        outcomes: vec![
+                            PropLineOutcome {
+                                name: "Arsenal".into(),
+                                price: Some(108),
+                                price_decimal: None,
+                                lay_price: Some(112),
+                                lay_liquidity: Some(245.5),
+                                book_updated_at: Some(now),
+                                side: Some("home".into()),
+                            },
+                            PropLineOutcome {
+                                name: "Draw".into(),
+                                price: Some(245),
+                                price_decimal: None,
+                                lay_price: Some(260),
+                                lay_liquidity: Some(120.0),
+                                book_updated_at: Some(now),
+                                side: Some("draw".into()),
+                            },
+                        ],
+                    }],
+                },
+            ],
+        }];
+
+        let normalized = normalize_events(raw, &feed);
+        assert_eq!(normalized.len(), 1);
+        let event = &normalized[0];
+        assert_eq!(event.bookmakers.len(), 2);
+
+        let back = event.bookmakers.iter().find(|f| f.key == "bet365").unwrap();
+        assert_eq!(back.markets[0].key, "h2h");
+        assert_eq!(back.markets[0].outcomes[0].name, "Arsenal");
+        assert_eq!(back.markets[0].outcomes[0].price, 2.1);
+
+        let lay = event.bookmakers.iter().find(|f| f.key == "smarkets").unwrap();
+        assert_eq!(lay.markets[0].key, "h2h_lay");
+        assert_eq!(lay.markets[0].outcomes[0].name, "Arsenal");
+        assert_eq!(lay.markets[0].outcomes[0].price, 2.12);
+        assert_eq!(lay.markets[0].outcomes[0].bet_limit, Some(245.5));
+    }
+}

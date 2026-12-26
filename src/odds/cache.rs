@@ -112,6 +112,19 @@ impl Feed {
                     remote_lay,
                 })
             }
+            Source::PropLine => {
+                let remote_back = propline_book(book)?;
+                if remote_back == remote_lay {
+                    return None;
+                }
+                Some(Self {
+                    key: format!("propline/{league}/{remote_back}/{lay}"),
+                    back: remote_back.clone(),
+                    lay,
+                    remote_back,
+                    remote_lay,
+                })
+            }
             _ => None,
         }
     }
@@ -164,6 +177,71 @@ fn papi_book(name: &str) -> Option<String> {
         | "ladbrokes" | "livescorebet" | "midnite" | "paddypower" | "skybet" | "unibet"
         | "virginbet" | "williamhill" => Some(name),
         "betmgm" => Some("betmgm.co.uk".into()),
+        _ => None,
+    }
+}
+
+/// Maps a workspace bookmaker onto its PropLine bookmaker key, if supported.
+fn propline_book(book: &Book) -> Option<String> {
+    let feed = book.feed.trim().to_ascii_lowercase();
+    let by_feed = match feed.as_str() {
+        "bet365" => Some("bet365"),
+        "coral" => Some("coral"),
+        "ladbrokes" | "ladbrokes_uk" => Some("ladbrokes"),
+        "paddypower" => Some("paddypower"),
+        "skybet" => Some("skybet"),
+        "888sport" | "sport888" => Some("sport888"),
+        "unibet" | "unibet_uk" => Some("unibet"),
+        "betvictor" => Some("betvictor"),
+        "betway" => Some("betway"),
+        "betmgm" | "betmgm_uk" => Some("betmgm"),
+        "livescorebet" => Some("livescorebet"),
+        "pinnacle" => Some("pinnacle"),
+        "novibet" => Some("novibet"),
+        "starsports" => Some("starsports"),
+        "tonybet" => Some("tonybet"),
+        "dafabet" => Some("dafabet"),
+        "marathon" | "marathonbet" => Some("marathon"),
+        "winamax" => Some("winamax"),
+        "pmu" => Some("pmu"),
+        "draftkings" => Some("draftkings"),
+        "fanduel" => Some("fanduel"),
+        "caesars" | "williamhill_us" => Some("caesars"),
+        "betrivers" => Some("betrivers"),
+        "fanatics" => Some("fanatics"),
+        "bovada" => Some("bovada"),
+        "betonline" | "betonlineag" => Some("betonlineag"),
+        "hardrock" | "hardrockbet" => Some("hardrock"),
+        "ballybet" => Some("ballybet"),
+        "parx" | "betparx" => Some("betparx"),
+        "thescorebet" | "thescore_bet" | "espnbet" => Some("thescorebet"),
+        "fliff" => Some("fliff"),
+        "lowvig" => Some("lowvig"),
+        "betus" => Some("betus"),
+        "circa" => Some("circa"),
+        "bet99" => Some("bet99"),
+        "tab_au" => Some("tab_au"),
+        "pointsbet_au" => Some("pointsbet_au"),
+        "tipico" => Some("tipico"),
+        "interwetten" => Some("interwetten"),
+        "betclic" => Some("betclic"),
+        "codere" => Some("codere"),
+        _ => None,
+    };
+    if let Some(key) = by_feed {
+        return Some(key.into());
+    }
+    let name = identity(&book.name);
+    match name.as_str() {
+        "bet365" | "coral" | "ladbrokes" | "paddypower" | "skybet" | "unibet" | "betvictor"
+        | "betway" | "betmgm" | "livescorebet" | "pinnacle" | "novibet" | "starsports"
+        | "tonybet" | "dafabet" | "winamax" | "pmu" | "draftkings" | "fanduel" | "caesars"
+        | "betrivers" | "fanatics" | "bovada" | "hardrock" | "ballybet" | "betparx"
+        | "thescorebet" | "fliff" | "lowvig" | "betus" | "circa" | "bet99" | "tipico"
+        | "interwetten" | "betclic" | "codere" => Some(name),
+        "888sport" | "sport888" => Some("sport888".into()),
+        "marathonbet" | "marathon" => Some("marathon".into()),
+        "betonline" | "betonlineag" => Some("betonlineag".into()),
         _ => None,
     }
 }
@@ -256,6 +334,13 @@ mod tests {
             "oddspapi/betmgm.co.uk/matchbook"
         );
         assert!(Feed::for_book(Source::Oddspapi, "soccer_efl_champ", &betmgm, Exchange::BetfairExUk).is_none());
+
+        let propline_lad = Feed::for_book(Source::PropLine, "soccer_epl", &ladbrokes, Exchange::Smarkets).unwrap();
+        assert_eq!(propline_lad.key, "propline/soccer_epl/ladbrokes/smarkets");
+        assert_eq!(propline_lad.remote_lay, "smarkets");
+        let propline_bf = Feed::for_book(Source::PropLine, "soccer_epl", &ladbrokes, Exchange::BetfairExUk).unwrap();
+        assert_eq!(propline_bf.key, "propline/soccer_epl/ladbrokes/betfair_ex_uk");
+        assert_eq!(propline_bf.remote_lay, "betfair_ex");
     }
 
     #[test]

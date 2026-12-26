@@ -28,6 +28,8 @@ pub enum Source {
     #[default]
     TheOddsApi,
     Oddspapi,
+    #[serde(rename = "propline")]
+    PropLine,
     Manual,
 }
 
@@ -36,6 +38,7 @@ impl Source {
         match self {
             Self::TheOddsApi => Some("odds-api-key"),
             Self::Oddspapi => Some("oddspapi-api-key"),
+            Self::PropLine => Some("propline-api-key"),
             Self::Manual => None,
         }
     }
@@ -86,6 +89,9 @@ impl Exchange {
             (Source::Oddspapi, Self::BetfairExUk) => Some("betfair-ex"),
             (Source::Oddspapi, Self::Matchbook) => Some("matchbook"),
             (Source::Oddspapi, Self::Smarkets) => None,
+            (Source::PropLine, Self::Smarkets) => Some("smarkets"),
+            (Source::PropLine, Self::BetfairExUk) => Some("betfair_ex"),
+            (Source::PropLine, Self::Matchbook) => Some("matchbook"),
             (Source::Manual, _) => None,
         }
     }
@@ -169,6 +175,8 @@ pub struct Settings {
     pub odds_monthly_limit: Option<u32>,
     #[serde(default)]
     pub oddspapi_monthly_limit: Option<u32>,
+    #[serde(default, alias = "propline_monthly_limit")]
+    pub propline_daily_limit: Option<u32>,
     #[serde(default)]
     pub qualifying_min_odds: Option<f64>,
     #[serde(default)]
@@ -229,6 +237,7 @@ impl Default for Settings {
             max_matches: DEFAULT_MAX_MATCHES,
             odds_monthly_limit: None,
             oddspapi_monthly_limit: None,
+            propline_daily_limit: None,
             qualifying_min_odds: None,
             qualifying_max_odds: None,
             freebet_min_odds: None,
@@ -381,10 +390,13 @@ pub fn source(app: &App, db: &Connection) -> Result<Source> {
     if let Some(preferences) = store::get::<Preferences>(db, "settings", "football")? {
         return Ok(preferences.provider);
     }
-    if provider_key(app, Source::TheOddsApi)?.is_none()
-        && provider_key(app, Source::Oddspapi)?.is_some()
-    {
-        return Ok(Source::Oddspapi);
+    if provider_key(app, Source::TheOddsApi)?.is_none() {
+        if provider_key(app, Source::Oddspapi)?.is_some() {
+            return Ok(Source::Oddspapi);
+        }
+        if provider_key(app, Source::PropLine)?.is_some() {
+            return Ok(Source::PropLine);
+        }
     }
     Ok(Source::TheOddsApi)
 }
@@ -427,11 +439,14 @@ pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
         "keys": {
             "the_odds_api": provider_key(&app, Source::TheOddsApi)?.is_some(),
             "oddspapi": provider_key(&app, Source::Oddspapi)?.is_some(),
+            "propline": provider_key(&app, Source::PropLine)?.is_some(),
         },
         "quota_resets_on": crate::odds::refresh::next_quota_reset(),
+        "daily_quota_resets_on": crate::odds::refresh::next_daily_reset(),
         "api_limits": {
             "the_odds_api": app.refresh.effective_limit(&db, Source::TheOddsApi)?,
             "oddspapi": app.refresh.effective_limit(&db, Source::Oddspapi)?,
+            "propline": app.refresh.effective_limit(&db, Source::PropLine)?,
         },
         "api_usage": api_usage,
         "external_api": {
@@ -558,6 +573,9 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
         || value
             .oddspapi_monthly_limit
             .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
+        || value
+            .propline_daily_limit
+            .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
     {
         return Err(Error::bad(
             "Monthly API limits must be between 0 and 1,000,000.",
@@ -626,6 +644,8 @@ pub struct MatchedExchangeInput {
 pub struct ApiLimitsInput {
     the_odds_api: u32,
     oddspapi: u32,
+    #[serde(default)]
+    propline: Option<u32>,
 }
 
 /// HTTP handler for `PUT /api/settings/api-limits`; updates monthly app quota caps in SQLite.
@@ -633,7 +653,10 @@ pub async fn save_api_limits(
     State(app): State<Shared>,
     Json(input): Json<ApiLimitsInput>,
 ) -> Result<StatusCode> {
-    if input.the_odds_api > MAX_MONTHLY_LIMIT || input.oddspapi > MAX_MONTHLY_LIMIT {
+    if input.the_odds_api > MAX_MONTHLY_LIMIT
+        || input.oddspapi > MAX_MONTHLY_LIMIT
+        || input.propline.is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
+    {
         return Err(Error::bad(
             "Monthly API limits must be between 0 and 1,000,000.",
         ));
@@ -644,6 +667,9 @@ pub async fn save_api_limits(
     let mut value = read(&tx)?;
     value.odds_monthly_limit = Some(input.the_odds_api);
     value.oddspapi_monthly_limit = Some(input.oddspapi);
+    if let Some(cap) = input.propline {
+        value.propline_daily_limit = Some(cap);
+    }
     store::put(&tx, "settings", "default", &value)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)

@@ -31,7 +31,7 @@ export function amountClass(value) {
 }
 
 export const providerName = value => ({
-  the_odds_api: "The Odds API", oddspapi: "OddsPapi", manual: "Manual entry",
+  the_odds_api: "The Odds API", oddspapi: "OddsPapi", propline: "PropLine", manual: "Manual entry",
 })[value];
 export const exchangeName = value => ({
   smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook",

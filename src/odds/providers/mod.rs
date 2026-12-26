@@ -7,6 +7,7 @@
 
 mod odds_api;
 mod papi;
+mod propline;
 mod quota;
 
 use std::time::Duration;
@@ -23,7 +24,7 @@ use super::{
     Search,
     cache::{Feed, Snapshot},
 };
-pub use quota::Budget;
+pub use quota::{Budget, QuotaPeriod};
 
 /// Builds the shared outbound HTTP client with a 12-second timeout and redirects disabled.
 pub fn client() -> StartupResult<Client> {
@@ -38,6 +39,7 @@ pub fn estimate(source: Source) -> Result<(u32, &'static str)> {
     match source {
         Source::TheOddsApi => Ok((1, "credit")),
         Source::Oddspapi => Ok((2, "odds requests")),
+        Source::PropLine => Ok((1, "request")),
         Source::Manual => Err(Error::bad("Manual entry uses no odds provider.")),
     }
 }
@@ -65,6 +67,7 @@ pub async fn fetch(
             .await
         }
         Source::Oddspapi => papi::fetch(client, feed, key, budget).await,
+        Source::PropLine => propline::fetch(client, league, feed, key, budget).await,
         Source::Manual => Err(Error::bad("Manual entry uses no odds provider.")),
     }
 }

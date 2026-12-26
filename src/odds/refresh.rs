@@ -28,7 +28,7 @@ use super::{
     Board, FeedTarget, Scope, Search,
     cache::Snapshot,
     list,
-    providers::{self, Budget},
+    providers::{self, Budget, QuotaPeriod},
     search,
 };
 
@@ -38,11 +38,13 @@ pub struct Refresh {
     pub guard: tokio::sync::Mutex<()>,
     odds_limit: u32,
     papi_limit: u32,
+    propline_limit: u32,
 }
 
 #[derive(Serialize)]
 pub struct ApiUsage {
     pub provider: Source,
+    pub period: QuotaPeriod,
     pub active: bool,
     pub spent: u32,
     pub limit: u32,
@@ -62,13 +64,23 @@ pub fn next_quota_reset() -> String {
     format!("{year:04}-{month:02}-01")
 }
 
+/// Returns the next UTC midnight reset date (`YYYY-MM-DD`) for daily-capped providers.
+pub fn next_daily_reset() -> String {
+    let today = Utc::now().date_naive();
+    let next = today.succ_opt().unwrap_or(today);
+    next.format("%Y-%m-%d").to_string()
+}
+
 fn latest_fetch(db: &rusqlite::Connection, source: Source) -> Result<Option<DateTime<Utc>>> {
     let sql = match source {
         Source::Oddspapi => {
             "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id LIKE 'oddspapi/%'"
         }
+        Source::PropLine => {
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id LIKE 'propline/%'"
+        }
         Source::TheOddsApi => {
-            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id NOT LIKE 'oddspapi/%'"
+            "SELECT MAX(json_extract(value, '$.fetched_at')) FROM records WHERE kind='odds' AND id NOT LIKE 'oddspapi/%' AND id NOT LIKE 'propline/%'"
         }
         Source::Manual => return Ok(None),
     };
@@ -87,6 +99,11 @@ impl Refresh {
             guard: tokio::sync::Mutex::new(()),
             odds_limit: limit("ODDS_MONTHLY_LIMIT", 500)?,
             papi_limit: limit("ODDSPAPI_MONTHLY_LIMIT", 250)?,
+            propline_limit: limit_with_fallback(
+                "PROPLINE_DAILY_LIMIT",
+                "PROPLINE_MONTHLY_LIMIT",
+                1000,
+            )?,
         })
     }
 
@@ -106,6 +123,7 @@ impl Refresh {
         let override_limit = match source {
             Source::TheOddsApi => saved.odds_monthly_limit,
             Source::Oddspapi => saved.oddspapi_monthly_limit,
+            Source::PropLine => saved.propline_daily_limit,
             Source::Manual => None,
         };
         Ok(override_limit.unwrap_or_else(|| self.limit_for(source)))
@@ -113,10 +131,10 @@ impl Refresh {
 
     /// Returns the environment-configured fallback monthly request/credit cap for `source`.
     pub fn limit_for(&self, source: Source) -> u32 {
-        if source == Source::Oddspapi {
-            self.papi_limit
-        } else {
-            self.odds_limit
+        match source {
+            Source::Oddspapi => self.papi_limit,
+            Source::PropLine => self.propline_limit,
+            Source::TheOddsApi | Source::Manual => self.odds_limit,
         }
     }
 
@@ -131,9 +149,10 @@ impl Refresh {
         db: &rusqlite::Connection,
         active: Source,
     ) -> Result<Vec<ApiUsage>> {
-        let resets_on = next_quota_reset();
+        let monthly_reset = next_quota_reset();
+        let daily_reset = next_daily_reset();
         let mut items = Vec::new();
-        for source in [Source::TheOddsApi, Source::Oddspapi] {
+        for source in [Source::TheOddsApi, Source::Oddspapi, Source::PropLine] {
             let Some(key) = settings::provider_key(app, source)? else {
                 continue;
             };
@@ -145,15 +164,21 @@ impl Refresh {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
             };
+            let period = QuotaPeriod::for_source(source);
+            let resets_on = match period {
+                QuotaPeriod::Daily => daily_reset.clone(),
+                QuotaPeriod::Monthly => monthly_reset.clone(),
+            };
             items.push(ApiUsage {
                 provider: source,
+                period,
                 active: source == active,
                 spent: quota.spent,
                 limit: budget.limit,
                 remaining: quota.remaining,
                 checked_at: quota.checked_at,
                 last_refreshed_at,
-                resets_on: resets_on.clone(),
+                resets_on,
             });
         }
         items.sort_by_key(|item| !item.active);
@@ -168,6 +193,16 @@ fn limit(name: &str, default: u32) -> StartupResult<u32> {
             .map_err(|_| format!("{name} must be a non-negative whole number.").into()),
         Err(std::env::VarError::NotPresent) => Ok(default),
         Err(_) => Err(format!("{name} must be a non-negative whole number.").into()),
+    }
+}
+
+fn limit_with_fallback(primary: &str, fallback: &str, default: u32) -> StartupResult<u32> {
+    match std::env::var(primary) {
+        Ok(value) => value
+            .parse()
+            .map_err(|_| format!("{primary} must be a non-negative whole number.").into()),
+        Err(std::env::VarError::NotPresent) => limit(fallback, default),
+        Err(_) => Err(format!("{primary} must be a non-negative whole number.").into()),
     }
 }
 
@@ -233,6 +268,7 @@ pub struct Estimate {
     exchange: Exchange,
     mapped_exchange: Option<&'static str>,
     provider: Source,
+    period: QuotaPeriod,
     cost: u32,
     units: &'static str,
     remaining: Option<u32>,
@@ -270,6 +306,7 @@ pub async fn prepare(
         exchange: target.search.settings.exchange,
         mapped_exchange: target.search.mapped_exchange,
         provider: target.search.source,
+        period: QuotaPeriod::for_source(target.search.source),
         cost,
         units,
         remaining: usage.remaining,
@@ -334,7 +371,10 @@ pub async fn confirm(
         }
         if unit_cost > budget.limit.saturating_sub(budget.read()?.spent) {
             return Err(Error::bad(
-                "The app's monthly limit is too low for this refresh.",
+                match QuotaPeriod::for_source(target.search.source) {
+                    QuotaPeriod::Daily => "The app's daily limit is too low for this refresh.",
+                    QuotaPeriod::Monthly => "The app's monthly limit is too low for this refresh.",
+                },
             ));
         }
         let snapshot = providers::fetch(

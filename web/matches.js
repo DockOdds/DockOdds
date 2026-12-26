@@ -699,5 +699,14 @@ function estimateText(estimate) {
   const cost = providerName(estimate.provider) + " can use up to " + estimate.cost + " " + estimate.units + ".";
   const balance = estimate.remaining == null ? "Provider balance will be checked before fetching." :
     estimate.remaining + " remaining at the last provider check.";
-  return [scope, cost, balance, "App usage this month " + estimate.spent + " of " + estimate.limit + "."].join("\n");
+  const pct = estimate.limit > 0
+    ? Math.min(100, Math.round((estimate.spent / estimate.limit) * 100))
+    : (estimate.spent > 0 ? 100 : 0);
+  const windowLabel = estimate.period === "daily" ? "today" : "this month";
+  return [
+    scope,
+    cost,
+    balance,
+    "App usage " + windowLabel + " " + estimate.spent + " of " + estimate.limit + " (" + pct + "%).",
+  ].join("\n");
 }

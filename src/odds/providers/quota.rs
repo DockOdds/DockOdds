@@ -17,6 +17,31 @@ use crate::{
     store::{self, Store},
 };
 
+/// Quota reset cadence for an odds API provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaPeriod {
+    Monthly,
+    Daily,
+}
+
+impl QuotaPeriod {
+    /// Returns the reset cadence for `source` (PropLine is daily UTC; others monthly UTC).
+    pub fn for_source(source: Source) -> Self {
+        match source {
+            Source::PropLine => Self::Daily,
+            Source::TheOddsApi | Source::Oddspapi | Source::Manual => Self::Monthly,
+        }
+    }
+
+    fn key(self, now: DateTime<Utc>) -> String {
+        match self {
+            Self::Daily => now.format("%Y-%m-%d").to_string(),
+            Self::Monthly => now.format("%Y-%m").to_string(),
+        }
+    }
+}
+
 pub struct Budget<'a> {
     store: &'a Store,
     pub id: String,
@@ -37,10 +62,10 @@ impl<'a> Budget<'a> {
     /// Creates a quota budget scoped to the SHA-256 hash of `key` and monthly `limit`.
     pub fn new(store: &'a Store, source: Source, key: &str, limit: u32) -> Self {
         let hash = format!("{:x}", Sha256::digest(key));
-        let id = if source == Source::Oddspapi {
-            format!("oddspapi/{hash}")
-        } else {
-            hash
+        let id = match source {
+            Source::Oddspapi => format!("oddspapi/{hash}"),
+            Source::PropLine => format!("propline/{hash}"),
+            Source::TheOddsApi | Source::Manual => hash,
         };
         Self {
             store,
@@ -100,12 +125,36 @@ impl<'a> Budget<'a> {
         Ok(())
     }
 
+    /// Reconciles verified daily remaining balance and provider-reported daily spend.
+    pub fn reconcile_daily(&self, remaining: Option<u32>, daily_used: Option<u32>) -> Result<()> {
+        let mut db = self.store.open()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut usage = self.load(&tx)?;
+        if let Some(remaining) = remaining {
+            usage.remaining = Some(remaining);
+            usage.checked_at = Some(Utc::now());
+        }
+        if let Some(used) = daily_used {
+            usage.spent = usage.spent.max(used);
+        }
+        self.save(&tx, &usage)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn check(&self, usage: &Quota, cost: u32) -> Result<()> {
         if usage.remaining.is_none_or(|remaining| remaining < cost)
             || cost > self.limit.saturating_sub(usage.spent)
         {
             return Err(Error::bad(
-                "The verified provider balance or monthly app limit is too low.",
+                match QuotaPeriod::for_source(self.source) {
+                    QuotaPeriod::Daily => {
+                        "The verified provider balance or daily app limit is too low."
+                    }
+                    QuotaPeriod::Monthly => {
+                        "The verified provider balance or monthly app limit is too low."
+                    }
+                },
             ));
         }
         Ok(())
@@ -113,12 +162,12 @@ impl<'a> Budget<'a> {
 
     fn load(&self, db: &Connection) -> Result<Quota> {
         let usage = store::get::<Quota>(db, "quota", &self.id)?.unwrap_or_default();
-        let month = Utc::now().format("%Y-%m").to_string();
-        Ok(if usage.month == month {
+        let period = QuotaPeriod::for_source(self.source).key(Utc::now());
+        Ok(if usage.month == period {
             usage
         } else {
             Quota {
-                month,
+                month: period,
                 ..Quota::default()
             }
         })
@@ -185,6 +234,32 @@ mod tests {
             "quota",
             &budget.id,
             &serde_json::json!({ "remaining": 9, "spent": 8, "month": "2020-01" }),
+        )
+        .unwrap();
+        let reset = budget.read().unwrap();
+        assert_eq!(reset.spent, 0);
+        assert_eq!(reset.remaining, None);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn propline_quota_resets_daily_and_syncs_daily_used() {
+        let dir = std::env::temp_dir().join(format!("dockodds-quota-propline-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let budget = Budget::new(&store, Source::PropLine, "propline-key", 1000);
+
+        budget.reconcile_daily(Some(750), Some(250)).unwrap();
+        let synced = budget.read().unwrap();
+        assert_eq!(synced.spent, 250);
+        assert_eq!(synced.remaining, Some(750));
+
+        // Previous UTC day resets cleanly to 0 spent.
+        store::put(
+            &store.open().unwrap(),
+            "quota",
+            &budget.id,
+            &serde_json::json!({ "remaining": 100, "spent": 900, "month": "2020-01-01" }),
         )
         .unwrap();
         let reset = budget.read().unwrap();

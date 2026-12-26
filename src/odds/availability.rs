@@ -53,8 +53,8 @@ pub async fn list(
 ) -> Result<Json<Coverage>> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
-    check_league(&tx, &input.league)?;
     let provider = settings::source(&app, &tx)?;
+    check_league(&tx, provider, &input.league)?;
     let settings = settings::read(&tx)?;
     let exchange = settings
         .resolve_exchange(provider)
@@ -93,7 +93,6 @@ pub async fn link(
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(target) = &input.related_to {
-        let leagues = resolve_link_leagues(&tx, input.league.as_deref(), input.sport.as_deref())?;
         let provider = settings::source(&app, &tx)?;
         if provider != input.provider {
             return Err(Error(
@@ -101,20 +100,28 @@ pub async fn link(
                 "The odds provider changed. Reload the bookies list.",
             ));
         }
+        let leagues = resolve_link_leagues(
+            &tx,
+            provider,
+            input.league.as_deref(),
+            input.sport.as_deref(),
+        )?;
         let book = books::active(&tx, target)?;
         let settings = settings::read(&tx)?;
         let exchange = settings
             .resolve_exchange(provider)
             .map_or(settings.exchange, |(ex, _)| ex);
         let now = Utc::now();
+        let mut has_feed = false;
         let mut total_fixtures = 0usize;
         for league in &leagues {
-            let (_, fixtures) = available(&tx, provider, exchange, league, target, &book, now)?;
+            let (feed, fixtures) = available(&tx, provider, exchange, league, target, &book, now)?;
+            has_feed |= feed;
             total_fixtures = total_fixtures.saturating_add(fixtures);
         }
-        if total_fixtures == 0 {
+        if total_fixtures == 0 && !has_feed {
             return Err(Error::bad(
-                "Choose a bookmaker with current saved odds for this sport or league.",
+                "Choose a bookmaker with a supported feed or saved odds for this sport or league.",
             ));
         }
     }
@@ -125,23 +132,24 @@ pub async fn link(
 
 fn resolve_link_leagues(
     db: &Connection,
+    source: Source,
     league: Option<&str>,
     sport: Option<&str>,
 ) -> Result<Vec<String>> {
     if let Some(league) = league.map(str::trim).filter(|s| !s.is_empty()) {
-        check_league(db, league)?;
+        check_league(db, source, league)?;
         return Ok(vec![league.to_owned()]);
     }
     if let Some(sport_id) = sport.map(str::trim).filter(|s| !s.is_empty()) {
-        let found = football::find_sport(db, sport_id)?
+        let found = football::find_sport_for(db, source, sport_id)?
             .ok_or_else(|| Error::bad("Choose a configured sport."))?;
         return Ok(found.leagues.into_iter().map(|item| item.key).collect());
     }
     Err(Error::bad("Choose a supported sport or league."))
 }
 
-fn check_league(db: &Connection, league: &str) -> Result<()> {
-    if football::find_league(db, league)?.is_none() {
+fn check_league(db: &Connection, source: Source, league: &str) -> Result<()> {
+    if football::find_league_for(db, source, league)?.is_none() {
         return Err(Error::bad("Choose a supported sport league."));
     }
     Ok(())
@@ -204,9 +212,11 @@ pub fn similar_candidates_for_leagues(
     exchange: Exchange,
     leagues: &[String],
     book_id: &str,
+    include_direct_feeds: bool,
     now: DateTime<Utc>,
 ) -> Result<Vec<SimilarBook>> {
     let mut candidates = Vec::new();
+    let mut direct_fallbacks = Vec::new();
     for row in books::visible(db)? {
         if row.id == book_id {
             continue;
@@ -216,7 +226,13 @@ pub fn similar_candidates_for_leagues(
         }
         let mut seen_feeds = HashSet::new();
         let mut total_fixtures = 0usize;
+        let mut has_direct_feed = false;
         for league in leagues {
+            if include_direct_feeds
+                && Feed::for_book(source, league, &row.value, exchange).is_some()
+            {
+                has_direct_feed = true;
+            }
             let Some((feed, _)) =
                 Feed::resolve(db, source, league, &row.id, &row.value, exchange)?
             else {
@@ -235,14 +251,25 @@ pub fn similar_candidates_for_leagues(
                 name: row.value.name,
                 fixtures: total_fixtures,
             });
+        } else if include_direct_feeds && has_direct_feed {
+            direct_fallbacks.push(SimilarBook {
+                id: row.id,
+                name: row.value.name,
+                fixtures: 0,
+            });
         }
     }
-    candidates.sort_by(|a, b| {
+    let mut list = if candidates.is_empty() {
+        direct_fallbacks
+    } else {
+        candidates
+    };
+    list.sort_by(|a, b| {
         b.fixtures
             .cmp(&a.fixtures)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    Ok(candidates)
+    Ok(list)
 }
 
 fn available(

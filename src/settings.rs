@@ -432,9 +432,9 @@ fn commission(db: &Connection, value: Settings, exchange: Exchange) -> Result<f6
 pub async fn show(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
     let value = read(&db)?;
-    let sports = crate::football::list(&db)?;
-    let leagues = crate::football::enabled_leagues(&db)?;
     let provider = source(&app, &db)?;
+    let sports = crate::football::list_for(&db, provider)?;
+    let leagues = crate::football::enabled_leagues_for(&db, provider)?;
     let api_usage = app.refresh.usage(&app, &db, provider)?;
     let theme = read_theme(&db)?;
     Ok(Json(json!({
@@ -477,24 +477,26 @@ pub struct SportsUpdate {
     sports: Vec<crate::football::Sport>,
 }
 
-/// HTTP handler for `PUT /api/settings/sports`; validates and persists the sports catalog.
+/// HTTP handler for `PUT /api/settings/sports`; validates and persists the active provider's sports catalog.
 pub async fn save_sports(
     State(app): State<Shared>,
     Json(input): Json<SportsUpdate>,
 ) -> Result<Json<Vec<crate::football::Sport>>> {
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let saved = crate::football::save(&tx, input.sports)?;
+    let provider = source(&app, &tx)?;
+    let saved = crate::football::save_for(&tx, provider, input.sports)?;
     tx.commit()?;
     Ok(Json(saved))
 }
 
-/// HTTP handler for `POST /api/settings/sports/reset`; restores default sports and leagues.
+/// HTTP handler for `POST /api/settings/sports/reset`; restores default sports and leagues for the active provider.
 pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::football::Sport>>> {
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let defaults = crate::football::defaults();
-    let saved = crate::football::save(&tx, defaults)?;
+    let provider = source(&app, &tx)?;
+    let defaults = crate::football::defaults_for(provider);
+    let saved = crate::football::save_for(&tx, provider, defaults)?;
     tx.commit()?;
     Ok(Json(saved))
 }

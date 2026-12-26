@@ -142,7 +142,7 @@ fn search_for_format(
         .filter(|value| !value.is_empty());
 
     let (sport_id, scope_label, leagues, next_3_days) = if let Some(league_key) = requested_league {
-        let (sport, league) = football::find_league(db, league_key)?
+        let (sport, league) = football::find_league_for(db, source, league_key)?
             .ok_or_else(|| Error::bad("Choose a supported sport league."))?;
         (sport.id, league.name, vec![league.key], input.next_3_days)
     } else {
@@ -152,9 +152,9 @@ fn search_for_format(
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            Some(id) => football::find_sport(db, id)?
+            Some(id) => football::find_sport_for(db, source, id)?
                 .ok_or_else(|| Error::bad("Choose a configured sport."))?,
-            None => football::default_sport(db)?,
+            None => football::default_sport_for(db, source)?,
         };
         let keys: Vec<String> = sport.leagues.iter().map(|item| item.key.clone()).collect();
         if keys.is_empty() {
@@ -472,6 +472,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             exchange,
             &search.leagues,
             &search.book_id,
+            search.targets.is_empty(),
             now,
         )?
     } else {

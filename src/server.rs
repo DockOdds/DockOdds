@@ -4558,4 +4558,164 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(after_providers[1]["active"], false);
         assert_eq!(after_providers[2]["active"], true);
     }
+
+    #[tokio::test]
+    async fn sports_catalog_adapts_to_active_provider_and_propline_links_direct_feeds() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let odds_key = format!("oddskey-{}", store::id());
+        let propline_key = format!("plkey-{}", store::id());
+        let papi_key = format!("papikey-{}", store::id());
+        for (source, key) in [
+            ("the_odds_api", &odds_key),
+            ("propline", &propline_key),
+            ("oddspapi", &papi_key),
+        ] {
+            let res = client
+                .put(format!("{}/api/settings/keys/{source}", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "key": key }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+
+        // Default The Odds API sports catalog uses soccer_efl_champ.
+        let toa_settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let toa_leagues = toa_settings["leagues"].as_array().unwrap();
+        assert!(toa_leagues.iter().any(|item| item[0] == "soccer_efl_champ"));
+
+        // Switching to OddsPapi restricts sports catalog to Premier League (soccer_epl).
+        let to_papi = client
+            .put(format!("{}/api/settings/provider", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "provider": "oddspapi" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(to_papi.status(), StatusCode::NO_CONTENT);
+        let papi_settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let papi_leagues = papi_settings["leagues"].as_array().unwrap();
+        assert_eq!(papi_leagues.len(), 1);
+        assert_eq!(papi_leagues[0][0], "soccer_epl");
+
+        // Switching to PropLine feeds PropLine's canonical sport/league keys.
+        let to_propline = client
+            .put(format!("{}/api/settings/provider", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "provider": "propline" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(to_propline.status(), StatusCode::NO_CONTENT);
+        let pl_settings: Value = client
+            .get(format!("{}/api/settings", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let pl_leagues = pl_settings["leagues"].as_array().unwrap();
+        assert!(pl_leagues.iter().any(|item| item[0] == "soccer_championship"));
+        assert!(pl_leagues.iter().any(|item| item[0] == "football_nfl"));
+        assert!(pl_leagues.iter().any(|item| item[0] == "hockey_nhl"));
+        assert!(pl_leagues.iter().any(|item| item[0] == "horse_racing"));
+
+        // Betano resolves directly on PropLine via betano_uk copy book; an unlinked bookmaker
+        // (e.g. Betfred) surfaces Betano as a direct-feed similar-book candidate before first sync.
+        for (name, feed) in [("Betano", "betano"), ("Betfred", "betfred")] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "name": name, "feed": feed, "category": "good" }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        let betano_board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "betano", "league": "soccer_championship" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(betano_board["feed_linked"], true);
+
+        let betfred_board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "betfred", "league": "soccer_championship" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(betfred_board["feed_linked"], false);
+        assert_eq!(
+            betfred_board["similar_books"],
+            json!([{ "id": "betano", "name": "Betano", "fixtures": 0 }])
+        );
+
+        let link_res = client
+            .put(format!("{}/api/books/betfred/link", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "related_to": "betano",
+                "league": "soccer_championship",
+                "provider": "propline"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(link_res.status(), StatusCode::NO_CONTENT);
+
+        let betfred_linked: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "betfred", "league": "soccer_championship" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(betfred_linked["feed_linked"], true);
+        assert_eq!(betfred_linked["mapped_from"], "Betano");
+    }
 }

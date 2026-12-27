@@ -215,10 +215,11 @@ fn search_for_format(
         }
     }
 
-    let (resolved_exchange, mapped_exchange) = match settings.resolve_exchange(source) {
-        Some((exchange, mapped)) => (Some(exchange), mapped),
-        None => (None, None),
-    };
+    let (resolved_exchange, mapped_exchange) =
+        match settings.resolve_exchange_for_leagues(source, &leagues) {
+            Some((exchange, mapped)) => (Some(exchange), mapped),
+            None => (None, None),
+        };
 
     let mut targets = Vec::new();
     let mut mapped_from = None;
@@ -352,6 +353,8 @@ pub struct Board {
     mapped_from: Option<String>,
     provider_configured: bool,
     available_providers: Vec<AvailableProvider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage_note: Option<&'static str>,
     deadline_passed: bool,
     sport: String,
     next_3_days: bool,
@@ -488,6 +491,20 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             });
         }
     }
+    let is_propline_racing = search.source == Source::PropLine
+        && search
+            .leagues
+            .iter()
+            .any(|league| cache::is_racing_league(league));
+    let coverage_note = if is_propline_racing
+        && (search.resolved_exchange.is_none() || search.targets.is_empty() || matches.is_empty())
+    {
+        Some(
+            "PropLine horse racing currently covers TAB AU and PointsBet AU with Betfair Exchange (races starting within 24h); UK bookmakers and Smarkets are not covered on PropLine's racing feed.",
+        )
+    } else {
+        None
+    };
     Ok(Board {
         provider: search.source,
         exchange_linked: search.resolved_exchange.is_some(),
@@ -496,6 +513,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         mapped_from,
         provider_configured: settings::provider_key(app, search.source)?.is_some(),
         available_providers,
+        coverage_note,
         deadline_passed,
         sport: search.sport.clone(),
         next_3_days: search.next_3_days,

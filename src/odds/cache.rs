@@ -72,13 +72,25 @@ pub struct Feed {
     pub remote_lay: &'static str,
 }
 
+/// Returns `true` when `league` identifies a multi-runner racing feed
+/// (where events carry a race title in `home_team` and an empty `away_team`).
+pub(crate) fn is_racing_league(league: &str) -> bool {
+    matches!(
+        league,
+        "horse_racing" | "horse_racing_uk" | "greyhound_racing" | "harness_racing"
+    )
+}
+
+/// Bookmaker keys served by PropLine's fixed-odds racing (`race_winner`) feed.
+const PROPLINE_RACING_BOOKS: &[&str] = &["pointsbet_au", "tab_au"];
+
 impl Feed {
     /// Resolves a direct provider feed descriptor for `(source, league, book, exchange)`.
     pub fn for_book(source: Source, league: &str, book: &Book, exchange: Exchange) -> Option<Self> {
         if book.status == Status::Placeholder {
             return None;
         }
-        let remote_lay = exchange.provider_key(source)?;
+        let remote_lay = exchange.provider_key_for_league(source, league)?;
         let lay = exchange.key();
         let back = match book.feed.as_str() {
             "ladbrokes" => "ladbrokes_uk",
@@ -115,6 +127,11 @@ impl Feed {
             Source::PropLine => {
                 let remote_back = propline_book(book)?;
                 if remote_back == remote_lay {
+                    return None;
+                }
+                if is_racing_league(league)
+                    && !PROPLINE_RACING_BOOKS.contains(&remote_back.as_str())
+                {
                     return None;
                 }
                 Some(Self {
@@ -327,6 +344,8 @@ fn propline_book(book: &Book) -> Option<String> {
         "hardrock" | "hardrockbet" => Some("hardrock"),
         "parx" | "betparx" => Some("betparx"),
         "thescorebet" | "thescore_bet" | "espnbet" => Some("thescorebet"),
+        "tab" | "tab_au" | "tabau" => Some("tab_au"),
+        "pointsbet" | "pointsbet_au" | "pointsbetau" => Some("pointsbet_au"),
         key if PROPLINE_DIRECT_KEYS.contains(&key) => Some(key),
         _ => None,
     };
@@ -339,6 +358,8 @@ fn propline_book(book: &Book) -> Option<String> {
         "betano" => Some("betano_uk".into()),
         "marathonbet" | "marathon" => Some("marathon".into()),
         "betonline" | "betonlineag" => Some("betonlineag".into()),
+        "tab" | "tabau" => Some("tab_au".into()),
+        "pointsbet" | "pointsbetau" => Some("pointsbet_au".into()),
         key if PROPLINE_DIRECT_KEYS.contains(&key) => Some(key.into()),
         _ => None,
     }
@@ -439,6 +460,18 @@ mod tests {
         let propline_bf = Feed::for_book(Source::PropLine, "soccer_epl", &ladbrokes, Exchange::BetfairExUk).unwrap();
         assert_eq!(propline_bf.key, "propline/soccer_epl/ladbrokes/betfair_ex_uk");
         assert_eq!(propline_bf.remote_lay, "betfair_ex");
+
+        // PropLine horse racing only serves TAB AU / PointsBet AU with Betfair Exchange.
+        let bet365 = sample_book("bet365", "bet365", "known");
+        assert!(Feed::for_book(Source::PropLine, "horse_racing", &bet365, Exchange::Smarkets).is_none());
+        assert!(Feed::for_book(Source::PropLine, "horse_racing", &bet365, Exchange::BetfairExUk).is_none());
+
+        let tab_au = sample_book("TAB AU", "", "known");
+        assert!(Feed::for_book(Source::PropLine, "horse_racing", &tab_au, Exchange::Smarkets).is_none());
+        let racing_feed = Feed::for_book(Source::PropLine, "horse_racing", &tab_au, Exchange::BetfairExUk).unwrap();
+        assert_eq!(racing_feed.key, "propline/horse_racing/tab_au/betfair_ex_uk");
+        assert_eq!(racing_feed.remote_back, "tab_au");
+        assert_eq!(racing_feed.remote_lay, "betfair_ex");
     }
 
     #[test]

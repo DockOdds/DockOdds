@@ -4718,4 +4718,193 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(betfred_linked["feed_linked"], true);
         assert_eq!(betfred_linked["mapped_from"], "Betano");
     }
+
+    #[tokio::test]
+    async fn propline_horse_racing_enforces_coverage_and_matches_single_label_races() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let propline_key = format!("plkey-{}", store::id());
+        let key_res = client
+            .put(format!("{}/api/settings/keys/propline", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "key": propline_key }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(key_res.status(), StatusCode::NO_CONTENT);
+
+        for body in [
+            json!({ "name": "bet365", "feed": "bet365", "category": "good" }),
+            json!({ "name": "10bet", "feed": "", "category": "good", "related_to": "bet365" }),
+            json!({ "name": "TAB AU", "feed": "tab_au", "category": "good" }),
+        ] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        // Default exchange is Smarkets: PropLine horse racing reports no Smarkets racing feed,
+        // suggests Betfair Exchange, surfaces a clear coverage_note, and blocks refresh.
+        let smarkets_racing: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "league": "horse_racing" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(smarkets_racing["provider"], "propline");
+        assert_eq!(smarkets_racing["exchange_linked"], false);
+        assert_eq!(
+            smarkets_racing["similar_exchanges"],
+            json!([{ "id": "betfair_ex_uk", "name": "Betfair Exchange", "fixtures": 0 }])
+        );
+        assert!(smarkets_racing["coverage_note"].as_str().unwrap().contains("Betfair Exchange"));
+
+        let blocked_refresh = client
+            .post(format!("{}/api/matches/refresh", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "league": "horse_racing" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked_refresh.status(), StatusCode::BAD_REQUEST);
+
+        // Smarkets still works directly for football on PropLine.
+        let smarkets_football: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(smarkets_football["exchange_linked"], true);
+        assert_eq!(smarkets_football["feed_linked"], true);
+        assert_eq!(smarkets_football["mapped_from"], "bet365");
+        assert!(smarkets_football.get("coverage_note").is_none());
+
+        // Set Betfair Exchange as matched exchange: 10bet/bet365 still lacks a PropLine racing
+        // feed (showing TAB AU as a direct-feed candidate), while TAB AU matches cached races.
+        let match_ex = client
+            .put(format!("{}/api/settings/matched-exchange", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "matched_exchange": "betfair_ex_uk" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(match_ex.status(), StatusCode::NO_CONTENT);
+
+        let tenbet_bf_racing: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "league": "horse_racing" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tenbet_bf_racing["exchange_linked"], true);
+        assert_eq!(tenbet_bf_racing["mapped_exchange"], "Betfair Exchange");
+        assert_eq!(tenbet_bf_racing["feed_linked"], false);
+        assert_eq!(
+            tenbet_bf_racing["similar_books"],
+            json!([{ "id": "tabau", "name": "TAB AU", "fixtures": 0 }])
+        );
+
+        let now = Utc::now();
+        let snapshot = odds::cache::Snapshot {
+            fetched_at: now - Duration::minutes(2),
+            events: vec![odds::cache::Event {
+                id: "pl-race-1".into(),
+                home_team: "Randwick R5".into(),
+                away_team: String::new(),
+                commence_time: now + Duration::hours(3),
+                bookmakers: vec![
+                    odds::cache::Firm {
+                        key: "tab_au".into(),
+                        last_update: Some(now - Duration::minutes(2)),
+                        link: None,
+                        markets: vec![odds::cache::Market {
+                            key: "h2h".into(),
+                            last_update: Some(now - Duration::minutes(2)),
+                            link: None,
+                            outcomes: vec![odds::cache::Outcome {
+                                name: "3. Via Sistina (IRE)".into(),
+                                price: 3.4,
+                                last_update: Some(now - Duration::minutes(2)),
+                                bet_limit: None,
+                                link: None,
+                            }],
+                        }],
+                    },
+                    odds::cache::Firm {
+                        key: "betfair_ex_uk".into(),
+                        last_update: Some(now - Duration::minutes(2)),
+                        link: None,
+                        markets: vec![odds::cache::Market {
+                            key: "h2h_lay".into(),
+                            last_update: Some(now - Duration::minutes(2)),
+                            link: None,
+                            outcomes: vec![odds::cache::Outcome {
+                                name: "Via Sistina".into(),
+                                price: 3.45,
+                                last_update: Some(now - Duration::minutes(2)),
+                                bet_limit: Some(250.0),
+                                link: None,
+                            }],
+                        }],
+                    },
+                ],
+            }],
+        };
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "odds",
+            "propline/horse_racing/tab_au/betfair_ex_uk",
+            &snapshot,
+        )
+        .unwrap();
+
+        let tab_racing: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "tabau", "league": "horse_racing" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tab_racing["exchange_linked"], true);
+        assert_eq!(tab_racing["feed_linked"], true);
+        assert!(tab_racing.get("coverage_note").is_none());
+        let rows = tab_racing["matches"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["event"], "Randwick R5");
+        assert_eq!(rows[0]["selection"], "3. Via Sistina (IRE)");
+        assert_eq!(rows[0]["status"], "ready");
+    }
 }

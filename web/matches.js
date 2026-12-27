@@ -145,12 +145,13 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       : Object.entries(workspace?.settings?.keys ?? {})
           .filter(([, hasKey]) => Boolean(hasKey))
           .map(([id]) => ({ id, name: providerName(id), active: id === data.provider }));
-    if (!configured.length) return false;
+    const alternatives = configured.filter(item => !item.active);
+    if (!alternatives.length) return false;
     const choices = configured.map(item => [
       item.id,
       item.active ? item.name + " (current)" : item.name,
     ]);
-    const preferred = configured.find(item => !item.active)?.id ?? configured[0].id;
+    const preferred = alternatives[0].id;
     const prefix = synced ? "Synced — no matches found with " : "No saved matches found with ";
     $("match-provider-note").textContent =
       prefix + providerName(data.provider) + "." + mapped + " Select a configured odds API supplier:";
@@ -428,7 +429,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
           : item.name,
       ]);
       if (choices.length) {
-        notice("match-status");
+        if (data.coverage_note) notice("match-status", data.coverage_note, "info");
+        else notice("match-status");
         const ex = exchangeName(workspace.settings.value.exchange);
         $("match-exchange-similar-note").textContent =
           providerName(data.provider) + " has no feed for " + ex
@@ -436,8 +438,9 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         options("match-exchange-similar", choices, "Choose matched exchange");
         $("match-exchange-similar-panel").hidden = false;
       } else {
-        notice("match-status", providerName(data.provider) + " has no feed for this lay exchange.");
+        notice("match-status", data.coverage_note || (providerName(data.provider) + " has no feed for this lay exchange."));
       }
+      showProviderPrompt(data, { synced, mapped });
     }
     else if (!data.feed_linked) {
       const choices = (data.similar_books ?? []).map(book => [
@@ -447,7 +450,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
           : book.name + " (direct feed)",
       ]);
       if (choices.length) {
-        notice("match-status");
+        if (data.coverage_note) notice("match-status", data.coverage_note, "info");
+        else notice("match-status");
         const name = bookName(workspace, currentBookId());
         const hasSaved = (data.similar_books ?? []).some(book => book.fixtures > 0);
         $("match-similar-note").textContent = hasSaved
@@ -457,9 +461,12 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         $("match-similar-panel").hidden = false;
         showProviderPrompt(data, { synced, mapped });
       } else if (showProviderPrompt(data, { synced, mapped })) {
-        notice("match-status");
+        if (data.coverage_note) notice("match-status", data.coverage_note, "info");
+        else notice("match-status");
+      } else if (data.coverage_note) {
+        notice("match-status", data.coverage_note, "info");
       } else {
-        notice("match-status", "No direct feed for this bookmaker and league, and no other odds API suppliers are configured yet.");
+        notice("match-status", "No direct feed for this bookmaker and league on " + providerName(data.provider) + ", and no other odds API suppliers are configured yet.");
       }
     }
     else if (!data.matches.length) {
@@ -468,13 +475,21 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")",
       ]);
       if (choices.length) {
-        notice("match-status", (synced ? "Synced — no" : "No") + " saved matches for " + bookName(workspace, currentBookId()) + " yet." + mapped);
+        const suffix = data.coverage_note ? " " + data.coverage_note : "";
+        notice("match-status", (synced ? "Synced — no" : "No") + " saved matches for " + bookName(workspace, currentBookId()) + " yet." + mapped + suffix);
         $("match-similar-note").textContent = "Or use similar prices from a bookmaker with saved odds:";
         options("match-similar", choices, "Choose bookmaker with odds");
         $("match-similar-panel").hidden = false;
         showProviderPrompt(data, { synced, mapped });
       } else if (showProviderPrompt(data, { synced, mapped })) {
-        notice("match-status");
+        if (data.coverage_note) notice("match-status", data.coverage_note, "info");
+        else notice("match-status");
+      } else if ((data.available_providers ?? []).length) {
+        const prefix = synced ? "Synced — no matches found with " : "No saved matches found with ";
+        const tail = data.coverage_note
+          ? " " + data.coverage_note
+          : " Refresh odds or add another supplier in Settings → APIs & Quota.";
+        notice("match-status", prefix + providerName(data.provider) + "." + mapped + tail, "info");
       } else {
         notice("match-status", "No odds API suppliers configured yet. Add an API key in Settings → APIs & Quota or enter prices manually.");
       }

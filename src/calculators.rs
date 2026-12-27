@@ -27,6 +27,11 @@ const MIN_DUTCH_OUTCOMES: usize = 2;
 const MAX_DUTCH_OUTCOMES: usize = 6;
 const MAX_LABEL_LEN: usize = 120;
 
+/// Validates a finite number against an inclusive `[min, max]` range.
+fn in_range(value: f64, min: f64, max: f64) -> bool {
+    value.is_finite() && (min..=max).contains(&value)
+}
+
 /// Checks that decimal odds lie strictly above 1.0 and within `MAX_DECIMAL_ODDS`.
 fn valid_odds(value: f64) -> bool {
     value.is_finite() && value > 1.0 && value <= MAX_DECIMAL_ODDS
@@ -39,7 +44,18 @@ fn valid_commission(value: f64) -> bool {
 
 /// Checks that a percentage lies within `[0.0, 100.0]`.
 fn valid_pct(value: f64) -> bool {
-    value.is_finite() && (0.0..=100.0).contains(&value)
+    in_range(value, 0.0, 100.0)
+}
+
+/// Validates standard matched-betting inputs (`back`, `lay`, `stake`, `commission`).
+fn validate_core_prices(back: f64, lay: f64, stake: f64, commission: f64) -> Result<()> {
+    if !valid_odds(back) || !valid_odds(lay) || !valid_stake(stake) || !valid_commission(commission)
+    {
+        return Err(Error::bad(
+            "Enter decimal odds above 1, a positive stake and commission below 100%.",
+        ));
+    }
+    Ok(())
 }
 
 /// Rounds a non-negative pound figure to two decimal places (nearest penny).
@@ -134,6 +150,22 @@ pub enum StandardKind {
     FreebetSr,
 }
 
+impl StandardKind {
+    /// Out-of-pocket cash staked at the bookmaker (`stake` for qualifying, `0` for free bets).
+    fn cash_stake(self, stake: f64) -> f64 {
+        if self == Self::Qualifying { stake } else { 0.0 }
+    }
+
+    /// Net return above cash stake if the bookmaker back bet wins.
+    fn back_win(self, stake: f64, back: f64) -> f64 {
+        if self == Self::FreebetSr {
+            stake * back
+        } else {
+            stake * (back - 1.0)
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LayMode {
@@ -185,16 +217,8 @@ fn evaluate_standard_lay(
     kind: StandardKind,
     lay_stake: f64,
 ) -> LayOption {
-    let cash_stake = if kind == StandardKind::Qualifying {
-        stake
-    } else {
-        0.0
-    };
-    let back_win = if kind == StandardKind::FreebetSr {
-        stake * back
-    } else {
-        stake * (back - 1.0)
-    };
+    let cash_stake = kind.cash_stake(stake);
+    let back_win = kind.back_win(stake, back);
     let lay_stake = round2(lay_stake);
     let liability = lay_stake * (lay - 1.0);
     let win_p = pence(back_win - liability);
@@ -211,34 +235,16 @@ fn evaluate_standard_lay(
 
 /// Computes standard, underlay, overlay, and optional custom lay outcomes.
 pub fn calculate_standard(input: &StandardInput) -> Result<StandardResult> {
-    if !valid_odds(input.back)
-        || !valid_odds(input.lay)
-        || !valid_stake(input.stake)
-        || !valid_commission(input.commission)
-    {
-        return Err(Error::bad(
-            "Enter decimal odds above 1, a positive stake and commission below 100%.",
-        ));
-    }
+    validate_core_prices(input.back, input.lay, input.stake, input.commission)?;
     let rate = input.commission / 100.0;
-    let cash_stake = if input.kind == StandardKind::Qualifying {
-        input.stake
-    } else {
-        0.0
-    };
-    let back_win = if input.kind == StandardKind::FreebetSr {
-        input.stake * input.back
-    } else {
-        input.stake * (input.back - 1.0)
-    };
+    let cash_stake = input.kind.cash_stake(input.stake);
+    let back_win = input.kind.back_win(input.stake, input.back);
 
     let standard_stake = (back_win + cash_stake) / (input.lay - rate);
     let (underlay_stake, overlay_stake) = match input.kind {
         StandardKind::Qualifying => {
             // Underlay: break even if bookmaker wins; Overlay: break even if exchange wins.
-            let under = back_win / (input.lay - 1.0);
-            let over = cash_stake / (1.0 - rate);
-            (under, over)
+            (back_win / (input.lay - 1.0), cash_stake / (1.0 - rate))
         }
         StandardKind::FreebetSnr | StandardKind::FreebetSr => {
             // For free bets, underlay reduces lay by 15% (tilts profit to bookie), overlay increases by 15%.
@@ -246,30 +252,12 @@ pub fn calculate_standard(input: &StandardInput) -> Result<StandardResult> {
         }
     };
 
-    let standard = evaluate_standard_lay(
-        input.back,
-        input.lay,
-        input.stake,
-        rate,
-        input.kind,
-        standard_stake,
-    );
-    let underlay = evaluate_standard_lay(
-        input.back,
-        input.lay,
-        input.stake,
-        rate,
-        input.kind,
-        underlay_stake,
-    );
-    let overlay = evaluate_standard_lay(
-        input.back,
-        input.lay,
-        input.stake,
-        rate,
-        input.kind,
-        overlay_stake,
-    );
+    let eval = |lay_stake| {
+        evaluate_standard_lay(input.back, input.lay, input.stake, rate, input.kind, lay_stake)
+    };
+    let standard = eval(standard_stake);
+    let underlay = eval(underlay_stake);
+    let overlay = eval(overlay_stake);
 
     let active = match input.lay_mode {
         LayMode::Standard => standard.clone(),
@@ -277,10 +265,10 @@ pub fn calculate_standard(input: &StandardInput) -> Result<StandardResult> {
         LayMode::Overlay => overlay.clone(),
         LayMode::Custom => {
             let custom = input.custom_lay_stake.unwrap_or(standard.lay_stake);
-            if !custom.is_finite() || custom < 0.0 || custom > MAX_ROLLOVER_AMOUNT {
+            if !in_range(custom, 0.0, MAX_ROLLOVER_AMOUNT) {
                 return Err(Error::bad("Enter a valid custom lay stake."));
             }
-            evaluate_standard_lay(input.back, input.lay, input.stake, rate, input.kind, custom)
+            eval(custom)
         }
     };
 
@@ -344,15 +332,7 @@ pub struct MoneyBackResult {
 /// When `trigger_probability_pct < 100%` (conditional refund such as "2nd to favourite" or "0-0 bore draw"),
 /// computes the qualifying hedge plus expected value `qualifying_loss + trigger_prob * refund_value`.
 pub fn calculate_money_back(input: &MoneyBackInput) -> Result<MoneyBackResult> {
-    if !valid_odds(input.back)
-        || !valid_odds(input.lay)
-        || !valid_stake(input.stake)
-        || !valid_commission(input.commission)
-    {
-        return Err(Error::bad(
-            "Enter decimal odds above 1, a positive stake and commission below 100%.",
-        ));
-    }
+    validate_core_prices(input.back, input.lay, input.stake, input.commission)?;
     let scope = MoneyBackScope {
         refund_amount: input.refund_amount,
         retention_pct: input.retention_pct,
@@ -498,25 +478,15 @@ pub fn calculate_acca(input: &AccaCalcInput) -> Result<AccaCalcResult> {
 
     let mut combined_back = 1.0_f64;
     let mut lay_product = 1.0_f64;
-    let mut p_all_win = 1.0_f64;
+    let mut one_loss_sum = 0.0_f64;
     for leg in &input.legs {
         combined_back *= leg.back;
         lay_product *= leg.lay;
-        p_all_win *= 1.0 / leg.lay;
+        one_loss_sum += leg.lay - 1.0;
     }
-
-    // Probability that exactly one leg loses (triggers Acca Insurance refund).
-    let mut p_one_loss = 0.0_f64;
-    for (idx, leg) in input.legs.iter().enumerate() {
-        let p_lose_k = 1.0 - (1.0 / leg.lay);
-        let mut p_others_win = 1.0_f64;
-        for (j, other) in input.legs.iter().enumerate() {
-            if j != idx {
-                p_others_win *= 1.0 / other.lay;
-            }
-        }
-        p_one_loss += p_lose_k * p_others_win;
-    }
+    let p_all_win = 1.0 / lay_product;
+    // Exact probability that exactly one leg loses: sum_k (1 - 1/l_k) * prod_{j!=k}(1/l_j).
+    let p_one_loss = p_all_win * one_loss_sum;
 
     let no_lay_ev =
         input.stake * combined_back * p_all_win + refund_value_exact * p_one_loss - input.stake;
@@ -604,22 +574,15 @@ pub(crate) fn score_acca_money_back(
     let n = back_lay_pairs.len();
     let rate = commission / 100.0;
     let mut combined_back = 1.0_f64;
-    let mut p_all_win = 1.0_f64;
+    let mut lay_product = 1.0_f64;
+    let mut one_loss_sum = 0.0_f64;
     for &(b, l) in back_lay_pairs {
         combined_back *= b;
-        p_all_win *= 1.0 / l;
+        lay_product *= l;
+        one_loss_sum += l - 1.0;
     }
-    let mut p_one_loss = 0.0_f64;
-    for (idx, &(_, l_k)) in back_lay_pairs.iter().enumerate() {
-        let p_lose_k = 1.0 - (1.0 / l_k);
-        let mut p_others = 1.0_f64;
-        for (j, &(_, l_j)) in back_lay_pairs.iter().enumerate() {
-            if j != idx {
-                p_others *= 1.0 / l_j;
-            }
-        }
-        p_one_loss += p_lose_k * p_others;
-    }
+    let p_all_win = 1.0 / lay_product;
+    let p_one_loss = p_all_win * one_loss_sum;
     let no_lay_ev_pence =
         pence(stake * combined_back * p_all_win + refund_value_exact * p_one_loss - stake);
 
@@ -1017,16 +980,8 @@ pub fn calculate_partial_lay(input: &PartialLayInput) -> Result<PartialLayResult
     }
 
     let rate = input.commission / 100.0;
-    let cash_stake = if input.kind == StandardKind::Qualifying {
-        input.stake
-    } else {
-        0.0
-    };
-    let back_win = if input.kind == StandardKind::FreebetSr {
-        input.stake * input.back
-    } else {
-        input.stake * (input.back - 1.0)
-    };
+    let cash_stake = input.kind.cash_stake(input.stake);
+    let back_win = input.kind.back_win(input.stake, input.back);
 
     let matched_liability = input.matched_lay_stake * (input.matched_lay_odds - 1.0);
     let win_so_far = back_win - matched_liability;
@@ -1101,36 +1056,16 @@ pub fn calculate_rule4(input: &Rule4Input) -> Result<Rule4Result> {
     }
 
     let rate = input.commission / 100.0;
-    let cash_stake = if input.kind == StandardKind::Qualifying {
-        input.stake
-    } else {
-        0.0
+    let cash_stake = input.kind.cash_stake(input.stake);
+    let back_win = input.kind.back_win(input.stake, adjusted_back);
+    let eval = |lay_stake| {
+        evaluate_standard_lay(adjusted_back, input.lay, input.stake, rate, input.kind, lay_stake)
     };
-    let back_win = if input.kind == StandardKind::FreebetSr {
-        input.stake * adjusted_back
-    } else {
-        input.stake * (adjusted_back - 1.0)
-    };
-
-    let rec = evaluate_standard_lay(
-        adjusted_back,
-        input.lay,
-        input.stake,
-        rate,
-        input.kind,
-        (back_win + cash_stake) / (input.lay - rate),
-    );
+    let rec = eval((back_win + cash_stake) / (input.lay - rate));
 
     let (existing_win, existing_lose) = match input.existing_lay_stake {
-        Some(existing) if (0.0..=MAX_ROLLOVER_AMOUNT).contains(&existing) => {
-            let ex = evaluate_standard_lay(
-                adjusted_back,
-                input.lay,
-                input.stake,
-                rate,
-                input.kind,
-                existing,
-            );
+        Some(existing) if in_range(existing, 0.0, MAX_ROLLOVER_AMOUNT) => {
+            let ex = eval(existing);
             (Some(ex.win), Some(ex.lose))
         }
         Some(_) => return Err(Error::bad("Enter a valid existing lay stake.")),
@@ -1190,47 +1125,23 @@ pub fn calculate_odds_boost(input: &OddsBoostInput) -> Result<OddsBoostResult> {
     }
 
     let rate = input.commission / 100.0;
-    let equal_stake = (input.stake * input.boosted_back) / (input.lay - rate);
+    let eval_boost = |back, lay_stake| {
+        evaluate_standard_lay(back, input.lay, input.stake, rate, StandardKind::Qualifying, lay_stake)
+    };
+    let equal_profit = eval_boost(
+        input.boosted_back,
+        (input.stake * input.boosted_back) / (input.lay - rate),
+    );
     // Break even on exchange win -> all arb profit lands if bookie wins.
-    let bookie_stake = input.stake / (1.0 - rate);
+    let profit_on_bookie = eval_boost(input.boosted_back, input.stake / (1.0 - rate));
     // Break even on bookie win -> all arb profit lands if exchange lay wins.
-    let exchange_stake = (input.stake * (input.boosted_back - 1.0)) / (input.lay - 1.0);
-
-    let equal_profit = evaluate_standard_lay(
+    let profit_on_exchange = eval_boost(
         input.boosted_back,
-        input.lay,
-        input.stake,
-        rate,
-        StandardKind::Qualifying,
-        equal_stake,
-    );
-    let profit_on_bookie = evaluate_standard_lay(
-        input.boosted_back,
-        input.lay,
-        input.stake,
-        rate,
-        StandardKind::Qualifying,
-        bookie_stake,
-    );
-    let profit_on_exchange = evaluate_standard_lay(
-        input.boosted_back,
-        input.lay,
-        input.stake,
-        rate,
-        StandardKind::Qualifying,
-        exchange_stake,
+        (input.stake * (input.boosted_back - 1.0)) / (input.lay - 1.0),
     );
 
     let extra_profit_vs_normal = input.normal_back.map(|normal| {
-        let normal_lay = (input.stake * normal) / (input.lay - rate);
-        let normal_opt = evaluate_standard_lay(
-            normal,
-            input.lay,
-            input.stake,
-            rate,
-            StandardKind::Qualifying,
-            normal_lay,
-        );
+        let normal_opt = eval_boost(normal, (input.stake * normal) / (input.lay - rate));
         pounds(equal_profit.expected_pence.saturating_sub(normal_opt.expected_pence))
     });
 

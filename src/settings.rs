@@ -223,6 +223,8 @@ pub struct Settings {
     pub daily_offers_enabled: bool,
     #[serde(default = "default_deposit_amount")]
     pub default_deposit_amount: f64,
+    #[serde(default)]
+    pub confirm_refresh_popup: bool,
 }
 
 impl Settings {
@@ -285,6 +287,7 @@ impl Default for Settings {
             ev_auto_prune: true,
             daily_offers_enabled: true,
             default_deposit_amount: DEFAULT_DEPOSIT_AMOUNT,
+            confirm_refresh_popup: false,
         }
     }
 }

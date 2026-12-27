@@ -206,6 +206,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
         ev_auto_prune: $("ev-auto-prune").checked,
         daily_offers_enabled: $("daily-offers-enabled").checked,
         default_deposit_amount: number("default-deposit-amount") ?? 25,
+        confirm_refresh_popup: $("confirm-refresh-popup").checked,
       },
     });
     await reload({ resetMatcher: true });
@@ -694,6 +695,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       $("ev-min-threshold").value = value.ev_min_threshold ?? 0.0;
       $("ev-auto-prune").checked = value.ev_auto_prune ?? true;
       $("daily-offers-enabled").checked = value.daily_offers_enabled ?? true;
+      $("confirm-refresh-popup").checked = Boolean(value.confirm_refresh_popup);
       $("linked-blocks").checked = value.share_linked_blocks;
       $("limit-odds-api").value = api_limits?.the_odds_api ?? 500;
       $("limit-oddspapi").value = api_limits?.oddspapi ?? 250;

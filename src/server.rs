@@ -1574,6 +1574,7 @@ mod tests {
             .unwrap();
         assert_eq!(initial["value"]["match_days"], 7);
         assert_eq!(initial["value"]["max_matches"], 40);
+        assert_eq!(initial["value"]["confirm_refresh_popup"], false);
 
         let save = client
             .put(format!("{}/api/settings", server.base))
@@ -1588,7 +1589,8 @@ mod tests {
                     "share_linked_blocks": false,
                     "matched_exchange": null,
                     "match_days": 5,
-                    "max_matches": 25
+                    "max_matches": 25,
+                    "confirm_refresh_popup": true
                 }
             }))
             .send()
@@ -1617,6 +1619,7 @@ mod tests {
             .unwrap();
         assert_eq!(after["value"]["match_days"], 5);
         assert_eq!(after["value"]["max_matches"], 25);
+        assert_eq!(after["value"]["confirm_refresh_popup"], true);
         assert_eq!(after["api_limits"]["the_odds_api"], 750);
         assert_eq!(after["api_limits"]["oddspapi"], 300);
     }

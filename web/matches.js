@@ -703,22 +703,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     calculator.recalculate();
   }));
   $("clear-task").addEventListener("click", () => open(null));
-  $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
-    if (!$("scope-form").reportValidity()) return;
-    await ensureTaskStake();
-    const started = version;
-    const estimate = await api("/api/matches/refresh", "POST", scope());
-    if (version !== started) return;
-    quote = estimate;
-    $("refresh-estimate").textContent = estimateText(estimate);
-    $("refresh-dialog").showModal();
-  }));
-  $("confirm-refresh").addEventListener("click", () => run($("confirm-refresh"), "match-status", async () => {
-    if (!quote) return;
-    const id = quote.id;
-    const started = version;
-    quote = null;
-    $("refresh-dialog").close();
+  async function executeRefresh(id, started) {
     notice("match-status", "Refreshing odds…", "info");
     try {
       const data = await api("/api/matches/refresh/confirm", "POST", { id });
@@ -729,6 +714,28 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     } finally {
       if (onRefreshed) onRefreshed().catch(() => {});
     }
+  }
+  $("refresh").addEventListener("click", () => run($("refresh"), "match-status", async () => {
+    if (!$("scope-form").reportValidity()) return;
+    await ensureTaskStake();
+    const started = version;
+    const estimate = await api("/api/matches/refresh", "POST", scope());
+    if (version !== started) return;
+    if (workspace?.settings?.value?.confirm_refresh_popup) {
+      quote = estimate;
+      $("refresh-estimate").textContent = estimateText(estimate);
+      $("refresh-dialog").showModal();
+      return;
+    }
+    await executeRefresh(estimate.id, started);
+  }));
+  $("confirm-refresh").addEventListener("click", () => run($("confirm-refresh"), "match-status", async () => {
+    if (!quote) return;
+    const id = quote.id;
+    const started = version;
+    quote = null;
+    $("refresh-dialog").close();
+    await executeRefresh(id, started);
   }));
 
   return { configure, open, openBook };

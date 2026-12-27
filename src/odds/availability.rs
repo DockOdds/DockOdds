@@ -57,7 +57,7 @@ pub async fn list(
     check_league(&tx, provider, &input.league)?;
     let settings = settings::read(&tx)?;
     let exchange = settings
-        .resolve_exchange(provider)
+        .resolve_exchange_for_leagues(provider, std::slice::from_ref(&input.league))
         .map_or(settings.exchange, |(ex, _)| ex);
     let now = Utc::now();
     let books = books::visible(&tx)?
@@ -110,7 +110,7 @@ pub async fn link(
         let source_book = books::active(&tx, &id)?;
         let settings = settings::read(&tx)?;
         let exchange = settings
-            .resolve_exchange(provider)
+            .resolve_exchange_for_leagues(provider, &leagues)
             .map_or(settings.exchange, |(ex, _)| ex);
         let now = Utc::now();
         let mut target_has_feed = false;
@@ -188,7 +188,14 @@ pub fn similar_exchange_candidates(
 ) -> Result<Vec<SimilarExchange>> {
     let mut candidates = Vec::new();
     for &exchange in Exchange::ALL {
-        if exchange == current_exchange || exchange.provider_key(source).is_none() {
+        let supported = if leagues.is_empty() {
+            exchange.provider_key(source).is_some()
+        } else {
+            leagues
+                .iter()
+                .any(|league| exchange.provider_key_for_league(source, league).is_some())
+        };
+        if exchange == current_exchange || !supported {
             continue;
         }
         let mut seen_feeds = HashSet::new();
@@ -201,7 +208,7 @@ pub fn similar_exchange_candidates(
                 continue;
             }
             let fixtures = cache::load(db, source, &feed, now)?
-                .map_or(0, |saved| rank::current_back_fixtures(&saved, &feed, now));
+                .map_or(0, |saved| rank::current_back_fixtures(&saved, league, &feed, now));
             total_fixtures = total_fixtures.saturating_add(fixtures);
         }
         candidates.push(SimilarExchange {
@@ -250,7 +257,7 @@ pub fn similar_candidates_for_leagues(
                 continue;
             }
             let fixtures = cache::load(db, source, &feed, now)?
-                .map_or(0, |saved| rank::current_back_fixtures(&saved, &feed, now));
+                .map_or(0, |saved| rank::current_back_fixtures(&saved, league, &feed, now));
             total_fixtures = total_fixtures.saturating_add(fixtures);
         }
         if total_fixtures > 0 {
@@ -311,6 +318,6 @@ fn available(
         return Ok((false, 0));
     };
     let fixtures = cache::load(db, source, &feed, now)?
-        .map_or(0, |saved| rank::current_back_fixtures(&saved, &feed, now));
+        .map_or(0, |saved| rank::current_back_fixtures(&saved, league, &feed, now));
     Ok((true, fixtures))
 }

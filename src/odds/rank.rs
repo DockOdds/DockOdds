@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     Search,
-    cache::{Event, Feed, Firm, Market, Outcome, Saved},
+    cache::{Event, Feed, Firm, Market, Outcome, Saved, is_racing_league},
     links::{self, MatchLinks},
 };
 
@@ -71,7 +71,7 @@ pub(super) fn candidates<'a>(
         .snapshot
         .events
         .iter()
-        .filter(move |event| eligible(event, search, now))
+        .filter(move |event| eligible(event, league, search, now))
         .flat_map(move |event| matches_for_event(event, league, feed, search, saved, now))
 }
 
@@ -99,7 +99,13 @@ pub fn sort_and_limit(matches: &mut Vec<Match>, limit: usize) {
 }
 
 /// Counts upcoming fixtures in `saved` that carry a fresh, valid back-odds quote for `feed`.
-pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Utc>) -> usize {
+pub(super) fn current_back_fixtures(
+    saved: &Saved,
+    league: &str,
+    feed: &Feed,
+    now: DateTime<Utc>,
+) -> usize {
+    let allow_single_label = is_racing_league(league);
     saved
         .snapshot
         .events
@@ -108,7 +114,8 @@ pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Ut
             if event.commence_time <= now
                 || event.id.is_empty()
                 || event.id.len() > 128
-                || event.away_team.is_empty()
+                || event.home_team.trim().is_empty()
+                || (!allow_single_label && event.away_team.trim().is_empty())
             {
                 return false;
             }
@@ -125,16 +132,61 @@ pub(super) fn current_back_fixtures(saved: &Saved, feed: &Feed, now: DateTime<Ut
         .count()
 }
 
-fn eligible(event: &Event, search: &Search, now: DateTime<Utc>) -> bool {
+fn eligible(event: &Event, league: &str, search: &Search, now: DateTime<Utc>) -> bool {
     let start = event.commence_time;
+    let allow_single_label = is_racing_league(league);
     !event.id.is_empty()
         && event.id.len() <= 128
-        && !event.away_team.is_empty()
+        && !event.home_team.trim().is_empty()
+        && (allow_single_label || !event.away_team.trim().is_empty())
         && start > now
         && start <= now + Duration::hours(i64::from(search.hours))
         && search
             .deadline
             .is_none_or(|due| start.with_timezone(&London).date_naive() <= due)
+}
+
+/// Normalizes a runner name for racing feeds by removing leading saddlecloth numbers
+/// (e.g. `"4. Horse Name"`) and trailing country suffixes (e.g. `" (AUS)"`).
+fn racing_runner_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_number = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .and_then(|idx| {
+            if idx == 0 {
+                return None;
+            }
+            let rest = &trimmed[idx..];
+            let stripped = rest
+                .strip_prefix('.')
+                .or_else(|| rest.strip_prefix(')'))
+                .or_else(|| rest.strip_prefix('-'))?;
+            Some(stripped.trim_start())
+        })
+        .unwrap_or(trimmed);
+    let without_country = without_number
+        .rsplit_once(" (")
+        .and_then(|(head, tail)| {
+            let code = tail.strip_suffix(')')?;
+            let is_country = (2..=3).contains(&code.len())
+                && code.bytes().all(|b| b.is_ascii_alphabetic());
+            is_country.then_some(head.trim_end())
+        })
+        .unwrap_or(without_number);
+    without_country
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+/// Compares back and lay outcome labels, applying runner-name normalization for racing feeds.
+fn same_outcome(a: &str, b: &str, racing: bool) -> bool {
+    if !racing {
+        return a == b;
+    }
+    let left = racing_runner_key(a);
+    !left.is_empty() && left == racing_runner_key(b)
 }
 
 fn matches_for_event(
@@ -150,6 +202,12 @@ fn matches_for_event(
     else {
         return Vec::new();
     };
+    let racing = is_racing_league(league);
+    let event_label = if event.away_team.trim().is_empty() {
+        event.home_team.trim().to_owned()
+    } else {
+        format!("{} v {}", event.home_team, event.away_team)
+    };
     back.1
         .outcomes
         .iter()
@@ -158,12 +216,12 @@ fn matches_for_event(
                 .1
                 .outcomes
                 .iter()
-                .filter(|other| other.name == outcome.name))?;
+                .filter(|other| same_outcome(&other.name, &outcome.name, racing)))?;
             one(back
                 .1
                 .outcomes
                 .iter()
-                .filter(|other| other.name == outcome.name))?;
+                .filter(|other| same_outcome(&other.name, &outcome.name, racing)))?;
             let prices = Prices {
                 back: outcome.price,
                 lay: opposite.price,
@@ -233,7 +291,7 @@ fn matches_for_event(
                     league: league.to_owned(),
                     starts_at: event.commence_time,
                 },
-                event: format!("{} v {}", event.home_team, event.away_team),
+                event: event_label.clone(),
                 selection: outcome.name.clone(),
                 status,
                 available,
@@ -443,7 +501,95 @@ mod tests {
                 .all(|row| row.prices.is_none() && row.result.is_none() && row.odds_diff.is_none())
         );
 
-        assert_eq!(current_back_fixtures(&saved, &feed, now), 5);
+        assert_eq!(current_back_fixtures(&saved, "soccer_epl", &feed, now), 5);
+    }
+
+    #[test]
+    fn ranks_horse_racing_events_with_empty_away_team_and_runner_number_prefixes() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 27, 8, 0, 0).unwrap();
+        let off = now + Duration::hours(2);
+        let fresh = Some(now - Duration::minutes(3));
+        let feed = Feed {
+            key: "propline/horse_racing/tab_au/betfair_ex_uk".into(),
+            back: "tab_au".into(),
+            lay: "betfair_ex_uk",
+            remote_back: "tab_au".into(),
+            remote_lay: "betfair_ex",
+        };
+        let mut search = sample_search(Filters::default());
+        search.book_id = "tabau".into();
+        search.bookmaker = "TAB AU".into();
+        search.sport = "horse_racing".into();
+        search.scope_label = "Horse Racing".into();
+        search.leagues = vec!["horse_racing".into()];
+        search.source = Source::PropLine;
+        search.settings.exchange = Exchange::BetfairExUk;
+        search.resolved_exchange = Some(Exchange::BetfairExUk);
+        search.targets = vec![super::super::FeedTarget {
+            league: "horse_racing".into(),
+            feed: feed.clone(),
+            mapped_from: None,
+        }];
+
+        let race = Event {
+            id: "race-r7".into(),
+            home_team: "Flemington R7".into(),
+            away_team: String::new(),
+            commence_time: off,
+            bookmakers: vec![
+                Firm {
+                    key: "tab_au".into(),
+                    last_update: fresh,
+                    link: None,
+                    markets: vec![Market {
+                        key: "h2h".into(),
+                        last_update: fresh,
+                        link: None,
+                        outcomes: vec![Outcome {
+                            name: "4. Pride Of Jenni (AUS)".into(),
+                            price: 4.5,
+                            last_update: fresh,
+                            bet_limit: None,
+                            link: None,
+                        }],
+                    }],
+                },
+                Firm {
+                    key: "betfair_ex_uk".into(),
+                    last_update: fresh,
+                    link: None,
+                    markets: vec![Market {
+                        key: "h2h_lay".into(),
+                        last_update: fresh,
+                        link: None,
+                        outcomes: vec![Outcome {
+                            name: "Pride Of Jenni".into(),
+                            price: 4.6,
+                            last_update: fresh,
+                            bet_limit: Some(150.0),
+                            link: None,
+                        }],
+                    }],
+                },
+            ],
+        };
+        let saved = Saved {
+            snapshot: super::super::cache::Snapshot {
+                fetched_at: now - Duration::minutes(3),
+                events: vec![race],
+            },
+            hours: 6,
+            expires_at: now + Duration::hours(5),
+        };
+
+        assert_eq!(current_back_fixtures(&saved, "horse_racing", &feed, now), 1);
+        assert_eq!(current_back_fixtures(&saved, "soccer_epl", &feed, now), 0);
+
+        let results = rank_for_league(&saved, &search, "horse_racing", &feed, now);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].event, "Flemington R7");
+        assert_eq!(results[0].selection, "4. Pride Of Jenni (AUS)");
+        assert_eq!(results[0].status, Status::Ready);
     }
 
     #[test]

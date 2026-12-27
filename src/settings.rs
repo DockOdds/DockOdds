@@ -108,6 +108,18 @@ impl Exchange {
         }
     }
 
+    /// Returns the provider's remote exchange key for `(source, league)`, accounting
+    /// for sport-specific exchange coverage such as PropLine horse racing (`betfair_ex` only).
+    pub fn provider_key_for_league(self, source: Source, league: &str) -> Option<&'static str> {
+        if source == Source::PropLine && crate::odds::cache::is_racing_league(league) {
+            return match self {
+                Self::BetfairExUk => Some("betfair_ex"),
+                Self::Smarkets | Self::Matchbook => None,
+            };
+        }
+        self.provider_key(source)
+    }
+
     pub(crate) fn default_commission(self) -> f64 {
         match self {
             Self::Smarkets => 2.0,
@@ -211,18 +223,32 @@ pub struct Settings {
     pub daily_offers_enabled: bool,
     #[serde(default = "default_deposit_amount")]
     pub default_deposit_amount: f64,
+    #[serde(default)]
+    pub confirm_refresh_popup: bool,
 }
 
 impl Settings {
-    /// Resolves the exchange feed key for `source`, falling back to `matched_exchange`.
-    pub fn resolve_exchange(self, source: Source) -> Option<(Exchange, Option<&'static str>)> {
-        if self.exchange.provider_key(source).is_some() {
+    /// Resolves the exchange feed key for `(source, leagues)`, falling back to `matched_exchange`
+    /// when the primary exchange has no coverage for any league in `leagues`.
+    pub fn resolve_exchange_for_leagues(
+        self,
+        source: Source,
+        leagues: &[String],
+    ) -> Option<(Exchange, Option<&'static str>)> {
+        let supports_any = |exchange: Exchange| {
+            if leagues.is_empty() {
+                exchange.provider_key(source).is_some()
+            } else {
+                leagues
+                    .iter()
+                    .any(|league| exchange.provider_key_for_league(source, league).is_some())
+            }
+        };
+        if supports_any(self.exchange) {
             return Some((self.exchange, None));
         }
         let matched = self.matched_exchange.filter(|&other| other != self.exchange)?;
-        matched
-            .provider_key(source)
-            .map(|_| (matched, Some(matched.name())))
+        supports_any(matched).then_some((matched, Some(matched.name())))
     }
 
     /// Returns the configured `(min, max)` decimal back-odds bounds for `mode`.
@@ -261,6 +287,7 @@ impl Default for Settings {
             ev_auto_prune: true,
             daily_offers_enabled: true,
             default_deposit_amount: DEFAULT_DEPOSIT_AMOUNT,
+            confirm_refresh_popup: false,
         }
     }
 }

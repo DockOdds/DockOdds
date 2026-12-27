@@ -11,20 +11,25 @@ use std::collections::HashSet;
 
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
+use chrono_tz::Europe::London;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    books,
     calculator::pence,
     calculators::MoneyBackScope,
     football,
     ledger::Fixture,
     server::{App, Error, Result, Shared},
-    settings::{Exchange, MAX_MAX_MATCHES, MIN_MAX_MATCHES, valid_stake},
-    tasks::{AccaRules, Details, Format, Task},
+    settings::{self, Exchange, MAX_MAX_MATCHES, MIN_MAX_MATCHES, Source, valid_stake},
+    tasks::{AccaRules, Details, Filters, Format, Task},
 };
 
-use super::{Scope, Search, cache, rank, search_for_format};
+use super::{
+    AvailableProvider, FeedTarget, Scope, Search, availability, available_providers, cache, rank,
+    reference_targets, search_for_format,
+};
 use combinations::Acca;
 
 const MAX_QUOTES: usize = 1_024;
@@ -52,7 +57,30 @@ pub struct Board {
     accas: Vec<Acca>,
     fixtures: usize,
     limited: bool,
+    provider: Source,
+    exchange_linked: bool,
     mapped_exchange: Option<&'static str>,
+    feed_linked: bool,
+    mapped_from: Option<String>,
+    provider_configured: bool,
+    available_providers: Vec<AvailableProvider>,
+    deadline_passed: bool,
+    saved_snapshots: usize,
+    fresh_snapshots: usize,
+    expired_fixtures: usize,
+    filtered_fixtures: usize,
+    last_refreshed_at: Option<DateTime<Utc>>,
+    similar_exchanges: Vec<availability::SimilarExchange>,
+    similar_books: Vec<availability::SimilarBook>,
+}
+
+struct QuoteLoad {
+    quotes: Vec<Leg>,
+    capped: bool,
+    saved_snapshots: usize,
+    fresh_snapshots: usize,
+    expired_fixtures: usize,
+    filtered_fixtures: usize,
     last_refreshed_at: Option<DateTime<Utc>>,
 }
 
@@ -94,24 +122,79 @@ struct Leg {
 pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Result<Json<Board>> {
     input.validate()?;
     tokio::task::spawn_blocking(move || {
+        let now = Utc::now();
         let mut db = app.store.open()?;
         let tx = db.transaction()?;
-        let (scope, _) = input.resolve(&app, &tx)?;
-        let (quotes, capped, last_refreshed_at) = load_quotes(&tx, &scope, &input.rules)?;
-        drop(tx);
+        let (scope, _) = input.resolve(&app, &tx, false)?;
+        let mut mapped_from = scope.mapped_from.clone();
+        let mut loaded = load_quotes(&tx, &scope, &scope.targets, &input.rules, now)?;
+        if loaded.quotes.is_empty()
+            && !scope.targets.is_empty()
+            && let Some((ref_name, ref_targets)) = reference_targets(&tx, &scope)?
+        {
+            let ref_scope = Search {
+                mapped_from: Some(ref_name.clone()),
+                ..scope.clone()
+            };
+            let ref_loaded = load_quotes(&tx, &ref_scope, &ref_targets, &input.rules, now)?;
+            if !ref_loaded.quotes.is_empty() {
+                loaded = ref_loaded;
+                mapped_from = Some(ref_name);
+            }
+        }
 
-        let fixtures = quotes
+        let deadline_passed = scope
+            .deadline
+            .is_some_and(|due| due < now.with_timezone(&London).date_naive());
+        let similar_exchanges =
+            if scope.resolved_exchange.is_none() && scope.source != Source::Manual && !deadline_passed {
+                let book = books::active(&tx, &scope.book_id)?;
+                availability::similar_exchange_candidates(
+                    &tx,
+                    scope.source,
+                    &scope.leagues,
+                    &scope.book_id,
+                    &book,
+                    scope.settings.exchange,
+                    now,
+                )?
+            } else {
+                Vec::new()
+            };
+        let fixtures = loaded
+            .quotes
             .iter()
             .map(|leg| &leg.fixture.id)
             .collect::<HashSet<_>>()
             .len();
+        let similar_books = if let Some(exchange) = scope.resolved_exchange
+            && (scope.targets.is_empty() || fixtures < input.rules.legs)
+            && scope.source != Source::Manual
+            && !deadline_passed
+        {
+            availability::similar_candidates_for_leagues(
+                &tx,
+                scope.source,
+                exchange,
+                &scope.leagues,
+                &scope.book_id,
+                scope.targets.is_empty(),
+                now,
+            )?
+        } else {
+            Vec::new()
+        };
+        let provider_configured = settings::provider_key(&app, scope.source)?.is_some();
+        let available_providers = available_providers(&app, scope.source)?;
+        drop(tx);
+
         let limit = scope
             .settings
             .max_matches
             .clamp(MIN_MAX_MATCHES, MAX_MAX_MATCHES);
         let (accas, limited) = if let Some(mb) = input.money_back {
             combinations::best_money_back(
-                quotes,
+                loaded.quotes,
                 &input.rules,
                 usize::from(limit),
                 scope.stake,
@@ -119,14 +202,27 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
                 mb,
             )
         } else {
-            combinations::closest(quotes, &input.rules, usize::from(limit))
+            combinations::closest(loaded.quotes, &input.rules, usize::from(limit))
         };
         Ok(Json(Board {
             accas,
             fixtures,
-            limited: limited || capped,
+            limited: limited || loaded.capped,
+            provider: scope.source,
+            exchange_linked: scope.resolved_exchange.is_some(),
             mapped_exchange: scope.mapped_exchange,
-            last_refreshed_at,
+            feed_linked: !scope.targets.is_empty(),
+            mapped_from,
+            provider_configured,
+            available_providers,
+            deadline_passed,
+            saved_snapshots: loaded.saved_snapshots,
+            fresh_snapshots: loaded.fresh_snapshots,
+            expired_fixtures: loaded.expired_fixtures,
+            filtered_fixtures: loaded.filtered_fixtures,
+            last_refreshed_at: loaded.last_refreshed_at,
+            similar_exchanges,
+            similar_books,
         }))
     })
     .await
@@ -146,14 +242,15 @@ impl Request {
         if picks.len() != self.rules.legs || self.stake.is_none() {
             return Err(Error::bad("Check the acca stake and number of legs."));
         }
-        let (scope, details) = self.resolve(app, db)?;
+        let (scope, details) = self.resolve(app, db, true)?;
         let task = details
             .ok_or_else(|| Error::bad("Open an acca to-do first."))?
             .task;
         if exchange != scope.settings.exchange {
             return Err(Error::bad("The exchange changed. Search saved odds again."));
         }
-        let (mut quotes, _, _) = load_quotes(db, &scope, &self.rules)?;
+        let loaded = load_quotes(db, &scope, &scope.targets, &self.rules, Utc::now())?;
+        let mut quotes = loaded.quotes;
         quotes.retain(|quote| picks.iter().any(|pick| pick.matches(quote)));
         let (mut matches, _) = combinations::closest(quotes, &self.rules, 1);
         let comparison = matches.pop().ok_or(Error(
@@ -198,7 +295,12 @@ impl Request {
 
     /// Apply the saved bet type, stake, league, deadline and offer filters to every leg.
     /// Reject weakened acca limits before looking up any selections.
-    fn resolve(&self, app: &App, db: &Connection) -> Result<(Search, Option<Details>)> {
+    fn resolve(
+        &self,
+        app: &App,
+        db: &Connection,
+        require_targets: bool,
+    ) -> Result<(Search, Option<Details>)> {
         let input = Scope {
             book: Some(self.book.clone()),
             sport: self.sport.clone(),
@@ -211,7 +313,7 @@ impl Request {
             money_back: None,
         };
         let (mut scope, details) = search_for_format(app, db, &input, Format::Accumulator)?;
-        if scope.targets.is_empty() {
+        if require_targets && scope.targets.is_empty() {
             return Err(Error::bad(
                 "No linked feed for this bookmaker and exchange in this search.",
             ));
@@ -254,26 +356,47 @@ impl Pick {
     }
 }
 
-/// Collect distinct fresh selections from the chosen feeds, reporting any input cap and newest fetch time.
+/// Collect distinct fresh selections from the chosen feeds, reporting any input cap, newest fetch time, and empty-search diagnostics.
 /// Missing prices indicate expired or unverified quotes in the shared singles matcher.
 fn load_quotes(
     db: &Connection,
     scope: &Search,
+    targets: &[FeedTarget],
     input: &AccaRules,
-) -> Result<(Vec<Leg>, bool, Option<DateTime<Utc>>)> {
-    let now = Utc::now();
+    now: DateTime<Utc>,
+) -> Result<QuoteLoad> {
     let mut quotes = Vec::new();
     let mut seen = HashSet::new();
+    let mut saved_snapshots = 0usize;
+    let mut fresh_snapshots = 0usize;
+    let mut expired_ids = HashSet::new();
+    let mut fresh_ids = HashSet::new();
     let mut last_refreshed_at: Option<DateTime<Utc>> = None;
     let mut capped = false;
-    for target in &scope.targets {
+    let relaxed_scope = Search {
+        filters: Filters::default(),
+        ..scope.clone()
+    };
+
+    for target in targets {
         let Some(saved) = cache::load(db, scope.source, &target.feed, now)? else {
             continue;
         };
+        saved_snapshots = saved_snapshots.saturating_add(1);
+        if saved.expires_at > now {
+            fresh_snapshots = fresh_snapshots.saturating_add(1);
+        }
         last_refreshed_at = Some(match last_refreshed_at {
             Some(prev) => prev.max(saved.snapshot.fetched_at),
             None => saved.snapshot.fetched_at,
         });
+        for row in rank::candidates(&saved, &relaxed_scope, &target.league, &target.feed, now) {
+            if row.prices.is_some() {
+                fresh_ids.insert(row.fixture.id);
+            } else {
+                expired_ids.insert(row.fixture.id);
+            }
+        }
         if capped {
             continue;
         }
@@ -308,7 +431,25 @@ fn load_quotes(
             });
         }
     }
-    Ok((quotes, capped, last_refreshed_at))
+    let kept_ids: HashSet<&str> = quotes.iter().map(|leg| leg.fixture.id.as_str()).collect();
+    let filtered_fixtures = fresh_ids
+        .iter()
+        .filter(|id| !kept_ids.contains(id.as_str()))
+        .count();
+    let expired_fixtures = expired_ids
+        .iter()
+        .filter(|id| !fresh_ids.contains(id.as_str()))
+        .count();
+
+    Ok(QuoteLoad {
+        quotes,
+        capped,
+        saved_snapshots,
+        fresh_snapshots,
+        expired_fixtures,
+        filtered_fixtures,
+        last_refreshed_at,
+    })
 }
 
 /// Use nine decimal places for inclusive gap boundaries, e.g. 2.05 minus 2.00.

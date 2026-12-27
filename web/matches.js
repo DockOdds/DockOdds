@@ -13,6 +13,9 @@ const statusMeta = {
   unverified: ["Check price times", "warn"],
 };
 
+const LIVE_REFRESH_INTERVAL_MS = 60_000;
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
 export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExchange, openCalculator, openAccaCatcher }) {
   let workspace;
   let task = null;
@@ -24,6 +27,150 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
   let accaMode = false;
   let evRateLoaded = false;
   let defaultRetentionPct = 75;
+  let lastRefreshedAt = null;
+  let lastUserActivityAt = Date.now();
+  let lastMoveMarkAt = 0;
+  let liveRefreshInFlight = false;
+  let lastLiveAttemptAt = 0;
+  let livePausedReason = "";
+
+  function formatTimeSince(iso) {
+    if (!iso) return "Not refreshed yet";
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return "Not refreshed yet";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 10) return "Last refreshed just now";
+    if (diffSec < 60) return "Last refreshed " + diffSec + "s ago";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return "Last refreshed " + mins + "m ago";
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs < 24) return "Last refreshed " + hrs + "h " + remMins + "m ago";
+    const days = Math.floor(hrs / 24);
+    return "Last refreshed " + days + "d ago";
+  }
+
+  function isActivelyViewingMatcher() {
+    const page = $("matches");
+    return document.visibilityState === "visible"
+      && Boolean(page && !page.hidden)
+      && (Date.now() - lastUserActivityAt) < IDLE_TIMEOUT_MS;
+  }
+
+  function updateRefreshMeta() {
+    const ageEl = $("match-refreshed-age");
+    if (ageEl) ageEl.textContent = formatTimeSince(lastRefreshedAt);
+    const toggle = $("match-auto-refresh");
+    const stateEl = $("match-auto-refresh-state");
+    const enabled = Boolean(workspace?.settings?.value?.auto_refresh_enabled);
+    const manual = workspace?.settings?.provider === "manual";
+    if (toggle) {
+      toggle.checked = enabled;
+      toggle.disabled = manual;
+    }
+    if (!stateEl) return;
+    if (!enabled || manual) {
+      stateEl.hidden = true;
+      stateEl.textContent = "";
+      return;
+    }
+    stateEl.hidden = false;
+    if (liveRefreshInFlight) {
+      stateEl.textContent = "Refreshing cache…";
+    } else if (livePausedReason === "quota_limit") {
+      stateEl.textContent = "Paused (API cap reached)";
+    } else if (livePausedReason === "provider_error") {
+      stateEl.textContent = "Last live refresh failed — keeping cached odds";
+    } else if (document.visibilityState !== "visible" || $("matches")?.hidden) {
+      stateEl.textContent = "Paused (saving API)";
+    } else if ((Date.now() - lastUserActivityAt) >= IDLE_TIMEOUT_MS) {
+      stateEl.textContent = "Paused (idle — saving API)";
+    } else {
+      const refMs = Math.max(
+        lastLiveAttemptAt,
+        lastRefreshedAt ? (Date.parse(lastRefreshedAt) || 0) : 0,
+      );
+      const waitSec = Math.max(0, Math.ceil((refMs + LIVE_REFRESH_INTERVAL_MS - Date.now()) / 1000));
+      stateEl.textContent = waitSec > 0 ? "Live · next in " + waitSec + "s" : "Live · due now";
+    }
+  }
+
+  function setLastRefreshed(iso) {
+    lastRefreshedAt = iso ?? null;
+    updateRefreshMeta();
+  }
+
+  function markUserActivity() {
+    const wasIdle = (Date.now() - lastUserActivityAt) >= IDLE_TIMEOUT_MS;
+    lastUserActivityAt = Date.now();
+    if (wasIdle) {
+      updateRefreshMeta();
+      maybeLiveRefresh();
+    }
+  }
+
+  for (const evt of ["pointerdown", "keydown", "scroll", "touchstart"]) {
+    window.addEventListener(evt, markUserActivity, { passive: true });
+  }
+  window.addEventListener("mousemove", () => {
+    const now = Date.now();
+    if (now - lastMoveMarkAt >= 10_000) {
+      lastMoveMarkAt = now;
+      markUserActivity();
+    }
+  }, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      lastUserActivityAt = Date.now();
+      maybeLiveRefresh();
+    }
+    updateRefreshMeta();
+  });
+
+  async function maybeLiveRefresh() {
+    updateRefreshMeta();
+    if (!workspace?.settings?.value?.auto_refresh_enabled) return;
+    if (workspace?.settings?.provider === "manual") return;
+    if (!isActivelyViewingMatcher()) return;
+    if (liveRefreshInFlight || livePausedReason === "quota_limit") return;
+    if (!$("match-book").value) return;
+    const now = Date.now();
+    const refMs = Math.max(
+      lastLiveAttemptAt,
+      lastRefreshedAt ? (Date.parse(lastRefreshedAt) || 0) : 0,
+    );
+    if (now - refMs < LIVE_REFRESH_INTERVAL_MS) return;
+
+    liveRefreshInFlight = true;
+    lastLiveAttemptAt = now;
+    const started = version;
+    updateRefreshMeta();
+    try {
+      const res = await api("/api/matches/refresh/live", "POST", scope());
+      if (version !== started) return;
+      if (res.last_refreshed_at) lastRefreshedAt = res.last_refreshed_at;
+      if (res.skipped_reason === "quota_limit") {
+        livePausedReason = "quota_limit";
+      } else if (res.skipped_reason === "provider_error") {
+        livePausedReason = "provider_error";
+      } else if (res.refreshed) {
+        livePausedReason = "";
+        if (accaMode) {
+          await compareAccas();
+        } else if (res.board) {
+          render(res.board, { synced: false });
+        }
+        if (onRefreshed) onRefreshed().catch(() => {});
+      }
+    } catch {
+      if (version === started) livePausedReason = "provider_error";
+    } finally {
+      liveRefreshInFlight = false;
+      updateRefreshMeta();
+    }
+  }
+
+  window.setInterval(maybeLiveRefresh, 5_000);
   const calculator = setupCalculator({
     scope,
     settings: () => workspace.settings.value,
@@ -193,6 +340,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       : ex;
     $("matcher-source").textContent = [providerName(settings.provider), matched, "saved odds"].join(" · ");
     $("commission-note").textContent = ex + " " + settings.value.commission + "%";
+    updateRefreshMeta();
   }
 
   function configure(data, reset) {
@@ -337,6 +485,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     else calculator.recalculate();
     hideSimilar();
     notice("match-status");
+    livePausedReason = "";
+    setLastRefreshed(null);
   }
 
   async function compareAccas() {
@@ -348,6 +498,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const exchange = workspace.settings.value.exchange;
     const data = await api("/api/accas", "POST", request);
     if (started !== version) return;
+    setLastRefreshed(data.last_refreshed_at);
     notice("match-status");
     const log = request.task_id ? async (acca, id) => {
       if (started !== version) return;
@@ -407,6 +558,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
 
   function render(data, { synced = false } = {}) {
     lastProvider = data.provider;
+    setLastRefreshed(data.last_refreshed_at);
     hideSimilar();
     currentMatches = data.matches;
     if (!currentMatches.some(match => matchKey(match) === selectedKey)) {
@@ -703,12 +855,28 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     calculator.recalculate();
   }));
   $("clear-task").addEventListener("click", () => open(null));
+  $("match-auto-refresh")?.addEventListener("change", () => run($("match-auto-refresh"), "match-status", async () => {
+    const enabled = $("match-auto-refresh").checked;
+    const saved = await api("/api/settings/auto-refresh", "PUT", { enabled });
+    if (workspace?.settings?.value) {
+      workspace.settings.value.auto_refresh_enabled = Boolean(saved.auto_refresh_enabled);
+    }
+    const settingsToggle = $("auto-refresh-enabled");
+    if (settingsToggle) settingsToggle.checked = Boolean(saved.auto_refresh_enabled);
+    livePausedReason = "";
+    lastLiveAttemptAt = 0;
+    updateRefreshMeta();
+    if (saved.auto_refresh_enabled) {
+      maybeLiveRefresh();
+    }
+  }));
   async function executeRefresh(id, started) {
     notice("match-status", "Refreshing odds…", "info");
     try {
       const data = await api("/api/matches/refresh/confirm", "POST", { id });
       if (version === started) {
         selectedKey = "";
+        livePausedReason = "";
         render(data, { synced: true });
       }
     } finally {

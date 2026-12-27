@@ -10,6 +10,11 @@ mod papi;
 mod propline;
 mod quota;
 
+pub(super) use propline::{
+    ensure_quota_checked as propline_ensure_quota_checked,
+    fetch_batch as propline_fetch_batch,
+};
+
 use std::time::Duration;
 
 use reqwest::{Client, Response};

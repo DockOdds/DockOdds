@@ -225,6 +225,8 @@ pub struct Settings {
     pub default_deposit_amount: f64,
     #[serde(default)]
     pub confirm_refresh_popup: bool,
+    #[serde(default)]
+    pub auto_refresh_enabled: bool,
 }
 
 impl Settings {
@@ -288,6 +290,7 @@ impl Default for Settings {
             daily_offers_enabled: true,
             default_deposit_amount: DEFAULT_DEPOSIT_AMOUNT,
             confirm_refresh_popup: false,
+            auto_refresh_enabled: false,
         }
     }
 }
@@ -700,6 +703,25 @@ pub async fn save_provider(
     store::put(&tx, "settings", "football", &football)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct AutoRefreshInput {
+    enabled: bool,
+}
+
+/// HTTP handler for `PUT /api/settings/auto-refresh`; enables or disables active-client 1m cache refresh.
+pub async fn save_auto_refresh(
+    State(app): State<Shared>,
+    Json(input): Json<AutoRefreshInput>,
+) -> Result<Json<Value>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut value = read(&tx)?;
+    value.auto_refresh_enabled = input.enabled;
+    store::put(&tx, "settings", "default", &value)?;
+    tx.commit()?;
+    Ok(Json(json!({ "auto_refresh_enabled": value.auto_refresh_enabled })))
 }
 
 #[derive(Deserialize)]

@@ -496,6 +496,14 @@
                 <button class="primary" id="compare">Search matches</button>
                 <button id="refresh" type="button">Get fresh matches</button>
               </div>
+              <div class="refresh-meta" id="match-refresh-meta">
+                <span class="muted small" id="match-refreshed-age">Not refreshed yet</span>
+                <label class="check small auto-refresh-toggle" id="match-auto-refresh-label">
+                  <input id="match-auto-refresh" type="checkbox">
+                  <span>Auto-refresh (1m while active)</span>
+                </label>
+                <span class="muted small" id="match-auto-refresh-state" hidden></span>
+              </div>
             </form>
             <p class="notice" id="match-status" role="status"></p>
             <div class="match-similar" id="match-exchange-similar-panel" hidden>
@@ -1282,6 +1290,7 @@
               <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
               <label class="check"><input id="daily-offers-enabled" type="checkbox" checked> Show Daily Offers tab when daily spinners/offers are configured</label>
               <label class="check"><input id="confirm-refresh-popup" type="checkbox"> Show confirmation popup with cost estimate before refreshing provider odds</label>
+              <label class="check"><input id="auto-refresh-enabled" type="checkbox"> Auto-refresh Odds Search cache every 1 minute while actively viewing (pauses when hidden or idle to save API quota)</label>
               <div class="actions">
                 <button class="primary">Save settings</button>
               </div>

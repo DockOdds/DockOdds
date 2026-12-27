@@ -10,7 +10,7 @@ mod combinations;
 use std::collections::HashSet;
 
 use axum::{Json, extract::State, http::StatusCode};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,7 @@ pub struct Board {
     fixtures: usize,
     limited: bool,
     mapped_exchange: Option<&'static str>,
+    last_refreshed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +97,7 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
         let mut db = app.store.open()?;
         let tx = db.transaction()?;
         let (scope, _) = input.resolve(&app, &tx)?;
-        let (quotes, capped) = load_quotes(&tx, &scope, &input.rules)?;
+        let (quotes, capped, last_refreshed_at) = load_quotes(&tx, &scope, &input.rules)?;
         drop(tx);
 
         let fixtures = quotes
@@ -125,6 +126,7 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
             fixtures,
             limited: limited || capped,
             mapped_exchange: scope.mapped_exchange,
+            last_refreshed_at,
         }))
     })
     .await
@@ -151,7 +153,7 @@ impl Request {
         if exchange != scope.settings.exchange {
             return Err(Error::bad("The exchange changed. Search saved odds again."));
         }
-        let (mut quotes, _) = load_quotes(db, &scope, &self.rules)?;
+        let (mut quotes, _, _) = load_quotes(db, &scope, &self.rules)?;
         quotes.retain(|quote| picks.iter().any(|pick| pick.matches(quote)));
         let (mut matches, _) = combinations::closest(quotes, &self.rules, 1);
         let comparison = matches.pop().ok_or(Error(
@@ -252,16 +254,29 @@ impl Pick {
     }
 }
 
-/// Collect distinct fresh selections from the chosen feeds, reporting any input cap.
+/// Collect distinct fresh selections from the chosen feeds, reporting any input cap and newest fetch time.
 /// Missing prices indicate expired or unverified quotes in the shared singles matcher.
-fn load_quotes(db: &Connection, scope: &Search, input: &AccaRules) -> Result<(Vec<Leg>, bool)> {
+fn load_quotes(
+    db: &Connection,
+    scope: &Search,
+    input: &AccaRules,
+) -> Result<(Vec<Leg>, bool, Option<DateTime<Utc>>)> {
     let now = Utc::now();
     let mut quotes = Vec::new();
     let mut seen = HashSet::new();
+    let mut last_refreshed_at: Option<DateTime<Utc>> = None;
+    let mut capped = false;
     for target in &scope.targets {
         let Some(saved) = cache::load(db, scope.source, &target.feed, now)? else {
             continue;
         };
+        last_refreshed_at = Some(match last_refreshed_at {
+            Some(prev) => prev.max(saved.snapshot.fetched_at),
+            None => saved.snapshot.fetched_at,
+        });
+        if capped {
+            continue;
+        }
         for row in rank::candidates(&saved, scope, &target.league, &target.feed, now) {
             let Some(prices) = row.prices else {
                 continue;
@@ -278,7 +293,8 @@ fn load_quotes(db: &Connection, scope: &Search, input: &AccaRules) -> Result<(Ve
                 continue;
             }
             if quotes.len() == MAX_QUOTES {
-                return Ok((quotes, true));
+                capped = true;
+                break;
             }
             quotes.push(Leg {
                 fixture: row.fixture,
@@ -292,7 +308,7 @@ fn load_quotes(db: &Connection, scope: &Search, input: &AccaRules) -> Result<(Ve
             });
         }
     }
-    Ok((quotes, false))
+    Ok((quotes, capped, last_refreshed_at))
 }
 
 /// Use nine decimal places for inclusive gap boundaries, e.g. 2.05 minus 2.00.

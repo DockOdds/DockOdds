@@ -154,8 +154,13 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/matches/select", post(odds::select))
         .route("/api/matches/refresh", post(odds::refresh::prepare))
         .route("/api/matches/refresh/confirm", post(odds::refresh::confirm))
+        .route("/api/matches/refresh/live", post(odds::refresh::live))
         .route("/api/settings", get(settings::show).put(settings::save))
         .route("/api/settings/provider", put(settings::save_provider))
+        .route(
+            "/api/settings/auto-refresh",
+            put(settings::save_auto_refresh),
+        )
         .route(
             "/api/settings/matched-exchange",
             put(settings::save_matched_exchange),
@@ -4909,5 +4914,192 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(rows[0]["event"], "Randwick R5");
         assert_eq!(rows[0]["selection"], "3. Via Sistina (IRE)");
         assert_eq!(rows[0]["status"], "ready");
+    }
+
+    #[tokio::test]
+    async fn live_auto_refresh_enforces_opt_in_cooldown_quota_and_reports_last_refreshed_at() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        let pl_key = format!("plkey-{}", store::id());
+        let key_res = client
+            .put(format!("{}/api/settings/keys/propline", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "key": pl_key }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(key_res.status(), StatusCode::NO_CONTENT);
+
+        let book_res = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "bet365", "feed": "bet365", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(book_res.status(), StatusCode::CREATED);
+
+        // 1. Live refresh is disabled by default and fails closed with 403.
+        let disabled = client
+            .post(format!("{}/api/matches/refresh/live", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disabled.status(), StatusCode::FORBIDDEN);
+
+        // 2. Enable opt-in auto-refresh via dedicated toggle endpoint.
+        let toggle: Value = client
+            .put(format!("{}/api/settings/auto-refresh", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(toggle["auto_refresh_enabled"], true);
+
+        // 3. Seed a 10-second-old cached snapshot; /api/matches & /api/accas report last_refreshed_at,
+        // and /api/matches/refresh/live skips with "cooldown" (0 external requests!).
+        let recent_at = Utc::now() - Duration::seconds(10);
+        {
+            let db = server.store.open().unwrap();
+            store::put(
+                &db,
+                "odds",
+                "propline/soccer_epl/bet365/smarkets",
+                &json!({
+                    "fetched_at": recent_at.to_rfc3339(),
+                    "events": [{
+                        "id": "evt-live-1",
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "commence_time": (Utc::now() + Duration::hours(4)).to_rfc3339(),
+                        "bookmakers": [
+                            {
+                                "key": "bet365",
+                                "last_update": recent_at.to_rfc3339(),
+                                "markets": [{
+                                    "key": "h2h",
+                                    "last_update": recent_at.to_rfc3339(),
+                                    "outcomes": [{ "name": "Arsenal", "price": 2.1, "last_update": recent_at.to_rfc3339() }]
+                                }]
+                            },
+                            {
+                                "key": "smarkets",
+                                "last_update": recent_at.to_rfc3339(),
+                                "markets": [{
+                                    "key": "h2h_lay",
+                                    "last_update": recent_at.to_rfc3339(),
+                                    "outcomes": [{ "name": "Arsenal", "price": 2.12, "last_update": recent_at.to_rfc3339(), "bet_limit": 200.0 }]
+                                }]
+                            }
+                        ]
+                    }]
+                }),
+            )
+            .unwrap();
+        }
+
+        let matches_board: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(matches_board["last_refreshed_at"].as_str().is_some());
+
+        let accas_board: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl", "legs": 2 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(accas_board["last_refreshed_at"].as_str().is_some());
+
+        let cooldown: Value = client
+            .post(format!("{}/api/matches/refresh/live", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cooldown["refreshed"], false);
+        assert_eq!(cooldown["skipped_reason"], "cooldown");
+        assert!(cooldown["last_refreshed_at"].as_str().is_some());
+
+        // 4. With an older snapshot and daily cap = 0, live refresh skips with "quota_limit"
+        // and preserves the existing cached snapshot untouched.
+        let stale_at = Utc::now() - Duration::minutes(3);
+        {
+            let db = server.store.open().unwrap();
+            let mut snap: odds::cache::Snapshot =
+                store::get(&db, "odds", "propline/soccer_epl/bet365/smarkets")
+                    .unwrap()
+                    .unwrap();
+            snap.fetched_at = stale_at;
+            store::put(&db, "odds", "propline/soccer_epl/bet365/smarkets", &snap).unwrap();
+        }
+        let cap_res = client
+            .put(format!("{}/api/settings/api-limits", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "the_odds_api": 500, "oddspapi": 250, "propline": 0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cap_res.status(), StatusCode::NO_CONTENT);
+
+        let capped: Value = client
+            .post(format!("{}/api/matches/refresh/live", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(capped["refreshed"], false);
+        assert_eq!(capped["skipped_reason"], "quota_limit");
+
+        // Cached snapshot was preserved untouched.
+        let still_cached: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(still_cached["matches"].as_array().unwrap().len(), 1);
     }
 }

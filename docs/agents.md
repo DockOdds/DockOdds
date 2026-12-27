@@ -117,7 +117,7 @@ curl -sS -c cookies.txt -X POST "$BASE_URL/api/setup" \
 
 **PropLine** is the recommended starter odds provider for both humans and AI agents running DockOdds:
 
-- **Email-only signup:** Create a free account at **https://prop-line.com** using only an email address — **no credit card required**.
+- **Email-only signup:** Create a free account at **https://prop-line.com/?ref=2hejaxow** using only an email address — **no credit card required**.
 - **Generous daily free tier:** **1,000 requests per day** (resets at `00:00 UTC` every day), more than enough for daily football and UK/EU matched-betting refreshes.
 - **Native exchange lay prices & depth:** DockOdds queries `https://api.prop-line.com/v1` with `X-API-Key`, `includeDepth=true`, and `includeLinks=true`, retrieving major UK bookmaker back odds alongside live **Smarkets**, **Betfair Exchange**, and **Matchbook** lay odds and available lay liquidity in one pass.
 - **Automatic sister-bookie coverage:** Any UK bookmaker without its own direct PropLine feed can reuse a sister platform's saved odds via DockOdds's **Similar prices** link for **0 extra requests**.
@@ -125,7 +125,7 @@ curl -sS -c cookies.txt -X POST "$BASE_URL/api/setup" \
 ### Step-by-Step PropLine Setup
 
 1. **Get your free API key (email only):**
-   - Ask the human user to sign up at **https://prop-line.com** with their email address and copy their PropLine API key.
+   - Ask the human user to sign up at **https://prop-line.com/?ref=2hejaxow** with their email address and copy their PropLine API key.
 2. **Store the key inside DockOdds's private SQLite vault** (choose one method):
    - **Web UI:** Open **Settings → APIs & Quota → Provider keys**, choose **PropLine**, paste the key, and click **Save key**. Then set **Odds provider** to **PropLine** under **Settings → Matching**.
    - **Session API (after signing in to `cookies.txt`):**

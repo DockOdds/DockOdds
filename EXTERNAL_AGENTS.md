@@ -15,7 +15,7 @@ This file helps external AI agents (Claude, ChatGPT, Codex, OpenClaw, Cursor, cu
 
 ## 2. Connect PropLine Odds API (Free — Email Only, No Card)
 
-1. Have the user register at **https://prop-line.com** with just an **email address** (no credit card required) for **1,000 free requests/day** (resets `00:00 UTC`), covering UK bookmakers plus native **Smarkets**, **Betfair Exchange**, and **Matchbook** lay odds and liquidity depth.
+1. Have the user register at **https://prop-line.com/?ref=2hejaxow** with just an **email address** (no credit card required) for **1,000 free requests/day** (resets `00:00 UTC`), covering UK bookmakers plus native **Smarkets**, **Betfair Exchange**, and **Matchbook** lay odds and liquidity depth.
 2. Save the key in DockOdds (stored privately in `/data/private/secrets.sqlite`):
    - **UI:** **Settings → APIs & Quota → Provider keys → PropLine** → Save key, then select **PropLine** under **Settings → Matching**.
    - **Session API:** `PUT /api/settings/keys/propline` (`{"key": "..."}`) + `PUT /api/settings/provider` (`{"provider": "propline"}`) with `x-matched-better: web`.

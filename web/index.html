@@ -105,6 +105,7 @@
           </label>
           <label id="setup-api-key-label">API key (optional — can add later in Settings)
             <input id="setup-api-key" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your free-tier key or leave blank">
+            <small>Need a free key? <a href="https://prop-line.com/?ref=2hejaxow" target="_blank" rel="noopener noreferrer">Get 1,000/day free on PropLine (email only)</a>.</small>
           </label>
           <label class="check"><input id="setup-auto-log" type="checkbox"> Auto-log profit when logging a bet</label>
         </div>
@@ -1299,6 +1300,7 @@
                 <form id="key-form" method="post">
                   <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option><option value="propline">PropLine</option></select></label>
                   <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
+                  <small>New to PropLine? <a href="https://prop-line.com/?ref=2hejaxow" target="_blank" rel="noopener noreferrer">Sign up free with email only (1,000 req/day)</a>.</small>
                   <div class="actions">
                     <button type="submit" class="primary">Save key</button>
                     <button type="button" id="remove-key" class="danger-ghost">Remove key</button>

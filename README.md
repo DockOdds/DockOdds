@@ -62,7 +62,7 @@ An **API key** is simply a personal free pass from an odds data website that let
 ### Recommended: PropLine (free tier — 1,000 requests/day, email only)
 Covers major UK bookmakers **plus native Smarkets, Betfair Exchange, and Matchbook lay odds &amp; liquidity depth** — and **only requires an email address** (no credit card). Quota resets daily at `00:00 UTC`.
 
-1. Go to **[prop-line.com](https://prop-line.com)** and register with your email address to get your free API key.
+1. Go to **[prop-line.com](https://prop-line.com/?ref=2hejaxow)** and register with your email address to get your free API key.
 2. In DockOdds, open **Settings → APIs &amp; Quota → Provider keys**.
 3. Select **PropLine**, paste your key, and click **Save key** *(stored privately in `/data/private/secrets.sqlite` and never shown again)*.
 4. Open **Settings → Matching**, set **Odds provider** to **PropLine**, and choose your **Lay exchange** and commission %.

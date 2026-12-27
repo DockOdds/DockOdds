@@ -180,14 +180,14 @@ function formatRewardSummary(offer) {
 }
 
 function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDeleteAfterAdd, imapConfigured }) {
-  const detail = element("div", null, "club-detail");
+  const detail = element("div", null, "grow");
   const meta = [offer.from, dateTime(offer.received_at)].filter(Boolean).join(" · ");
   detail.append(
     element("strong", offer.subject),
     element("span", meta, "muted small"),
   );
 
-  const tags = element("div", null, "chips");
+  const tags = element("div", null, "badge-row");
   if (offer.email_offer_count > 1 && offer.offer_index) {
     tags.append(badge("Offer " + offer.offer_index + " of " + offer.email_offer_count + " in email", "accent"));
   }
@@ -218,7 +218,7 @@ function offerRow(offer, goodBooks, { reloadGmail, reloadWorkspace, shouldDelete
     detail.append(element("span", offer.snippet, "muted small"));
   }
 
-  const actions = element("div", null, "gmail-offer-actions");
+  const actions = element("div", null, "actions");
   const select = element("select", null, "gmail-book-select");
   select.setAttribute("aria-label", "Bookmaker for " + offer.subject);
   const matchingGood = offer.detected_book && goodBooks.some(b => b.id === offer.detected_book);

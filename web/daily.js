@@ -161,11 +161,11 @@ export function setupDailyOffers({ reload, openAddTodo }) {
   function renderCard(item) {
     const card = element("article", null, item.done_today ? "daily-card daily-card-done" : "daily-card");
 
-    const head = element("div", null, "daily-card-head");
+    const head = element("div", null, "panel-head");
     const titleWrap = element("div");
     titleWrap.append(
       element("h3", item.book_name),
-      element("p", item.offer.title, "daily-card-title"),
+      element("p", item.offer.title),
     );
     const badges = element("div", null, "badge-row");
     const [kindLabel, kindTone] = kindMeta[item.offer.kind] ?? [item.offer.kind, "neutral"];
@@ -176,14 +176,14 @@ export function setupDailyOffers({ reload, openAddTodo }) {
     } else {
       badges.append(badge("To do", "neutral"));
     }
-    const headSide = element("div", null, "daily-card-head-side");
+    const headSide = element("div", null, "actions");
     headSide.append(badges);
 
     const menu = element("details", null, "daily-card-menu");
-    const trigger = element("summary", "⋯", "daily-menu-trigger");
+    const trigger = element("summary", "⋯");
     trigger.setAttribute("aria-label", "More actions for " + item.book_name);
     trigger.title = "More actions";
-    const menuPanel = element("div", null, "daily-menu-panel");
+    const menuPanel = element("div");
     menuPanel.setAttribute("role", "menu");
     const removeBtn = button("Remove daily check", () => {
       menu.open = false;
@@ -195,7 +195,7 @@ export function setupDailyOffers({ reload, openAddTodo }) {
         await Promise.all([load(), reload({ resetMatcher: false })]);
         notice("daily-status", "Removed daily check for " + item.book_name + ".", "success");
       });
-    }, "daily-menu-item daily-menu-danger");
+    }, "danger-ghost");
     removeBtn.setAttribute("role", "menuitem");
     menuPanel.append(removeBtn);
     menu.append(trigger, menuPanel);
@@ -205,14 +205,14 @@ export function setupDailyOffers({ reload, openAddTodo }) {
     card.append(head);
 
     if (item.offer.notes) {
-      card.append(element("p", item.offer.notes, "muted small daily-card-notes"));
+      card.append(element("p", item.offer.notes, "muted small"));
     }
     if (item.done_today && item.completion?.completed_at) {
       const noteText = item.completion.note ? " · " + item.completion.note : "";
       card.append(element("p", "Completed " + dateTime(item.completion.completed_at) + noteText, "muted small"));
     }
 
-    const actions = element("div", null, "daily-card-actions");
+    const actions = element("div", null, "actions");
     if (item.offer.url) {
       const link = element("a", "Open offer ↗", "calc-link");
       link.href = item.offer.url;

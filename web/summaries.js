@@ -119,7 +119,7 @@ function renderFundedBalances(deposits, directory) {
   list.replaceChildren(...funded.map(item => {
     const li = element("li", null, "row");
     const left = element("div");
-    const head = element("div", null, "chips");
+    const head = element("div", null, "badge-row");
     head.append(element("strong", item.name));
     head.append(badge(item.kind === "exchange" ? "Exchange" : "Bookie", item.kind === "exchange" ? "accent" : "neutral"));
     if (item.freeBetPence > 0) head.append(badge(pounds(item.freeBetPence) + " FB", "good"));
@@ -234,8 +234,8 @@ function renderOffers(workspace, offers, rates) {
   };
   const rows = offers.map(offer => {
     const row = element("li", null, "row");
-    const detail = element("div", null, "club-detail");
-    const head = element("div", null, "chips");
+    const detail = element("div", null, "grow");
+    const head = element("div", null, "badge-row");
     head.append(element("strong", offer.title));
     const [statusLabel, statusTone] = statusMeta[offer.status] ?? [offer.status, "neutral"];
     head.append(badge(statusLabel, statusTone));

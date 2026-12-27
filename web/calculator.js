@@ -357,7 +357,7 @@ function showCalculation(result, logging) {
   const hero = element("div", null, "calc-hero");
 
   const layCard = element("div", null, "calc-metric");
-  const layHead = element("div", null, "calc-metric-head");
+  const layHead = element("div", null, "panel-head");
   const copy = button("Copy", () => result && copyText(result.lay_stake.toFixed(2), copy), "calc-copy");
   copy.setAttribute("aria-label", "Copy lay stake");
   copy.disabled = !result;

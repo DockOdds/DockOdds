@@ -33,6 +33,8 @@ struct PropLineEvent {
     away_team: Option<String>,
     commence_time: Option<DateTime<Utc>>,
     #[serde(default)]
+    last_update: Option<DateTime<Utc>>,
+    #[serde(default)]
     bookmakers: Vec<PropLineFirm>,
 }
 
@@ -57,6 +59,8 @@ struct PropLineMarket {
 #[derive(Deserialize)]
 struct PropLineOutcome {
     name: String,
+    #[serde(default)]
+    description: Option<String>,
     price: Option<i32>,
     price_decimal: Option<f64>,
     lay_price: Option<i32>,
@@ -64,6 +68,8 @@ struct PropLineOutcome {
     lay_price_decimal: Option<f64>,
     lay_liquidity: Option<f64>,
     book_updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    last_seen_at: Option<DateTime<Utc>>,
     side: Option<String>,
 }
 
@@ -78,6 +84,37 @@ pub(crate) fn american_to_decimal(american: i32) -> Option<f64> {
     };
     let rounded = (raw * 10_000.0).round() / 10_000.0;
     (rounded.is_finite() && 1.0 < rounded && rounded <= 10_000.0).then_some(rounded)
+}
+
+/// Returns a conservative +1 Betfair Exchange tick lay estimate for a decimal back price
+/// when PropLine's racing feed publishes best back prices without a separate `lay_price`.
+pub(crate) fn betfair_next_tick(back: f64) -> Option<f64> {
+    if !back.is_finite() || back <= 1.0 || back >= 1_000.0 {
+        return None;
+    }
+    let tick = if back < 2.0 {
+        0.01
+    } else if back < 3.0 {
+        0.02
+    } else if back < 4.0 {
+        0.05
+    } else if back < 6.0 {
+        0.10
+    } else if back < 10.0 {
+        0.20
+    } else if back < 20.0 {
+        0.50
+    } else if back < 30.0 {
+        1.00
+    } else if back < 50.0 {
+        2.00
+    } else if back < 100.0 {
+        5.00
+    } else {
+        10.00
+    };
+    let next = (((back + tick) * 100.0).round() / 100.0).min(1_000.0);
+    (next.is_finite() && next > back && next <= 1_000.0).then_some(next)
 }
 
 /// Maps DockOdds / The-Odds-API league keys to canonical PropLine sport keys.
@@ -282,15 +319,27 @@ fn normalize_batch(
         for firm in raw.bookmakers {
             if back_set.contains(firm.key.as_str())
                 && !backs.contains_key(&firm.key)
-                && let Some(built) =
-                    build_back_firm(&firm, &firm.key, &home_team, &away_team, remote_market)
+                && let Some(built) = build_back_firm(
+                    &firm,
+                    &firm.key,
+                    &home_team,
+                    &away_team,
+                    remote_market,
+                    raw.last_update,
+                )
             {
                 backs.insert(firm.key.clone(), built);
             }
             if let Some(&exchange) = lay_map.get(firm.key.as_str())
                 && !lays.contains_key(exchange.key())
-                && let Some(built) =
-                    build_lay_firm(&firm, exchange.key(), &home_team, &away_team, remote_market)
+                && let Some(built) = build_lay_firm(
+                    &firm,
+                    exchange.key(),
+                    &home_team,
+                    &away_team,
+                    remote_market,
+                    raw.last_update,
+                )
             {
                 lays.insert(exchange.key(), built);
             }
@@ -327,6 +376,11 @@ fn normalize_batch(
         }
     }
 
+    let cache_league = if is_racing_league(league) {
+        remote_league_key(league)
+    } else {
+        league
+    };
     let mut out = Vec::with_capacity(pair_count);
     for back_key in back_keys {
         for &(exchange, _) in exchanges {
@@ -335,7 +389,7 @@ fn normalize_batch(
                 .remove(&(back_key.clone(), lay_key))
                 .unwrap_or_default();
             out.push((
-                format!("propline/{league}/{back_key}/{lay_key}"),
+                format!("propline/{cache_league}/{back_key}/{lay_key}"),
                 Snapshot { fetched_at, events },
             ));
         }
@@ -368,14 +422,26 @@ fn normalize_events(
         let mut bookmakers = Vec::with_capacity(2);
         for firm in raw.bookmakers {
             if firm.key == feed.remote_back
-                && let Some(back) =
-                    build_back_firm(&firm, &feed.back, &home_team, &away_team, remote_market)
+                && let Some(back) = build_back_firm(
+                    &firm,
+                    &feed.back,
+                    &home_team,
+                    &away_team,
+                    remote_market,
+                    raw.last_update,
+                )
             {
                 bookmakers.push(back);
             }
             if firm.key == feed.remote_lay
-                && let Some(lay) =
-                    build_lay_firm(&firm, feed.lay, &home_team, &away_team, remote_market)
+                && let Some(lay) = build_lay_firm(
+                    &firm,
+                    feed.lay,
+                    &home_team,
+                    &away_team,
+                    remote_market,
+                    raw.last_update,
+                )
             {
                 bookmakers.push(lay);
             }
@@ -398,7 +464,20 @@ fn outcome_name(outcome: &PropLineOutcome, home_team: &str, away_team: &str) -> 
         Some("home") => home_team.to_owned(),
         Some("away") => away_team.to_owned(),
         Some("draw") => "Draw".to_owned(),
-        _ => outcome.name.trim().to_owned(),
+        _ => {
+            let primary = outcome.name.trim();
+            let desc = outcome.description.as_deref().map(str::trim).unwrap_or("");
+            if !desc.is_empty()
+                && (primary.is_empty()
+                    || primary.eq_ignore_ascii_case("win")
+                    || primary.eq_ignore_ascii_case("winner")
+                    || primary.eq_ignore_ascii_case("yes"))
+            {
+                desc.to_owned()
+            } else {
+                primary.to_owned()
+            }
+        }
     }
 }
 
@@ -406,13 +485,21 @@ fn outcome_name(outcome: &PropLineOutcome, home_team: &str, away_team: &str) -> 
 /// confirmed on a recent market/firm scrape are not falsely marked as expired.
 fn freshest_update(
     book_updated_at: Option<DateTime<Utc>>,
+    last_seen_at: Option<DateTime<Utc>>,
     market_updated_at: Option<DateTime<Utc>>,
     firm_updated_at: Option<DateTime<Utc>>,
+    event_updated_at: Option<DateTime<Utc>>,
 ) -> Option<DateTime<Utc>> {
-    [book_updated_at, market_updated_at, firm_updated_at]
-        .into_iter()
-        .flatten()
-        .max()
+    [
+        book_updated_at,
+        last_seen_at,
+        market_updated_at,
+        firm_updated_at,
+        event_updated_at,
+    ]
+    .into_iter()
+    .flatten()
+    .max()
 }
 
 fn build_back_firm(
@@ -421,6 +508,7 @@ fn build_back_firm(
     home_team: &str,
     away_team: &str,
     remote_market: &str,
+    event_updated_at: Option<DateTime<Utc>>,
 ) -> Option<Firm> {
     let market = firm
         .markets
@@ -442,7 +530,13 @@ fn build_back_firm(
         outcomes.push(Outcome {
             name,
             price,
-            last_update: freshest_update(item.book_updated_at, market.last_update, firm.last_update),
+            last_update: freshest_update(
+                item.book_updated_at,
+                item.last_seen_at,
+                market.last_update,
+                firm.last_update,
+                event_updated_at,
+            ),
             bet_limit: None,
             link: None,
         });
@@ -452,10 +546,10 @@ fn build_back_firm(
     }
     Some(Firm {
         key: mapped_key.to_owned(),
-        last_update: firm.last_update.or(market.last_update),
+        last_update: firm.last_update.or(market.last_update).or(event_updated_at),
         markets: vec![Market {
             key: "h2h".to_owned(),
-            last_update: market.last_update.or(firm.last_update),
+            last_update: market.last_update.or(firm.last_update).or(event_updated_at),
             outcomes,
             link: None,
         }],
@@ -469,31 +563,56 @@ fn build_lay_firm(
     home_team: &str,
     away_team: &str,
     remote_market: &str,
+    event_updated_at: Option<DateTime<Utc>>,
 ) -> Option<Firm> {
     let market = firm
         .markets
         .iter()
         .find(|market| market.key == remote_market && market.suspended_at.is_none())?;
+    let allow_racing_tick_fallback =
+        remote_market == "race_winner" && firm.key == crate::odds::cache::PROPLINE_RACING_REFERENCE;
     let mut outcomes = Vec::with_capacity(market.outcomes.len());
     for item in &market.outcomes {
-        let price = item
+        let explicit_lay = item
             .lay_price_decimal
             .filter(|v| v.is_finite() && *v > 1.0 && *v <= 10_000.0)
             .or_else(|| item.lay_price.and_then(american_to_decimal));
-        let Some(price) = price else {
+        let (price, bet_limit) = if let Some(lay_price) = explicit_lay {
+            (
+                lay_price,
+                item.lay_liquidity
+                    .filter(|size| size.is_finite() && *size >= 0.0),
+            )
+        } else if allow_racing_tick_fallback {
+            let Some(back_price) = item
+                .price_decimal
+                .filter(|v| v.is_finite() && *v > 1.0 && *v <= 10_000.0)
+                .or_else(|| item.price.and_then(american_to_decimal))
+            else {
+                continue;
+            };
+            let Some(est_lay) = betfair_next_tick(back_price) else {
+                continue;
+            };
+            // Leave liquidity unknown (`None`) so rank.rs marks the row `check_liquidity`.
+            (est_lay, None)
+        } else {
             continue;
         };
         let name = outcome_name(item, home_team, away_team);
         if name.is_empty() {
             continue;
         }
-        let bet_limit = item
-            .lay_liquidity
-            .filter(|size| size.is_finite() && *size >= 0.0);
         outcomes.push(Outcome {
             name,
             price,
-            last_update: freshest_update(item.book_updated_at, market.last_update, firm.last_update),
+            last_update: freshest_update(
+                item.book_updated_at,
+                item.last_seen_at,
+                market.last_update,
+                firm.last_update,
+                event_updated_at,
+            ),
             bet_limit,
             link: None,
         });
@@ -503,10 +622,10 @@ fn build_lay_firm(
     }
     Some(Firm {
         key: lay_key.to_owned(),
-        last_update: firm.last_update.or(market.last_update),
+        last_update: firm.last_update.or(market.last_update).or(event_updated_at),
         markets: vec![Market {
             key: "h2h_lay".to_owned(),
-            last_update: market.last_update.or(firm.last_update),
+            last_update: market.last_update.or(firm.last_update).or(event_updated_at),
             outcomes,
             link: None,
         }],
@@ -571,6 +690,7 @@ mod tests {
             home_team: Some("Arsenal".into()),
             away_team: Some("Chelsea".into()),
             commence_time: Some(now + Duration::hours(5)),
+            last_update: Some(now),
             bookmakers: vec![
                 PropLineFirm {
                     key: "bet365".into(),
@@ -583,22 +703,26 @@ mod tests {
                         outcomes: vec![
                             PropLineOutcome {
                                 name: "Arsenal FC".into(),
+                                description: None,
                                 price: Some(110),
                                 price_decimal: None,
                                 lay_price: None,
                                 lay_price_decimal: None,
                                 lay_liquidity: None,
                                 book_updated_at: Some(now),
+                                last_seen_at: None,
                                 side: Some("home".into()),
                             },
                             PropLineOutcome {
                                 name: "Draw".into(),
+                                description: None,
                                 price: Some(250),
                                 price_decimal: None,
                                 lay_price: None,
                                 lay_price_decimal: None,
                                 lay_liquidity: None,
                                 book_updated_at: Some(now),
+                                last_seen_at: None,
                                 side: Some("draw".into()),
                             },
                         ],
@@ -615,22 +739,26 @@ mod tests {
                         outcomes: vec![
                             PropLineOutcome {
                                 name: "Arsenal".into(),
+                                description: None,
                                 price: Some(108),
                                 price_decimal: None,
                                 lay_price: Some(112),
                                 lay_price_decimal: None,
                                 lay_liquidity: Some(245.5),
                                 book_updated_at: Some(now),
+                                last_seen_at: None,
                                 side: Some("home".into()),
                             },
                             PropLineOutcome {
                                 name: "Draw".into(),
+                                description: None,
                                 price: Some(245),
                                 price_decimal: None,
                                 lay_price: Some(260),
                                 lay_price_decimal: None,
                                 lay_liquidity: Some(120.0),
                                 book_updated_at: Some(now),
+                                last_seen_at: None,
                                 side: Some("draw".into()),
                             },
                         ],
@@ -832,13 +960,203 @@ mod tests {
     }
 
     #[test]
+    fn normalize_batch_builds_betfair_exchange_racing_reference_back_and_lay_snapshot() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 27, 13, 0, 0).unwrap();
+        let payload = serde_json::json!([
+            {
+                "id": "pl-uk-race-1",
+                "home_team": "Kempton 14:30",
+                "away_team": "",
+                "commence_time": (now + Duration::hours(2)).to_rfc3339(),
+                "last_update": now.to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": "betfair_ex",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "race_winner",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                {
+                                    "name": "Win",
+                                    "description": "Galopin Des Champs",
+                                    "price": 240,
+                                    "lay_price": 245,
+                                    "lay_liquidity": 620.0,
+                                    "last_seen_at": now.to_rfc3339()
+                                },
+                                {
+                                    "name": "Banbridge",
+                                    "price": 450,
+                                    "lay_price": 470,
+                                    "lay_liquidity": 310.0,
+                                    "last_seen_at": now.to_rfc3339()
+                                }
+                            ]
+                        }]
+                    }
+                ]
+            }
+        ]);
+        let raw: Vec<PropLineEvent> = serde_json::from_value(payload).unwrap();
+        let batch = normalize_batch(
+            raw,
+            "horse_racing",
+            &["betfair_ex".into()],
+            &[(Exchange::BetfairExUk, "betfair_ex")],
+            "race_winner",
+            now,
+        );
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].0, "propline/horse_racing/betfair_ex/betfair_ex_uk");
+        let events = &batch[0].1.events;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].bookmakers.len(), 2);
+
+        let back = events[0].bookmakers.iter().find(|f| f.key == "betfair_ex").unwrap();
+        assert_eq!(back.markets[0].key, "h2h");
+        assert_eq!(back.markets[0].outcomes[0].name, "Galopin Des Champs");
+        assert_eq!(back.markets[0].outcomes[0].price, 3.4);
+        assert_eq!(back.markets[0].outcomes[1].name, "Banbridge");
+        assert_eq!(back.markets[0].outcomes[1].price, 5.5);
+
+        let lay = events[0].bookmakers.iter().find(|f| f.key == "betfair_ex_uk").unwrap();
+        assert_eq!(lay.markets[0].key, "h2h_lay");
+        assert_eq!(lay.markets[0].outcomes[0].name, "Galopin Des Champs");
+        assert_eq!(lay.markets[0].outcomes[0].price, 3.45);
+        assert_eq!(lay.markets[0].outcomes[0].bet_limit, Some(620.0));
+    }
+
+    #[test]
     fn freshest_update_prefers_recent_market_verification_over_older_price_change() {
         let now = Utc.with_ymd_and_hms(2026, 12, 27, 9, 0, 0).unwrap();
         let older = now - Duration::hours(12);
-        assert_eq!(freshest_update(Some(older), Some(now), Some(older)), Some(now));
-        assert_eq!(freshest_update(Some(older), None, Some(now)), Some(now));
-        assert_eq!(freshest_update(Some(now), Some(older), Some(older)), Some(now));
-        assert_eq!(freshest_update(Some(older), None, None), Some(older));
-        assert_eq!(freshest_update(None, None, None), None);
+        assert_eq!(
+            freshest_update(Some(older), None, Some(now), Some(older), None),
+            Some(now)
+        );
+        assert_eq!(
+            freshest_update(Some(older), Some(now), None, None, None),
+            Some(now)
+        );
+        assert_eq!(
+            freshest_update(Some(older), None, None, Some(now), None),
+            Some(now)
+        );
+        assert_eq!(
+            freshest_update(Some(older), None, None, None, Some(now)),
+            Some(now)
+        );
+        assert_eq!(
+            freshest_update(Some(older), None, None, None, None),
+            Some(older)
+        );
+        assert_eq!(freshest_update(None, None, None, None, None), None);
+    }
+
+    #[test]
+    fn betfair_next_tick_follows_official_ladder_and_bounds() {
+        assert_eq!(betfair_next_tick(1.4608), Some(1.47));
+        assert_eq!(betfair_next_tick(2.28), Some(2.30));
+        assert_eq!(betfair_next_tick(3.75), Some(3.80));
+        assert_eq!(betfair_next_tick(5.0), Some(5.10));
+        assert_eq!(betfair_next_tick(8.0), Some(8.20));
+        assert_eq!(betfair_next_tick(16.0), Some(16.50));
+        assert_eq!(betfair_next_tick(25.0), Some(26.0));
+        assert_eq!(betfair_next_tick(40.0), Some(42.0));
+        assert_eq!(betfair_next_tick(60.0), Some(65.0));
+        assert_eq!(betfair_next_tick(120.0), Some(130.0));
+        assert_eq!(betfair_next_tick(999.0), Some(1_000.0));
+        assert_eq!(betfair_next_tick(1.0), None);
+        assert_eq!(betfair_next_tick(1_000.0), None);
+        assert_eq!(betfair_next_tick(f64::NAN), None);
+    }
+
+    #[test]
+    fn normalize_batch_estimates_betfair_racing_lay_tick_only_when_lay_price_absent() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 27, 23, 40, 0).unwrap();
+        let racing_payload = serde_json::json!([
+            {
+                "id": "1116775",
+                "home_team": "Chepstow R2",
+                "away_team": "",
+                "commence_time": (now + Duration::hours(12)).to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": "betfair_ex",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "race_winner",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Silver Arrow", "price": 275 },
+                                { "name": "Always Be Vicki", "price": -217 }
+                            ]
+                        }]
+                    }
+                ]
+            }
+        ]);
+        let raw: Vec<PropLineEvent> = serde_json::from_value(racing_payload).unwrap();
+        let batch = normalize_batch(
+            raw,
+            "horse_racing",
+            &["betfair_ex".into()],
+            &[(Exchange::BetfairExUk, "betfair_ex")],
+            "race_winner",
+            now,
+        );
+        let events = &batch[0].1.events;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].bookmakers.len(), 2);
+
+        let back = events[0].bookmakers.iter().find(|f| f.key == "betfair_ex").unwrap();
+        assert_eq!(back.markets[0].outcomes[0].price, 3.75);
+        assert_eq!(back.markets[0].outcomes[1].price, 1.4608);
+
+        let lay = events[0].bookmakers.iter().find(|f| f.key == "betfair_ex_uk").unwrap();
+        assert_eq!(lay.markets[0].key, "h2h_lay");
+        assert_eq!(lay.markets[0].outcomes[0].name, "Silver Arrow");
+        assert_eq!(lay.markets[0].outcomes[0].price, 3.80);
+        assert_eq!(lay.markets[0].outcomes[0].bet_limit, None);
+        assert_eq!(lay.markets[0].outcomes[1].name, "Always Be Vicki");
+        assert_eq!(lay.markets[0].outcomes[1].price, 1.47);
+        assert_eq!(lay.markets[0].outcomes[1].bet_limit, None);
+
+        // Non-racing markets must never synthesize lay prices when `lay_price` is omitted.
+        let soccer_payload = serde_json::json!([
+            {
+                "id": "epl-no-lay",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "commence_time": (now + Duration::hours(12)).to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": "betfair_ex",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Arsenal", "price": 150, "side": "home" },
+                                { "name": "Chelsea", "price": 200, "side": "away" }
+                            ]
+                        }]
+                    }
+                ]
+            }
+        ]);
+        let soccer_raw: Vec<PropLineEvent> = serde_json::from_value(soccer_payload).unwrap();
+        let soccer_batch = normalize_batch(
+            soccer_raw,
+            "soccer_epl",
+            &["betfair_ex".into()],
+            &[(Exchange::BetfairExUk, "betfair_ex")],
+            "h2h",
+            now,
+        );
+        assert_eq!(soccer_batch[0].1.events.len(), 1);
+        assert_eq!(soccer_batch[0].1.events[0].bookmakers.len(), 1);
+        assert_eq!(soccer_batch[0].1.events[0].bookmakers[0].key, "betfair_ex");
     }
 }

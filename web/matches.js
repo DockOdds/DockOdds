@@ -703,7 +703,8 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         notice("match-status", "No odds API suppliers configured yet. Add an API key in Settings → APIs & Quota or enter prices manually.");
       }
     }
-    else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped, "success");
+    else if (synced) notice("match-status", "Synced " + currentMatches.length + (currentMatches.length === 1 ? " match." : " matches.") + mapped + (data.coverage_note ? " " + data.coverage_note : ""), "success");
+    else if (data.coverage_note) notice("match-status", data.coverage_note, "info");
     else if (mappedParts.length) notice("match-status", "Showing matches using similar " + mappedParts.join(" and ") + ".", "info");
     else notice("match-status");
   }

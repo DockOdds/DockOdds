@@ -83,6 +83,10 @@ pub(crate) fn is_racing_league(league: &str) -> bool {
 
 /// Bookmaker keys served by PropLine's fixed-odds racing (`race_winner`) feed.
 const PROPLINE_RACING_BOOKS: &[&str] = &["pointsbet_au", "tab_au"];
+/// PropLine exchange key that carries UK, Irish, and international horse racing back + lay quotes.
+pub(crate) const PROPLINE_RACING_REFERENCE: &str = "betfair_ex";
+/// Display label shown when UK/unlisted bookmakers fall back to PropLine's Betfair Exchange racing feed.
+pub(crate) const PROPLINE_RACING_REFERENCE_LABEL: &str = "Betfair Exchange (racing reference)";
 /// Maximum number of PropLine bookmaker keys batched into a single `/odds` query.
 const MAX_PROPLINE_BATCH_BOOKS: usize = 40;
 
@@ -107,7 +111,10 @@ pub(crate) fn propline_batch_venues(
         if back_keys.len() >= MAX_PROPLINE_BATCH_BOOKS || key.is_empty() {
             return;
         }
-        if racing && !PROPLINE_RACING_BOOKS.contains(&key.as_str()) {
+        if racing
+            && key != PROPLINE_RACING_REFERENCE
+            && !PROPLINE_RACING_BOOKS.contains(&key.as_str())
+        {
             return;
         }
         if seen.insert(key.clone()) {
@@ -115,6 +122,9 @@ pub(crate) fn propline_batch_venues(
         }
     };
     push_back(required_back.to_owned());
+    if racing {
+        push_back(PROPLINE_RACING_REFERENCE.to_owned());
+    }
 
     let mut books = store::list::<Book>(db, "book")?;
     books.sort_by(|a, b| a.id.cmp(&b.id));
@@ -150,6 +160,23 @@ pub(crate) fn propline_batch_venues(
 }
 
 impl Feed {
+    /// Builds the shared PropLine Betfair Exchange racing reference feed (`price` -> `h2h`, `lay_price` -> `h2h_lay`).
+    pub fn propline_racing_reference(league: &str) -> Self {
+        let canonical = if league == "horse_racing_uk" {
+            "horse_racing"
+        } else {
+            league
+        };
+        let lay = Exchange::BetfairExUk.key();
+        Self {
+            key: format!("propline/{canonical}/{PROPLINE_RACING_REFERENCE}/{lay}"),
+            back: PROPLINE_RACING_REFERENCE.into(),
+            lay,
+            remote_back: PROPLINE_RACING_REFERENCE.into(),
+            remote_lay: PROPLINE_RACING_REFERENCE,
+        }
+    }
+
     /// Resolves a direct provider feed descriptor for `(source, league, book, exchange)`.
     pub fn for_book(source: Source, league: &str, book: &Book, exchange: Exchange) -> Option<Self> {
         if book.status == Status::Placeholder {
@@ -248,7 +275,24 @@ impl Feed {
             }
             next = parent.related_to;
         }
-        Ok(direct.map(|feed| (feed, None)))
+        if let Some(feed) = direct {
+            return Ok(Some((feed, None)));
+        }
+        // PropLine's racing feed serves UK & Irish races via Betfair Exchange (with both back
+        // and lay prices) and AU fixed-odds via TAB AU / PointsBet AU. Fall back to the shared
+        // Betfair Exchange racing reference feed for UK bookmakers (including correlated pairs
+        // like 10bet -> Paddy Power) so horse racing search and refresh work out of the box.
+        if source == Source::PropLine
+            && is_racing_league(league)
+            && exchange == Exchange::BetfairExUk
+            && book.status != Status::Placeholder
+        {
+            return Ok(Some((
+                Self::propline_racing_reference(league),
+                Some(PROPLINE_RACING_REFERENCE_LABEL.to_owned()),
+            )));
+        }
+        Ok(None)
     }
 }
 
@@ -617,6 +661,61 @@ mod tests {
         assert_eq!(feed.key, "soccer_epl/coral/smarkets");
         assert_eq!(feed.back, "coral");
         assert_eq!(mapped_from.as_deref(), Some("Coral"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolves_propline_horse_racing_reference_for_uk_correlated_book() {
+        let dir = std::env::temp_dir().join(format!("dockodds-cache-hr-{}", store::id()));
+        let store = Store::new(&dir).unwrap();
+        let db = store.open().unwrap();
+
+        let paddy = sample_book("Paddy Power", "paddypower", "known");
+        let tenbet: Book = serde_json::from_value(json!({
+            "name": "10bet",
+            "feed": "10bet",
+            "status": "known",
+            "related_to": "paddypower",
+        }))
+        .unwrap();
+        store::put(&db, "book", "paddypower", &paddy).unwrap();
+        store::put(&db, "book", "10bet", &tenbet).unwrap();
+
+        // Football still resolves via 10bet -> Paddy Power directly on PropLine.
+        let (fb_feed, fb_mapped) = Feed::resolve(
+            &db,
+            Source::PropLine,
+            "soccer_epl",
+            "10bet",
+            &tenbet,
+            Exchange::Smarkets,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(fb_feed.key, "propline/soccer_epl/paddypower/smarkets");
+        assert_eq!(fb_mapped.as_deref(), Some("Paddy Power"));
+
+        // Horse racing with Betfair Exchange resolves to the shared Betfair Exchange reference feed.
+        let (hr_feed, hr_mapped) = Feed::resolve(
+            &db,
+            Source::PropLine,
+            "horse_racing",
+            "10bet",
+            &tenbet,
+            Exchange::BetfairExUk,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(hr_feed.key, "propline/horse_racing/betfair_ex/betfair_ex_uk");
+        assert_eq!(hr_feed.back, "betfair_ex");
+        assert_eq!(hr_feed.lay, "betfair_ex_uk");
+        assert_eq!(hr_mapped.as_deref(), Some(PROPLINE_RACING_REFERENCE_LABEL));
+
+        // Batch venues for horse racing always include betfair_ex as both back reference and lay exchange.
+        let venues = propline_batch_venues(&db, "horse_racing", "betfair_ex", Exchange::BetfairExUk).unwrap();
+        assert!(venues.back_keys.contains(&"betfair_ex".to_owned()));
+        assert_eq!(venues.exchanges, vec![(Exchange::BetfairExUk, "betfair_ex")]);
 
         let _ = std::fs::remove_dir_all(dir);
     }

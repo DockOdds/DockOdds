@@ -4746,8 +4746,8 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         assert_eq!(key_res.status(), StatusCode::NO_CONTENT);
 
         for body in [
-            json!({ "name": "bet365", "feed": "bet365", "category": "good" }),
-            json!({ "name": "10bet", "feed": "", "category": "good", "related_to": "bet365" }),
+            json!({ "name": "Paddy Power", "feed": "paddypower", "category": "good" }),
+            json!({ "name": "10bet", "feed": "10bet", "category": "good", "related_to": "paddypower" }),
             json!({ "name": "TAB AU", "feed": "tab_au", "category": "good" }),
         ] {
             let res = client
@@ -4792,7 +4792,7 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(blocked_refresh.status(), StatusCode::BAD_REQUEST);
 
-        // Smarkets still works directly for football on PropLine.
+        // Smarkets still works directly for football on PropLine via 10bet -> Paddy Power.
         let smarkets_football: Value = client
             .post(format!("{}/api/matches", server.base))
             .header(header::COOKIE, &cookie)
@@ -4806,11 +4806,12 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(smarkets_football["exchange_linked"], true);
         assert_eq!(smarkets_football["feed_linked"], true);
-        assert_eq!(smarkets_football["mapped_from"], "bet365");
+        assert_eq!(smarkets_football["mapped_from"], "Paddy Power");
         assert!(smarkets_football.get("coverage_note").is_none());
 
-        // Set Betfair Exchange as matched exchange: 10bet/bet365 still lacks a PropLine racing
-        // feed (showing TAB AU as a direct-feed candidate), while TAB AU matches cached races.
+        // Set Betfair Exchange as matched exchange: 10bet (correlated with Paddy Power) now
+        // links to PropLine's Betfair Exchange racing reference feed, permits refresh, and
+        // matches UK & Irish races cleanly.
         let match_ex = client
             .put(format!("{}/api/settings/matched-exchange", server.base))
             .header(header::COOKIE, &cookie)
@@ -4834,13 +4835,107 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(tenbet_bf_racing["exchange_linked"], true);
         assert_eq!(tenbet_bf_racing["mapped_exchange"], "Betfair Exchange");
-        assert_eq!(tenbet_bf_racing["feed_linked"], false);
+        assert_eq!(tenbet_bf_racing["feed_linked"], true);
         assert_eq!(
-            tenbet_bf_racing["similar_books"],
-            json!([{ "id": "tabau", "name": "TAB AU", "fixtures": 0 }])
+            tenbet_bf_racing["mapped_from"],
+            odds::cache::PROPLINE_RACING_REFERENCE_LABEL
         );
+        assert!(tenbet_bf_racing["coverage_note"]
+            .as_str()
+            .unwrap()
+            .contains("Betfair Exchange reference"));
+
+        // Refresh estimate succeeds for 10bet correlated with Paddy Power on horse racing.
+        let racing_estimate_res = client
+            .post(format!("{}/api/matches/refresh", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "league": "horse_racing" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(racing_estimate_res.status(), StatusCode::OK);
+        let racing_estimate: Value = racing_estimate_res.json().await.unwrap();
+        assert_eq!(racing_estimate["cost"], 1);
+        assert_eq!(racing_estimate["mapped_exchange"], "Betfair Exchange");
 
         let now = Utc::now();
+        let uk_race_snapshot = odds::cache::Snapshot {
+            fetched_at: now - Duration::minutes(1),
+            events: vec![odds::cache::Event {
+                id: "pl-uk-race-1".into(),
+                home_team: "Kempton 14:30".into(),
+                away_team: String::new(),
+                commence_time: now + Duration::hours(2),
+                bookmakers: vec![
+                    odds::cache::Firm {
+                        key: "betfair_ex".into(),
+                        last_update: Some(now - Duration::minutes(1)),
+                        link: None,
+                        markets: vec![odds::cache::Market {
+                            key: "h2h".into(),
+                            last_update: Some(now - Duration::minutes(1)),
+                            link: None,
+                            outcomes: vec![odds::cache::Outcome {
+                                name: "Galopin Des Champs".into(),
+                                price: 3.4,
+                                last_update: Some(now - Duration::minutes(1)),
+                                bet_limit: None,
+                                link: None,
+                            }],
+                        }],
+                    },
+                    odds::cache::Firm {
+                        key: "betfair_ex_uk".into(),
+                        last_update: Some(now - Duration::minutes(1)),
+                        link: None,
+                        markets: vec![odds::cache::Market {
+                            key: "h2h_lay".into(),
+                            last_update: Some(now - Duration::minutes(1)),
+                            link: None,
+                            outcomes: vec![odds::cache::Outcome {
+                                name: "Galopin Des Champs".into(),
+                                price: 3.45,
+                                last_update: Some(now - Duration::minutes(1)),
+                                bet_limit: Some(500.0),
+                                link: None,
+                            }],
+                        }],
+                    },
+                ],
+            }],
+        };
+        let db = server.store.open().unwrap();
+        store::put(
+            &db,
+            "odds",
+            "propline/horse_racing/betfair_ex/betfair_ex_uk",
+            &uk_race_snapshot,
+        )
+        .unwrap();
+
+        let tenbet_matches: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "10bet", "sport": "horse_racing" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tenbet_matches["feed_linked"], true);
+        let tenbet_rows = tenbet_matches["matches"].as_array().unwrap();
+        assert_eq!(tenbet_rows.len(), 1);
+        assert_eq!(tenbet_rows[0]["event"], "Kempton 14:30");
+        assert_eq!(tenbet_rows[0]["selection"], "Galopin Des Champs");
+        assert_eq!(tenbet_rows[0]["status"], "ready");
+        assert_eq!(
+            tenbet_rows[0]["links"]["back"]["url"],
+            "https://www.10bet.co.uk/sports/"
+        );
+
         let snapshot = odds::cache::Snapshot {
             fetched_at: now - Duration::minutes(2),
             events: vec![odds::cache::Event {

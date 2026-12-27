@@ -37,6 +37,7 @@ pub struct MatchLinks {
 }
 
 const BOOK_DOMAINS: &[(&str, &[&str], &str)] = &[
+    ("10bet", &["10bet.co.uk", "10bet.com"], "https://www.10bet.co.uk/sports/"),
     ("888sport", &["888sport.com"], "https://www.888sport.com/"),
     ("sport888", &["888sport.com"], "https://www.888sport.com/"),
     ("bet365", &["bet365.com"], "https://www.bet365.com/"),

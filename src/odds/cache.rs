@@ -83,6 +83,71 @@ pub(crate) fn is_racing_league(league: &str) -> bool {
 
 /// Bookmaker keys served by PropLine's fixed-odds racing (`race_winner`) feed.
 const PROPLINE_RACING_BOOKS: &[&str] = &["pointsbet_au", "tab_au"];
+/// Maximum number of PropLine bookmaker keys batched into a single `/odds` query.
+const MAX_PROPLINE_BATCH_BOOKS: usize = 40;
+
+/// Deduplicated PropLine bookmaker keys and supported lay exchanges for one batched league fetch.
+pub(crate) struct PropLineBatchVenues {
+    pub back_keys: Vec<String>,
+    pub exchanges: Vec<(Exchange, &'static str)>,
+}
+
+/// Collects all unique PropLine back bookmaker keys and supported lay exchanges
+/// for `league` so one `/odds` call populates every active bookmaker in cache.
+pub(crate) fn propline_batch_venues(
+    db: &Connection,
+    league: &str,
+    required_back: &str,
+    required_exchange: Exchange,
+) -> Result<PropLineBatchVenues> {
+    let racing = is_racing_league(league);
+    let mut back_keys = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_back = |key: String| {
+        if back_keys.len() >= MAX_PROPLINE_BATCH_BOOKS || key.is_empty() {
+            return;
+        }
+        if racing && !PROPLINE_RACING_BOOKS.contains(&key.as_str()) {
+            return;
+        }
+        if seen.insert(key.clone()) {
+            back_keys.push(key);
+        }
+    };
+    push_back(required_back.to_owned());
+
+    let mut books = store::list::<Book>(db, "book")?;
+    books.sort_by(|a, b| a.id.cmp(&b.id));
+    for row in books {
+        if row.value.status == Status::Blocked || row.value.status == Status::Placeholder {
+            continue;
+        }
+        if let Some(key) = propline_book(&row.value) {
+            push_back(key);
+        }
+    }
+
+    let mut exchanges = Vec::new();
+    let candidates: &[Exchange] = if racing {
+        &[Exchange::BetfairExUk]
+    } else {
+        Exchange::ALL
+    };
+    for &ex in candidates {
+        if let Some(remote) = ex.provider_key_for_league(Source::PropLine, league) {
+            exchanges.push((ex, remote));
+        }
+    }
+    if !exchanges.iter().any(|(ex, _)| *ex == required_exchange)
+        && let Some(remote) = required_exchange.provider_key_for_league(Source::PropLine, league)
+    {
+        exchanges.push((required_exchange, remote));
+    }
+    Ok(PropLineBatchVenues {
+        back_keys,
+        exchanges,
+    })
+}
 
 impl Feed {
     /// Resolves a direct provider feed descriptor for `(source, league, book, exchange)`.

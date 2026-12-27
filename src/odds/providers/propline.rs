@@ -8,6 +8,8 @@
 //!              preserves exchange `lay_liquidity` depth.
 //! ============================================================================
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Duration, Utc};
 use reqwest::{Client, Response};
 use serde::Deserialize;
@@ -15,6 +17,7 @@ use serde::Deserialize;
 use crate::{
     odds::cache::{Event, Feed, Firm, Market, Outcome, Snapshot, is_racing_league},
     server::Result,
+    settings::Exchange,
 };
 
 use super::{Budget, check_response, unreachable};
@@ -112,14 +115,8 @@ pub(crate) fn remote_market_key(remote_league: &str) -> &'static str {
     }
 }
 
-/// Fetches fresh back and exchange lay odds (with liquidity depth) from PropLine v1.
-pub async fn fetch(
-    client: &Client,
-    league: &str,
-    feed: &Feed,
-    key: &str,
-    budget: &Budget<'_>,
-) -> Result<Snapshot> {
+/// Checks and reconciles daily PropLine quota via `/v1/sports` at most once every 6 hours.
+pub async fn ensure_quota_checked(client: &Client, key: &str, budget: &Budget<'_>) -> Result<()> {
     if budget
         .read()?
         .checked_at
@@ -135,16 +132,42 @@ pub async fn fetch(
         let (remaining, daily_used) = daily_quota_headers(&response);
         budget.reconcile_daily(remaining, daily_used)?;
     }
+    Ok(())
+}
 
+/// Fetches fresh odds for all requested bookmakers and exchanges in one PropLine call per league,
+/// returning `(cache_key, Snapshot)` pairs ready to write to SQLite on success.
+pub async fn fetch_batch(
+    client: &Client,
+    league: &str,
+    back_keys: &[String],
+    exchanges: &[(Exchange, &'static str)],
+    key: &str,
+    budget: &Budget<'_>,
+) -> Result<Vec<(String, Snapshot)>> {
     budget.reserve(1)?;
     let remote_league = remote_league_key(league);
     let remote_market = remote_market_key(remote_league);
-    let venues = format!("{},{}", feed.remote_back, feed.remote_lay);
+
+    let mut venues = Vec::with_capacity(back_keys.len().saturating_add(exchanges.len()));
+    let mut seen = HashSet::new();
+    for back in back_keys {
+        if !back.is_empty() && seen.insert(back.as_str()) {
+            venues.push(back.as_str());
+        }
+    }
+    for &(_, remote_lay) in exchanges {
+        if !remote_lay.is_empty() && seen.insert(remote_lay) {
+            venues.push(remote_lay);
+        }
+    }
+    let venues_param = venues.join(",");
+
     let response = client
         .get(format!("{ORIGIN}/sports/{remote_league}/odds"))
         .header("X-API-Key", key)
         .query(&[
-            ("bookmakers", venues.as_str()),
+            ("bookmakers", venues_param.as_str()),
             ("markets", remote_market),
             ("includeDepth", "true"),
             ("includeLinks", "true"),
@@ -154,23 +177,174 @@ pub async fn fetch(
         .map_err(unreachable)?;
     let (remaining, daily_used) = daily_quota_headers(&response);
     budget.reconcile_daily(remaining, daily_used)?;
+    let fetched_at = Utc::now();
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(Snapshot {
-            fetched_at: Utc::now(),
-            events: Vec::new(),
-        });
+        let mut empty = Vec::with_capacity(back_keys.len().saturating_mul(exchanges.len()));
+        for back in back_keys {
+            for &(exchange, _) in exchanges {
+                empty.push((
+                    format!("propline/{league}/{back}/{}", exchange.key()),
+                    Snapshot {
+                        fetched_at,
+                        events: Vec::new(),
+                    },
+                ));
+            }
+        }
+        return Ok(empty);
     }
     check_response(&response)?;
 
     let raw_events: Vec<PropLineEvent> = response.json().await.map_err(unreachable)?;
-    let events = normalize_events(raw_events, feed, remote_market);
-    Ok(Snapshot {
-        fetched_at: Utc::now(),
-        events,
-    })
+    Ok(normalize_batch(
+        raw_events,
+        league,
+        back_keys,
+        exchanges,
+        remote_market,
+        fetched_at,
+    ))
+}
+
+/// Fetches fresh back and exchange lay odds (with liquidity depth) from PropLine v1 for one feed.
+pub async fn fetch(
+    client: &Client,
+    league: &str,
+    feed: &Feed,
+    key: &str,
+    budget: &Budget<'_>,
+) -> Result<Snapshot> {
+    ensure_quota_checked(client, key, budget).await?;
+    let exchange = match feed.lay {
+        "betfair_ex_uk" => Exchange::BetfairExUk,
+        "matchbook" => Exchange::Matchbook,
+        _ => Exchange::Smarkets,
+    };
+    let mut batch = fetch_batch(
+        client,
+        league,
+        std::slice::from_ref(&feed.remote_back),
+        &[(exchange, feed.remote_lay)],
+        key,
+        budget,
+    )
+    .await?;
+    Ok(batch
+        .pop()
+        .map(|(_, snapshot)| snapshot)
+        .unwrap_or(Snapshot {
+            fetched_at: Utc::now(),
+            events: Vec::new(),
+        }))
+}
+
+/// Fans out one PropLine league response into per-`(bookmaker, exchange)` cache snapshots
+/// while building each venue's normalized `Firm` at most once per event.
+fn normalize_batch(
+    raw_events: Vec<PropLineEvent>,
+    league: &str,
+    back_keys: &[String],
+    exchanges: &[(Exchange, &'static str)],
+    remote_market: &str,
+    fetched_at: DateTime<Utc>,
+) -> Vec<(String, Snapshot)> {
+    let allow_single_label = remote_market == "race_winner";
+    let back_set: HashSet<&str> = back_keys.iter().map(String::as_str).collect();
+    let lay_map: HashMap<&str, Exchange> = exchanges
+        .iter()
+        .map(|&(exchange, remote)| (remote, exchange))
+        .collect();
+
+    let pair_count = back_keys.len().saturating_mul(exchanges.len());
+    let mut per_pair: HashMap<(String, &'static str), Vec<Event>> =
+        HashMap::with_capacity(pair_count);
+    for back in back_keys {
+        for &(exchange, _) in exchanges {
+            per_pair.insert((back.clone(), exchange.key()), Vec::new());
+        }
+    }
+
+    for raw in raw_events {
+        let home_team = raw.home_team.as_deref().unwrap_or("").trim().to_owned();
+        let away_team = raw.away_team.as_deref().unwrap_or("").trim().to_owned();
+        let Some(commence_time) = raw.commence_time else {
+            continue;
+        };
+        if raw.id.is_empty()
+            || home_team.is_empty()
+            || (!allow_single_label && away_team.is_empty())
+        {
+            continue;
+        }
+
+        let mut backs: HashMap<String, Firm> = HashMap::new();
+        let mut lays: HashMap<&'static str, Firm> = HashMap::new();
+        for firm in raw.bookmakers {
+            if back_set.contains(firm.key.as_str())
+                && !backs.contains_key(&firm.key)
+                && let Some(built) =
+                    build_back_firm(&firm, &firm.key, &home_team, &away_team, remote_market)
+            {
+                backs.insert(firm.key.clone(), built);
+            }
+            if let Some(&exchange) = lay_map.get(firm.key.as_str())
+                && !lays.contains_key(exchange.key())
+                && let Some(built) =
+                    build_lay_firm(&firm, exchange.key(), &home_team, &away_team, remote_market)
+            {
+                lays.insert(exchange.key(), built);
+            }
+        }
+        if backs.is_empty() && lays.is_empty() {
+            continue;
+        }
+
+        for back_key in back_keys {
+            let back_firm = backs.get(back_key);
+            for &(exchange, _) in exchanges {
+                let lay_key = exchange.key();
+                let lay_firm = lays.get(lay_key);
+                if back_firm.is_none() && lay_firm.is_none() {
+                    continue;
+                }
+                let mut bookmakers = Vec::with_capacity(2);
+                if let Some(b) = back_firm {
+                    bookmakers.push(b.clone());
+                }
+                if let Some(l) = lay_firm {
+                    bookmakers.push(l.clone());
+                }
+                if let Some(events) = per_pair.get_mut(&(back_key.clone(), lay_key)) {
+                    events.push(Event {
+                        id: raw.id.clone(),
+                        home_team: home_team.clone(),
+                        away_team: away_team.clone(),
+                        commence_time,
+                        bookmakers,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(pair_count);
+    for back_key in back_keys {
+        for &(exchange, _) in exchanges {
+            let lay_key = exchange.key();
+            let events = per_pair
+                .remove(&(back_key.clone(), lay_key))
+                .unwrap_or_default();
+            out.push((
+                format!("propline/{league}/{back_key}/{lay_key}"),
+                Snapshot { fetched_at, events },
+            ));
+        }
+    }
+    out
 }
 
 /// Normalizes PropLine events into DockOdds snapshots with decimal `h2h` and `h2h_lay` markets.
+#[cfg(test)]
 fn normalize_events(
     raw_events: Vec<PropLineEvent>,
     feed: &Feed,
@@ -228,6 +402,19 @@ fn outcome_name(outcome: &PropLineOutcome, home_team: &str, away_team: &str) -> 
     }
 }
 
+/// Picks the freshest provider-reported verification timestamp so unchanged odds
+/// confirmed on a recent market/firm scrape are not falsely marked as expired.
+fn freshest_update(
+    book_updated_at: Option<DateTime<Utc>>,
+    market_updated_at: Option<DateTime<Utc>>,
+    firm_updated_at: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    [book_updated_at, market_updated_at, firm_updated_at]
+        .into_iter()
+        .flatten()
+        .max()
+}
+
 fn build_back_firm(
     firm: &PropLineFirm,
     mapped_key: &str,
@@ -255,10 +442,7 @@ fn build_back_firm(
         outcomes.push(Outcome {
             name,
             price,
-            last_update: item
-                .book_updated_at
-                .or(market.last_update)
-                .or(firm.last_update),
+            last_update: freshest_update(item.book_updated_at, market.last_update, firm.last_update),
             bet_limit: None,
             link: None,
         });
@@ -309,10 +493,7 @@ fn build_lay_firm(
         outcomes.push(Outcome {
             name,
             price,
-            last_update: item
-                .book_updated_at
-                .or(market.last_update)
-                .or(firm.last_update),
+            last_update: freshest_update(item.book_updated_at, market.last_update, firm.last_update),
             bet_limit,
             link: None,
         });
@@ -558,5 +739,95 @@ mod tests {
         assert_eq!(lay.markets[0].outcomes[0].name, "Pride Of Jenni");
         assert_eq!(lay.markets[0].outcomes[0].price, 4.6);
         assert_eq!(lay.markets[0].outcomes[0].bet_limit, Some(180.0));
+    }
+
+    #[test]
+    fn normalize_batch_fans_out_multiple_bookmakers_and_exchanges_from_one_response() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 27, 16, 0, 0).unwrap();
+        let older = now - Duration::hours(10);
+        let payload = serde_json::json!([
+            {
+                "id": "pl-batch-1",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "commence_time": (now + Duration::hours(6)).to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": "bet365",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Arsenal", "price": 110, "side": "home", "book_updated_at": older.to_rfc3339() }
+                            ]
+                        }]
+                    },
+                    {
+                        "key": "coral",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Arsenal", "price": 105, "side": "home", "book_updated_at": now.to_rfc3339() }
+                            ]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Arsenal", "price": 108, "lay_price": 112, "lay_liquidity": 250.0, "side": "home", "book_updated_at": now.to_rfc3339() }
+                            ]
+                        }]
+                    },
+                    {
+                        "key": "betfair_ex",
+                        "last_update": now.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": now.to_rfc3339(),
+                            "outcomes": [
+                                { "name": "Arsenal", "price": 109, "lay_price": 114, "lay_liquidity": 500.0, "side": "home", "book_updated_at": now.to_rfc3339() }
+                            ]
+                        }]
+                    }
+                ]
+            }
+        ]);
+        let raw: Vec<PropLineEvent> = serde_json::from_value(payload).unwrap();
+        let batch = normalize_batch(
+            raw,
+            "soccer_epl",
+            &["bet365".into(), "coral".into()],
+            &[(Exchange::Smarkets, "smarkets"), (Exchange::BetfairExUk, "betfair_ex")],
+            "h2h",
+            now,
+        );
+        assert_eq!(batch.len(), 4);
+        let map: HashMap<String, Snapshot> = batch.into_iter().collect();
+
+        let b365_sm = &map["propline/soccer_epl/bet365/smarkets"];
+        assert_eq!(b365_sm.events.len(), 1);
+        assert_eq!(b365_sm.events[0].bookmakers.len(), 2);
+        // Freshest verification timestamp (now) beats older book_updated_at.
+        assert_eq!(
+            b365_sm.events[0].bookmakers[0].markets[0].outcomes[0].last_update,
+            Some(now)
+        );
+
+        let coral_bf = &map["propline/soccer_epl/coral/betfair_ex_uk"];
+        assert_eq!(coral_bf.events.len(), 1);
+        let bf_lay = coral_bf.events[0]
+            .bookmakers
+            .iter()
+            .find(|f| f.key == "betfair_ex_uk")
+            .unwrap();
+        assert_eq!(bf_lay.markets[0].outcomes[0].price, 2.14);
+        assert_eq!(bf_lay.markets[0].outcomes[0].bet_limit, Some(500.0));
     }
 }

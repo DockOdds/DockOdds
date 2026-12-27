@@ -1192,6 +1192,16 @@ button.danger-ghost:hover { background: var(--negative-bg); border-color: var(--
   cursor: pointer;
 }
 #settings-expected-meta:empty { display: none; }
+.refresh-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .9rem;
+  margin-top: .55rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--line);
+}
+.auto-refresh-toggle { margin: 0; font-weight: 500; }
 .sports-list { max-height: 22rem; overflow-y: auto; }
 .sport-row { align-items: flex-start; }
 .sport-row-main { min-width: 0; flex: 1 1 auto; }

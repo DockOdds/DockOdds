@@ -360,7 +360,27 @@ pub struct Board {
     next_3_days: bool,
     similar_exchanges: Vec<availability::SimilarExchange>,
     similar_books: Vec<availability::SimilarBook>,
+    last_refreshed_at: Option<DateTime<Utc>>,
     matches: Vec<Match>,
+}
+
+/// Returns the most recent `fetched_at` timestamp among saved snapshots for `targets`.
+fn newest_snapshot_at(
+    db: &Connection,
+    source: Source,
+    targets: &[FeedTarget],
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    let mut latest: Option<DateTime<Utc>> = None;
+    for target in targets {
+        if let Some(saved) = cache::load(db, source, &target.feed, now)? {
+            latest = Some(match latest {
+                Some(prev) => prev.max(saved.snapshot.fetched_at),
+                None => saved.snapshot.fetched_at,
+            });
+        }
+    }
+    Ok(latest)
 }
 
 fn rank_targets(
@@ -388,6 +408,7 @@ fn rank_targets(
 fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Result<Board> {
     let mut mapped_from = search.mapped_from.clone();
     let mut matches = rank_targets(db, search, &search.targets, now)?;
+    let mut last_refreshed_at = newest_snapshot_at(db, search.source, &search.targets, now)?;
     let has_settings_odds = search.settings.odds_bounds(search.mode) != (None, None);
     if matches.is_empty()
         && !search.has_task_filters
@@ -442,6 +463,12 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             if !ref_matches.is_empty() {
                 matches = ref_matches;
                 mapped_from = Some(ref_book.name);
+                if let Some(ref_at) = newest_snapshot_at(db, search.source, &ref_targets, now)? {
+                    last_refreshed_at = Some(match last_refreshed_at {
+                        Some(prev) => prev.max(ref_at),
+                        None => ref_at,
+                    });
+                }
             }
         }
     }
@@ -519,6 +546,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
         next_3_days: search.next_3_days,
         similar_exchanges,
         similar_books,
+        last_refreshed_at,
         matches,
     })
 }

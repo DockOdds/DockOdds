@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     server::{Error, Result},
+    settings::Source,
     store,
 };
 
@@ -109,6 +110,76 @@ const DEFAULT_SPORTS: &[DefaultSport] = &[
     ),
 ];
 
+/// Verified OddsPapi v4 sports catalog (Premier League tournament 17).
+const ODDSPAPI_SPORTS: &[DefaultSport] = &[(
+    "football",
+    "Football",
+    true,
+    &[("soccer_epl", "Premier League")],
+)];
+
+/// Verified PropLine v1 canonical sports and leagues catalog.
+const PROPLINE_SPORTS: &[DefaultSport] = &[
+    (
+        "football",
+        "Football",
+        true,
+        &[
+            ("soccer_epl", "Premier League"),
+            ("soccer_championship", "Championship"),
+            ("soccer_england_league2", "League Two"),
+            ("soccer_scottish_premiership", "Scottish Premiership"),
+            ("soccer_uefa_champions_league", "Champions League"),
+            ("soccer_uefa_europa_league", "Europa League"),
+            ("soccer_la_liga", "La Liga"),
+            ("soccer_serie_a", "Serie A"),
+            ("soccer_ligue_1", "Ligue 1"),
+            ("soccer_primeira_liga", "Primeira Liga"),
+            ("soccer_belgium_pro_league", "Belgian Pro League"),
+            ("soccer_a_league", "A-League"),
+        ],
+    ),
+    (
+        "horse_racing",
+        "Horse Racing",
+        true,
+        &[("horse_racing", "Horse Racing")],
+    ),
+    (
+        "basketball",
+        "Basketball",
+        true,
+        &[
+            ("basketball_nba", "NBA"),
+            ("basketball_euroleague", "EuroLeague"),
+            ("basketball_ncaab", "NCAAB"),
+        ],
+    ),
+    (
+        "american_football",
+        "American Football",
+        true,
+        &[
+            ("football_nfl", "NFL"),
+            ("football_ncaaf", "NCAAF"),
+        ],
+    ),
+    ("ice_hockey", "Ice Hockey", true, &[("hockey_nhl", "NHL")]),
+    ("mma", "MMA", true, &[("mma_ufc", "MMA / UFC")]),
+    ("boxing", "Boxing", true, &[("boxing", "Boxing")]),
+    (
+        "rugby_union",
+        "Rugby Union",
+        true,
+        &[("rugby_union", "Rugby Union")],
+    ),
+    ("cricket", "Cricket", true, &[("cricket", "Cricket")]),
+    ("darts", "Darts", true, &[("darts", "Darts")]),
+    ("tennis", "Tennis", true, &[("tennis", "Tennis")]),
+    ("baseball", "Baseball", false, &[("baseball_mlb", "MLB")]),
+    ("golf", "Golf", false, &[("golf", "Golf")]),
+];
+
 fn default_true() -> bool {
     true
 }
@@ -129,9 +200,9 @@ pub struct Sport {
     pub leagues: Vec<League>,
 }
 
-/// Builds the default sports and leagues catalog.
-pub fn defaults() -> Vec<Sport> {
-    DEFAULT_SPORTS
+/// Builds a `Vec<Sport>` from a static default sports table.
+fn build_defaults(table: &[DefaultSport]) -> Vec<Sport> {
+    table
         .iter()
         .map(|&(id, name, enabled, leagues)| Sport {
             id: id.into(),
@@ -146,6 +217,29 @@ pub fn defaults() -> Vec<Sport> {
                 .collect(),
         })
         .collect()
+}
+
+/// Builds the default sports and leagues catalog for The Odds API / manual entry.
+#[cfg(test)]
+pub fn defaults() -> Vec<Sport> {
+    defaults_for(Source::TheOddsApi)
+}
+
+/// Builds the default sports and leagues catalog tailored to `source`.
+pub fn defaults_for(source: Source) -> Vec<Sport> {
+    match source {
+        Source::TheOddsApi | Source::Manual => build_defaults(DEFAULT_SPORTS),
+        Source::Oddspapi => build_defaults(ODDSPAPI_SPORTS),
+        Source::PropLine => build_defaults(PROPLINE_SPORTS),
+    }
+}
+
+fn store_key(source: Source) -> &'static str {
+    match source {
+        Source::TheOddsApi | Source::Manual => "sports",
+        Source::Oddspapi => "sports:oddspapi",
+        Source::PropLine => "sports:propline",
+    }
 }
 
 /// Checks that a sport or league key is 1–64 ASCII alphanumeric/`_`/`-` characters.
@@ -173,20 +267,21 @@ pub fn sport_slug(name: &str) -> String {
     slug.trim_end_matches('_').to_owned()
 }
 
-/// Looks up a default league display label by key (used by unit tests).
+/// Looks up a default league display label by key across all provider tables (used by tests).
 #[cfg(test)]
 pub fn league_name(key: &str) -> Option<&'static str> {
-    DEFAULT_SPORTS
-        .iter()
+    [DEFAULT_SPORTS, PROPLINE_SPORTS, ODDSPAPI_SPORTS]
+        .into_iter()
+        .flatten()
         .flat_map(|(_, _, _, leagues)| leagues.iter())
         .find_map(|&(id, label)| (id == key).then_some(label))
 }
 
-/// Loads the configured sports list from SQLite, falling back to `defaults()`.
-pub fn list(db: &Connection) -> Result<Vec<Sport>> {
-    match store::get::<Vec<Sport>>(db, "settings", "sports")? {
+/// Loads the configured sports list for `source` from SQLite, falling back to `defaults_for(source)`.
+pub fn list_for(db: &Connection, source: Source) -> Result<Vec<Sport>> {
+    match store::get::<Vec<Sport>>(db, "settings", store_key(source))? {
         Some(sports) if !sports.is_empty() => Ok(sports),
-        _ => Ok(defaults()),
+        _ => Ok(defaults_for(source)),
     }
 }
 
@@ -248,16 +343,22 @@ pub fn validate_and_clean(input: Vec<Sport>) -> Result<Vec<Sport>> {
     Ok(cleaned)
 }
 
-/// Validates and persists the configured sports catalog in SQLite.
+/// Validates and persists the default sports catalog in SQLite.
+#[cfg(test)]
 pub fn save(db: &Connection, input: Vec<Sport>) -> Result<Vec<Sport>> {
+    save_for(db, Source::TheOddsApi, input)
+}
+
+/// Validates and persists the configured sports catalog for `source` in SQLite.
+pub fn save_for(db: &Connection, source: Source, input: Vec<Sport>) -> Result<Vec<Sport>> {
     let cleaned = validate_and_clean(input)?;
-    store::put(db, "settings", "sports", &cleaned)?;
+    store::put(db, "settings", store_key(source), &cleaned)?;
     Ok(cleaned)
 }
 
-/// Returns `(league_key, league_name)` pairs across all currently enabled sports.
-pub fn enabled_leagues(db: &Connection) -> Result<Vec<(String, String)>> {
-    Ok(list(db)?
+/// Returns `(league_key, league_name)` pairs across all currently enabled sports for `source`.
+pub fn enabled_leagues_for(db: &Connection, source: Source) -> Result<Vec<(String, String)>> {
+    Ok(list_for(db, source)?
         .into_iter()
         .filter(|sport| sport.enabled)
         .flat_map(|sport| {
@@ -269,24 +370,50 @@ pub fn enabled_leagues(db: &Connection) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
-/// Looks up a configured sport by its identifier.
-pub fn find_sport(db: &Connection, id: &str) -> Result<Option<Sport>> {
-    Ok(list(db)?.into_iter().find(|sport| sport.id == id))
+/// Looks up a configured sport by its identifier for `source`.
+pub fn find_sport_for(db: &Connection, source: Source, id: &str) -> Result<Option<Sport>> {
+    Ok(list_for(db, source)?.into_iter().find(|sport| sport.id == id))
 }
 
-/// Looks up the owning sport and league entry for a given provider league key.
-pub fn find_league(db: &Connection, key: &str) -> Result<Option<(Sport, League)>> {
-    for sport in list(db)? {
+/// Looks up a configured sport by its identifier in the default catalog.
+#[cfg(test)]
+pub fn find_sport(db: &Connection, id: &str) -> Result<Option<Sport>> {
+    find_sport_for(db, Source::TheOddsApi, id)
+}
+
+/// Looks up the owning sport and league entry for a given league key, preferring `source`'s catalog
+/// and falling back across other provider catalogs so saved tasks remain valid after switching APIs.
+pub fn find_league_for(
+    db: &Connection,
+    source: Source,
+    key: &str,
+) -> Result<Option<(Sport, League)>> {
+    for sport in list_for(db, source)? {
         if let Some(league) = sport.leagues.iter().find(|league| league.key == key).cloned() {
             return Ok(Some((sport, league)));
+        }
+    }
+    for other in [Source::TheOddsApi, Source::PropLine, Source::Oddspapi] {
+        if other == source {
+            continue;
+        }
+        for sport in list_for(db, other)? {
+            if let Some(league) = sport.leagues.iter().find(|league| league.key == key).cloned() {
+                return Ok(Some((sport, league)));
+            }
         }
     }
     Ok(None)
 }
 
-/// Resolves the default sport for the matcher (preferring enabled Football, then first enabled sport).
-pub fn default_sport(db: &Connection) -> Result<Sport> {
-    let sports = list(db)?;
+/// Looks up the owning sport and league entry across configured provider catalogs.
+pub fn find_league(db: &Connection, key: &str) -> Result<Option<(Sport, League)>> {
+    find_league_for(db, Source::TheOddsApi, key)
+}
+
+/// Resolves the default sport for `source` (preferring enabled Football, then first enabled sport).
+pub fn default_sport_for(db: &Connection, source: Source) -> Result<Sport> {
+    let sports = list_for(db, source)?;
     sports
         .iter()
         .find(|sport| sport.id == "football" && sport.enabled)

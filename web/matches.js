@@ -230,7 +230,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       const sportChoices = enabledSports().map(sport => [sport.id, sport.name]);
       const nextSport = sportChoices.some(([id]) => id === prevSport) ? prevSport : defaultSportId();
       options("match-sport", sportChoices, "Choose sport", nextSport);
-      fillLeaguesForSport(nextSport, prevLeague);
+      const sportObj = (workspace?.settings.sports ?? []).find(item => item.id === nextSport);
+      const validLeague = task || !prevLeague || sportObj?.leagues?.some(item => item.key === prevLeague)
+        ? prevLeague
+        : "";
+      fillLeaguesForSport(nextSport, validLeague);
       if (accaMode) clearMatches();
       else calculator.recalculate();
     }
@@ -438,14 +442,18 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     else if (!data.feed_linked) {
       const choices = (data.similar_books ?? []).map(book => [
         book.id,
-        book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")",
+        book.fixtures > 0
+          ? book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")"
+          : book.name + " (direct feed)",
       ]);
       if (choices.length) {
         notice("match-status");
         const name = bookName(workspace, currentBookId());
-        $("match-similar-note").textContent =
-          "No direct feed for " + name + " in this league. Pick a bookmaker with saved odds to use similar prices:";
-        options("match-similar", choices, "Choose bookmaker with odds");
+        const hasSaved = (data.similar_books ?? []).some(book => book.fixtures > 0);
+        $("match-similar-note").textContent = hasSaved
+          ? "No direct feed for " + name + " in this league. Pick a bookmaker with saved odds to use similar prices:"
+          : "No direct feed for " + name + " on " + providerName(data.provider) + ". Link a supported bookmaker to use similar prices:";
+        options("match-similar", choices, "Choose similar bookmaker");
         $("match-similar-panel").hidden = false;
         showProviderPrompt(data, { synced, mapped });
       } else if (showProviderPrompt(data, { synced, mapped })) {

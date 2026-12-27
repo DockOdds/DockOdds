@@ -74,11 +74,28 @@ pub(crate) fn american_to_decimal(american: i32) -> Option<f64> {
     (rounded.is_finite() && 1.0 < rounded && rounded <= 10_000.0).then_some(rounded)
 }
 
-/// Maps DockOdds league keys to canonical PropLine sport keys where known.
+/// Maps DockOdds / The-Odds-API league keys to canonical PropLine sport keys.
 pub(crate) fn remote_league_key(league: &str) -> &str {
     match league {
+        "soccer_efl_champ" => "soccer_championship",
         "soccer_uefa_champs_league" => "soccer_uefa_champions_league",
         "soccer_spain_la_liga" => "soccer_la_liga",
+        "soccer_italy_serie_a" => "soccer_serie_a",
+        "soccer_france_ligue_one" => "soccer_ligue_1",
+        "soccer_spl" => "soccer_scottish_premiership",
+        "soccer_belgium_first_div" => "soccer_belgium_pro_league",
+        "soccer_portugal_primeira_liga" => "soccer_primeira_liga",
+        "soccer_australia_aleague" => "soccer_a_league",
+        "americanfootball_nfl" => "football_nfl",
+        "americanfootball_ncaaf" => "football_ncaaf",
+        "icehockey_nhl" => "hockey_nhl",
+        "mma_mixed_martial_arts" => "mma_ufc",
+        "boxing_boxing" => "boxing",
+        "horse_racing_uk" => "horse_racing",
+        "rugbyunion_six_nations" => "rugby_union",
+        "cricket_international_t20" | "cricket_odi" | "cricket_test_match" => "cricket",
+        "tennis_atp_wimbledon" | "tennis_wta_wimbledon" => "tennis",
+        "golf_masters_tournament_winner" => "golf",
         other => other,
     }
 }

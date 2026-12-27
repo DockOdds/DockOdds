@@ -640,9 +640,13 @@ code.inline {
 
 .provider-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
   margin-top: 1rem;
+}
+.provider-box-featured {
+  border-color: var(--green);
+  background: linear-gradient(180deg, #f4fbf7 0%, #ffffff 100%);
 }
 .provider-box {
   border: 1px solid var(--line);
@@ -722,8 +726,61 @@ code.inline {
   max-width: 90ch;
 }
 
+/* Agents & Automation Section */
+.agents-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.15rem;
+  margin-bottom: 1.5rem;
+}
+.agent-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 1rem;
+}
+.agent-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.agent-panel-head h3 { font-size: 1.12rem; font-weight: 760; }
+.agent-code-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.agent-code-block { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.agent-code-block strong { font-size: .88rem; color: var(--ink); }
+.agent-code-block pre.code { margin: 0; flex: 1; font-size: .81rem; }
+.agent-doc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  align-items: center;
+}
+.agent-sponsor-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 1.05rem 1.2rem;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fffdf8 0%, #fef6e7 100%);
+  border: 1px solid rgba(180, 83, 9, 0.32);
+  color: var(--ink-soft);
+  font-size: .92rem;
+}
+.agent-sponsor-note strong { color: var(--ink); }
+
 @media (max-width: 900px) {
-  .hero-grid, .compare-grid, .features-grid, .provider-grid, .license-grid {
+  .hero-grid, .compare-grid, .features-grid, .provider-grid, .license-grid, .agents-grid, .agent-code-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .hero { padding: 3rem 0 3.2rem; }

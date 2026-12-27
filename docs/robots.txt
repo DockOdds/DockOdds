@@ -1,7 +1,7 @@
 User-agent: *
 Allow: /
 
-# Explicitly allow AI search & answer-engine crawlers
+# Explicitly allow AI search, answer-engine, and agent crawlers
 User-agent: GPTBot
 Allow: /
 
@@ -17,7 +17,16 @@ Allow: /
 User-agent: Claude-SearchBot
 Allow: /
 
+User-agent: Claude-User
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
 User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
 Allow: /
 
 User-agent: Google-Extended
@@ -26,5 +35,19 @@ Allow: /
 User-agent: Applebot-Extended
 Allow: /
 
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: Meta-ExternalAgent
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
 Sitemap: https://dockodds.co.uk/sitemap.xml
-# LLM-friendly documentation: https://dockodds.co.uk/llms.txt
+# LLM & AI-Agent documentation:
+# https://dockodds.co.uk/llms.txt
+# https://dockodds.co.uk/llms-full.txt
+# https://dockodds.co.uk/agents.md
+# https://dockodds.co.uk/rest-api.md
+# https://dockodds.co.uk/data-import-export.md

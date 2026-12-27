@@ -6,6 +6,8 @@
   <p>
     <a href="https://railway.com/deploy/kMG_79"><strong>Deploy on Railway (1-Click)</strong></a> ·
     <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
+    <a href="docs/agents.md"><strong>External AI Agents Guide</strong></a> ·
+    <a href="docs/rest-api.md"><strong>Agent REST API</strong></a> ·
     <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
     <a href="LICENSE"><strong>Licence</strong></a>
   </p>
@@ -57,16 +59,18 @@ docker compose up -d
 
 An **API key** is simply a personal free pass from an odds data website that lets your DockOdds workspace pull bookmaker and exchange prices for you. You can skip this completely and use **Manual entry** mode, or connect a free-tier key:
 
-### Recommended: The Odds API (free tier — 500 credits/month)
-Works with **Smarkets**, **Betfair Exchange**, and **Matchbook** across UK & European football and other sports.
+### Recommended: PropLine (free tier — 1,000 requests/day, email only)
+Covers major UK bookmakers **plus native Smarkets, Betfair Exchange, and Matchbook lay odds &amp; liquidity depth** — and **only requires an email address** (no credit card). Quota resets daily at `00:00 UTC`.
 
-1. Go to **[the-odds-api.com](https://the-odds-api.com)** and click **Get API Key** (choose the free plan—no card needed).
-2. Enter your email address, click the confirmation link they send, and copy your API key.
-3. In DockOdds, open **Settings → APIs & Quota → Provider keys**.
-4. Select **The Odds API**, paste your key, and click **Save key** *(your key stays encrypted/private on your own server and is never shown again)*.
-5. Open **Settings → Matching**, confirm **Odds provider** is set to **The Odds API**, and choose your **Lay exchange** and commission %.
+1. Go to **[prop-line.com](https://prop-line.com)** and register with your email address to get your free API key.
+2. In DockOdds, open **Settings → APIs &amp; Quota → Provider keys**.
+3. Select **PropLine**, paste your key, and click **Save key** *(stored privately in `/data/private/secrets.sqlite` and never shown again)*.
+4. Open **Settings → Matching**, set **Odds provider** to **PropLine**, and choose your **Lay exchange** and commission %.
 
-*(Prefer **OddsPapi**? Sign up at **[oddspapi.io](https://oddspapi.io)**, choose **OddsPapi** under **Provider keys**, and save it the same way. You can watch your monthly usage ring in the top bar and set hard monthly caps in **Settings → APIs & Quota**.)*
+### Alternatives: The Odds API (500/month free) &amp; OddsPapi (250/month free)
+- **The Odds API:** Go to **[the-odds-api.com](https://the-odds-api.com)**, click **Get API Key** (free plan — no card needed), confirm your email, and save it under **Settings → APIs &amp; Quota → Provider keys → The Odds API**.
+- **OddsPapi:** Sign up at **[oddspapi.io](https://oddspapi.io)** and save your key under **Provider keys → OddsPapi**.
+- Watch your daily/monthly usage ring in the top bar and set hard caps (`PROPLINE_DAILY_LIMIT`, `ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`) in **Settings → APIs &amp; Quota**.
 
 ---
 
@@ -151,11 +155,11 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 
 Development is focused on making DockOdds easier to deploy, more accurate, and more capable while keeping it lightweight and straightforward:
 
-- [ ] **Hosted container deployment:** Launch a streamlined, low-cost hosted container option so users who prefer not to run Docker locally can deploy their own private workspace in minutes.
+- [x] **1-Click cloud deployment (Railway):** Launch your own private DockOdds workspace in one click on [Railway](https://railway.com/deploy/kMG_79) with persistent storage and guided setup.
+- [x] **10-calculator suite &amp; True EV engine:** Standard (Underlay/Overlay), Money Back, Acca Catcher, Early Payout (2UP), Each Way / Extra Place, Dutching, Partial Lay, Rule 4, Odds Boost, and Bonus Rollover calculators plus personal True EV validation.
+- [x] **AI-Agent REST API (`/api/v1/*`) &amp; External Agents Guide:** Bearer-authenticated endpoints for to-dos, free bets, multi-bet offers, atomic bet logging, daily offers, balances, deposits, EV pruning, and calculators — see [docs/agents.md](docs/agents.md) and [docs/rest-api.md](docs/rest-api.md).
 - [ ] **Improved bookmaker deep links:** Make direct bookmaker event and market links work reliably across supported sites so verified selections open cleanly with minimal friction.
-- [ ] **Accumulator calculator &amp; ranking optimisation:** Build a dedicated accumulator (acca) calculator and continue optimising the odds-matching and ranking algorithms for tighter, faster selections.
-- [ ] **Optional email offer filter:** Add an automated email filter to detect incoming promotional offers and add them straight to your **To-dos** list, making the workflow more robust *(advisable only when using a dedicated email account for matched betting)*.
-- [ ] **Further calculators:** Expand the built-in calculation suite with additional matched-betting calculators while keeping the interface clean and responsive.
+- [ ] **Optional email offer filter:** Expand automated email offer parsing to add incoming promotional offers straight to your **To-dos** list *(advisable only when using a dedicated email account for matched betting)*.
 
 > Want to help prioritise or fund these goals? Consider supporting development via [GitHub Sponsors](https://github.com/sponsors/DockOdds) or opening an issue on GitHub.
 
@@ -164,9 +168,10 @@ Development is focused on making DockOdds easier to deploy, more accurate, and m
 ## Advanced & developer notes
 
 - **Password-free local desktop access:** Add `-f compose.yaml -f docker/compose.local.yaml` to your `docker compose up -d` command to also expose a loopback-only password-free port at `http://127.0.0.1:18081`.
-- **Environment & secret CLI:** Copy [.env.example](.env.example) to `.env` for optional overrides (`ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`, `BET_RETENTION_DAYS`). Keys can also be set via CLI (`docker compose run --rm matchedbetter secret set odds-api-key`) and live privately in `/data/private/secrets.sqlite` (`0600`).
+- **External AI Agents Guide:** Want an AI assistant (Claude, ChatGPT, Codex, OpenClaw, n8n, or a custom bot) to spin up a Railway instance, configure the email-only PropLine API, and automate bet logging and to-do list tracking? Start with **[EXTERNAL_AGENTS.md](EXTERNAL_AGENTS.md)** and the full playbook in **[docs/agents.md](docs/agents.md)** (`https://dockodds.co.uk/agents.md`).
+- **Environment & secret CLI:** Copy [.env.example](.env.example) to `.env` for optional overrides (`PROPLINE_DAILY_LIMIT`, `ODDS_MONTHLY_LIMIT`, `ODDSPAPI_MONTHLY_LIMIT`, `BET_RETENTION_DAYS`). Keys can also be set via CLI (`docker compose run --rm matchedbetter secret set propline-api-key`) and live privately in `/data/private/secrets.sqlite` (`0600`).
 - **Export & import data (JSON & CSV):** Back up or restore your full workspace as JSON (`dockodds.export.v1`, excluding passwords and API keys) or export/import your bet log as CSV under **Settings → Bet Log & Data**. See [docs/data-import-export.md](docs/data-import-export.md) for conversion tables and a Python script for OddsMonkey, Outplayed, Profit Squad, and spreadsheet exports.
-- **Optional External Free-Bet REST API:** Disabled by default in **Settings → APIs & Quota**. Enable with a SHA-256-hashed Bearer token to submit free bets from external scripts, webhooks, iOS Shortcuts, or Home Assistant (`POST /api/v1/free-bets`). See [docs/rest-api.md](docs/rest-api.md).
+- **Optional Agent & External REST API (`/api/v1/*`):** Disabled by default in **Settings → APIs & Quota**. Enable with a SHA-256-hashed Bearer token for to-dos, free bets, offers, True EV validation, atomic bet logging, daily offers, balances, deposits, and all 10 calculators. See [docs/rest-api.md](docs/rest-api.md).
 
 ### Code map
 

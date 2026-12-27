@@ -5102,4 +5102,253 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
             .unwrap();
         assert_eq!(still_cached["matches"].as_array().unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn accas_report_empty_expired_filtered_diagnostics_fallbacks_and_allow_todo_refresh() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        // Configure PropLine and The Odds API keys, with PropLine active.
+        let pl_key = format!("plkey-{}", store::id());
+        let toa_key = format!("toakey-{}", store::id());
+        for (source, key) in [("propline", pl_key.as_str()), ("the_odds_api", toa_key.as_str())] {
+            let res = client
+                .put(format!("{}/api/settings/keys/{source}", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&json!({ "key": key }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+        let sw = client
+            .put(format!("{}/api/settings/provider", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "provider": "propline" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sw.status(), StatusCode::NO_CONTENT);
+
+        for body in [
+            json!({ "id": "coral", "name": "Coral", "feed": "coral", "category": "good" }),
+            json!({ "id": "bet365", "name": "bet365", "feed": "bet365", "category": "good" }),
+            json!({ "id": "betfred", "name": "Betfred", "feed": "betfred", "category": "good" }),
+        ] {
+            let res = client
+                .post(format!("{}/api/books", server.base))
+                .header(header::COOKIE, &cookie)
+                .header("x-matched-better", "web")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        // 1. Unlinked bookie on PropLine returns 200 with feed_linked=false & similar_books instead of 400.
+        let unlinked: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "betfred", "sport": "football", "legs": 3 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unlinked["feed_linked"], false);
+        assert_eq!(unlinked["fixtures"], 0);
+        assert!(unlinked["similar_books"].as_array().unwrap().len() >= 2);
+        assert_eq!(unlinked["available_providers"].as_array().unwrap().len(), 2);
+
+        // 2. Linked bookie with no saved snapshots reports saved_snapshots=0, fresh_snapshots=0.
+        let empty: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "sport": "football", "league": "soccer_epl", "legs": 3 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(empty["feed_linked"], true);
+        assert_eq!(empty["fixtures"], 0);
+        assert_eq!(empty["saved_snapshots"], 0);
+        assert_eq!(empty["fresh_snapshots"], 0);
+        assert_eq!(empty["expired_fixtures"], 0);
+        assert_eq!(empty["filtered_fixtures"], 0);
+
+        // 3. Expired saved snapshot reports saved_snapshots=1, fresh_snapshots=0, expired_fixtures=2.
+        let now = Utc::now();
+        let make_event = |id: &str, home: &str, away: &str, book_key: &str, at: chrono::DateTime<Utc>| {
+            json!({
+                "id": id,
+                "home_team": home,
+                "away_team": away,
+                "commence_time": (now + Duration::hours(12)).to_rfc3339(),
+                "bookmakers": [
+                    {
+                        "key": book_key,
+                        "last_update": at.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h",
+                            "last_update": at.to_rfc3339(),
+                            "outcomes": [{ "name": home, "price": 2.0, "last_update": at.to_rfc3339() }]
+                        }]
+                    },
+                    {
+                        "key": "smarkets",
+                        "last_update": at.to_rfc3339(),
+                        "markets": [{
+                            "key": "h2h_lay",
+                            "last_update": at.to_rfc3339(),
+                            "outcomes": [{ "name": home, "price": 2.04, "last_update": at.to_rfc3339(), "bet_limit": 100.0 }]
+                        }]
+                    }
+                ]
+            })
+        };
+        let expired_at = now - Duration::hours(8);
+        {
+            let db = server.store.open().unwrap();
+            store::put(
+                &db,
+                "odds",
+                "propline/soccer_epl/coral/smarkets",
+                &json!({
+                    "fetched_at": expired_at.to_rfc3339(),
+                    "events": [
+                        make_event("e1", "Arsenal", "Chelsea", "coral", expired_at),
+                        make_event("e2", "Liverpool", "Everton", "coral", expired_at),
+                    ]
+                }),
+            )
+            .unwrap();
+        }
+        let expired: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "sport": "football", "league": "soccer_epl", "legs": 2 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(expired["fixtures"], 0);
+        assert_eq!(expired["saved_snapshots"], 1);
+        assert_eq!(expired["fresh_snapshots"], 0);
+        assert_eq!(expired["expired_fixtures"], 2);
+
+        // 4. Fresh snapshot where strict min_leg filters out all fixtures reports filtered_fixtures=2.
+        {
+            let db = server.store.open().unwrap();
+            store::put(
+                &db,
+                "odds",
+                "propline/soccer_epl/bet365/smarkets",
+                &json!({
+                    "fetched_at": now.to_rfc3339(),
+                    "events": [
+                        make_event("f1", "Arsenal", "Chelsea", "bet365", now),
+                        make_event("f2", "Liverpool", "Everton", "bet365", now),
+                    ]
+                }),
+            )
+            .unwrap();
+        }
+        let filtered: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "bet365", "sport": "football", "league": "soccer_epl",
+                "legs": 2, "min_leg": 5.0
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(filtered["fixtures"], 0);
+        assert_eq!(filtered["fresh_snapshots"], 1);
+        assert_eq!(filtered["filtered_fixtures"], 2);
+
+        // 5. Reference book fallback populates Coral accas from bet365 when Coral is expired.
+        {
+            let db = server.store.open().unwrap();
+            store::put(
+                &db,
+                "settings",
+                "placement",
+                &json!({ "reference_book": "bet365" }),
+            )
+            .unwrap();
+        }
+        let fallback: Value = client
+            .post(format!("{}/api/accas", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "coral", "sport": "football", "league": "soccer_epl", "legs": 2 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(fallback["fixtures"], 2);
+        assert_eq!(fallback["mapped_from"], "bet365");
+        assert_eq!(fallback["accas"].as_array().unwrap().len(), 1);
+
+        // 6. Refresh estimate succeeds for an Accumulator to-do (no longer rejected as Format::Single).
+        let created_todo: Value = client
+            .post(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Weekend Treble",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "format": "accumulator",
+                "acca": { "legs": 3, "min_leg": 1.2, "min_combined": 3.0 },
+                "plan": { "league": "soccer_epl" }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let todo_id = created_todo["id"].as_str().unwrap();
+        let est_res = client
+            .post(format!("{}/api/matches/refresh", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "sport": "football",
+                "league": "soccer_epl",
+                "task_id": todo_id,
+                "mode": "qualifying",
+                "stake": 10.0
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(est_res.status(), StatusCode::OK);
+        let estimate: Value = est_res.json().await.unwrap();
+        assert_eq!(estimate["provider"], "propline");
+        assert_eq!(estimate["cost"], 1);
+    }
 }

@@ -445,7 +445,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("acca-filters").hidden = !accas;
     $("acca-filters").disabled = !accas;
     $("compare").textContent = accas ? "Find accas" : "Search matches";
-    $("refresh").hidden = accas;
+    $("refresh").hidden = false;
     $("single-calculator").hidden = accas;
     $("acca-panel").hidden = !accas;
     $("search-columns").classList.toggle("acca-columns", accas);
@@ -489,16 +489,73 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     setLastRefreshed(null);
   }
 
-  async function compareAccas() {
+  async function compareAccas({ synced = false } = {}) {
     await ensureTaskStake();
     const started = ++version;
     clearAccas();
+    hideSimilar();
     notice("match-status", "Comparing saved odds…", "info");
     const request = accaRequest(scope());
     const exchange = workspace.settings.value.exchange;
     const data = await api("/api/accas", "POST", request);
     if (started !== version) return;
     setLastRefreshed(data.last_refreshed_at);
+    lastProvider = data.provider ?? workspace?.settings.provider;
+    const mappedParts = [
+      data.mapped_from && "back prices from " + data.mapped_from,
+      data.mapped_exchange && "lay prices from " + data.mapped_exchange,
+    ].filter(Boolean);
+    const mapped = mappedParts.length ? " Using similar " + mappedParts.join(" and ") + "." : "";
+    const legsNeeded = Number($("acca-legs").value);
+    if (!data.deadline_passed && data.provider !== "manual") {
+      if (data.exchange_linked === false) {
+        const choices = (data.similar_exchanges ?? []).map(item => [
+          item.id,
+          item.fixtures > 0
+            ? item.name + " (" + item.fixtures + (item.fixtures === 1 ? " fixture" : " fixtures") + ")"
+            : item.name,
+        ]);
+        if (choices.length) {
+          const ex = exchangeName(workspace.settings.value.exchange);
+          $("match-exchange-similar-note").textContent =
+            providerName(data.provider) + " has no feed for " + ex
+            + ". Choose a matched exchange for similar lay prices:";
+          options("match-exchange-similar", choices, "Choose matched exchange");
+          $("match-exchange-similar-panel").hidden = false;
+        }
+        showProviderPrompt(data, { synced, mapped });
+      } else if (data.feed_linked === false) {
+        const choices = (data.similar_books ?? []).map(book => [
+          book.id,
+          book.fixtures > 0
+            ? book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")"
+            : book.name + " (direct feed)",
+        ]);
+        if (choices.length) {
+          const name = bookName(workspace, currentBookId());
+          const hasSaved = (data.similar_books ?? []).some(book => book.fixtures > 0);
+          $("match-similar-note").textContent = hasSaved
+            ? "No direct feed for " + name + " in this search. Pick a bookmaker with saved odds to use similar prices:"
+            : "No direct feed for " + name + " on " + providerName(data.provider) + ". Link a supported bookmaker to use similar prices:";
+          options("match-similar", choices, "Choose similar bookmaker");
+          $("match-similar-panel").hidden = false;
+        }
+        showProviderPrompt(data, { synced, mapped });
+      } else if (data.fixtures < legsNeeded) {
+        const choices = (data.similar_books ?? []).map(book => [
+          book.id,
+          book.name + " (" + book.fixtures + (book.fixtures === 1 ? " fixture" : " fixtures") + ")",
+        ]);
+        if (choices.length) {
+          $("match-similar-note").textContent = "Or use similar prices from a bookmaker with saved odds:";
+          options("match-similar", choices, "Choose bookmaker with odds");
+          $("match-similar-panel").hidden = false;
+        }
+        if (data.fixtures === 0 && (data.filtered_fixtures ?? 0) === 0) {
+          showProviderPrompt(data, { synced, mapped });
+        }
+      }
+    }
     notice("match-status");
     const log = request.task_id ? async (acca, id) => {
       if (started !== version) return;
@@ -518,7 +575,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
         retention_pct: request.money_back?.retention_pct ?? defaultRetentionPct,
         legs: acca.legs,
       });
-    } : null);
+    } : null, { synced, providerLabel: providerName(data.provider ?? workspace?.settings.provider) });
   }
 
   async function compare(pick = null) {
@@ -822,7 +879,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (version !== started) return;
     if (onBookUpdated) await onBookUpdated();
     if (version !== started) return;
-    await compare();
+    await (accaMode ? compareAccas() : compare());
   });
   submit("match-similar-form", "match-status", async () => {
     const bookId = currentBookId();
@@ -838,7 +895,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (version !== started) return;
     if (onBookUpdated) await onBookUpdated();
     if (version !== started) return;
-    await compare();
+    await (accaMode ? compareAccas() : compare());
   });
   submit("match-provider-form", "match-status", async () => {
     const provider = $("match-provider-select").value;
@@ -848,7 +905,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     if (version !== started) return;
     if (onBookUpdated) await onBookUpdated();
     if (version !== started) return;
-    await compare();
+    await (accaMode ? compareAccas() : compare());
   });
   $("save-task-stake")?.addEventListener("click", () => run($("save-task-stake"), "match-status", async () => {
     await ensureTaskStake({ notify: true });
@@ -877,7 +934,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       if (version === started) {
         selectedKey = "";
         livePausedReason = "";
-        render(data, { synced: true });
+        if (accaMode) {
+          await compareAccas({ synced: true });
+        } else {
+          render(data, { synced: true });
+        }
       }
     } finally {
       if (onRefreshed) onRefreshed().catch(() => {});

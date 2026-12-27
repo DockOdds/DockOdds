@@ -106,10 +106,73 @@ impl Default for Placement {
     }
 }
 
-/// Resolve the singles scope for comparisons and paid refresh confirmation.
+/// Resolve the singles scope for comparisons.
 fn search(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
     let (search, _) = search_for_format(app, db, input, tasks::Format::Single)?;
     Ok(search)
+}
+
+/// Resolve a refresh scope for either standalone searches or any single/acca to-do.
+fn search_for_refresh(app: &App, db: &Connection, input: &Scope) -> Result<Search> {
+    let format = match input.task_id.as_deref() {
+        Some(id) => tasks::find(db, id)?.task.format,
+        None => tasks::Format::Single,
+    };
+    let (search, _) = search_for_format(app, db, input, format)?;
+    Ok(search)
+}
+
+/// Builds the list of configured API odds providers for inline switching prompts.
+fn available_providers(app: &App, active: Source) -> Result<Vec<AvailableProvider>> {
+    let mut providers = Vec::with_capacity(Source::API_PROVIDERS.len());
+    for &candidate in Source::API_PROVIDERS {
+        if settings::provider_key(app, candidate)?.is_some() {
+            providers.push(AvailableProvider {
+                id: candidate,
+                name: candidate.name(),
+                active: candidate == active,
+            });
+        }
+    }
+    Ok(providers)
+}
+
+/// Resolves fallback feed targets from the configured reference bookmaker, if active and distinct.
+fn reference_targets(
+    db: &Connection,
+    search: &Search,
+) -> Result<Option<(String, Vec<FeedTarget>)>> {
+    let Some(exchange) = search.resolved_exchange else {
+        return Ok(None);
+    };
+    let Some(ref_id) = search
+        .reference_book
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != search.book_id)
+    else {
+        return Ok(None);
+    };
+    let Ok(ref_book) = books::active(db, ref_id) else {
+        return Ok(None);
+    };
+    let mut ref_targets = Vec::new();
+    for league in &search.leagues {
+        if let Some((feed, _)) =
+            Feed::resolve(db, search.source, league, ref_id, &ref_book, exchange)?
+        {
+            ref_targets.push(FeedTarget {
+                league: league.clone(),
+                feed,
+                mapped_from: Some(ref_book.name.clone()),
+            });
+        }
+    }
+    if ref_targets.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some((ref_book.name, ref_targets)))
+    }
 }
 
 /// Resolve one saved task and the search it permits in the current read transaction.
@@ -424,51 +487,31 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
 
     if matches.is_empty()
         && !search.targets.is_empty()
-        && let Some(exchange) = search.resolved_exchange
-        && let Some(ref_id) = search
-            .reference_book
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != search.book_id)
-        && let Ok(ref_book) = books::active(db, ref_id)
+        && let Some((ref_name, ref_targets)) = reference_targets(db, search)?
     {
-        let mut ref_targets = Vec::new();
-        for league in &search.leagues {
-            if let Some((feed, _)) =
-                Feed::resolve(db, search.source, league, ref_id, &ref_book, exchange)?
-            {
-                ref_targets.push(FeedTarget {
-                    league: league.clone(),
-                    feed,
-                    mapped_from: Some(ref_book.name.clone()),
-                });
-            }
-        }
-        if !ref_targets.is_empty() {
-            let ref_search = Search {
-                mapped_from: Some(ref_book.name.clone()),
-                ..search.clone()
+        let ref_search = Search {
+            mapped_from: Some(ref_name.clone()),
+            ..search.clone()
+        };
+        let mut ref_matches = rank_targets(db, &ref_search, &ref_targets, now)?;
+        if ref_matches.is_empty()
+            && !ref_search.has_task_filters
+            && ref_search.filters != Filters::default()
+        {
+            let relaxed = Search {
+                filters: Filters::default(),
+                ..ref_search
             };
-            let mut ref_matches = rank_targets(db, &ref_search, &ref_targets, now)?;
-            if ref_matches.is_empty()
-                && !ref_search.has_task_filters
-                && ref_search.filters != Filters::default()
-            {
-                let relaxed = Search {
-                    filters: Filters::default(),
-                    ..ref_search
-                };
-                ref_matches = rank_targets(db, &relaxed, &ref_targets, now)?;
-            }
-            if !ref_matches.is_empty() {
-                matches = ref_matches;
-                mapped_from = Some(ref_book.name);
-                if let Some(ref_at) = newest_snapshot_at(db, search.source, &ref_targets, now)? {
-                    last_refreshed_at = Some(match last_refreshed_at {
-                        Some(prev) => prev.max(ref_at),
-                        None => ref_at,
-                    });
-                }
+            ref_matches = rank_targets(db, &relaxed, &ref_targets, now)?;
+        }
+        if !ref_matches.is_empty() {
+            matches = ref_matches;
+            mapped_from = Some(ref_name);
+            if let Some(ref_at) = newest_snapshot_at(db, search.source, &ref_targets, now)? {
+                last_refreshed_at = Some(match last_refreshed_at {
+                    Some(prev) => prev.max(ref_at),
+                    None => ref_at,
+                });
             }
         }
     }
@@ -508,16 +551,7 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
     } else {
         Vec::new()
     };
-    let mut available_providers = Vec::with_capacity(Source::API_PROVIDERS.len());
-    for &candidate in Source::API_PROVIDERS {
-        if settings::provider_key(app, candidate)?.is_some() {
-            available_providers.push(AvailableProvider {
-                id: candidate,
-                name: candidate.name(),
-                active: candidate == search.source,
-            });
-        }
-    }
+    let available_providers = available_providers(app, search.source)?;
     let is_propline_racing = search.source == Source::PropLine
         && search
             .leagues

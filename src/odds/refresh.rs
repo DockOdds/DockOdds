@@ -33,7 +33,7 @@ use super::{
     providers::{
         self, Budget, QuotaPeriod, propline_ensure_quota_checked, propline_fetch_batch,
     },
-    search,
+    search_for_refresh,
 };
 
 /// Maximum concurrent PropLine league fetches during a multi-league refresh.
@@ -233,7 +233,7 @@ struct Target {
 fn target(app: &App, scope: &Scope) -> Result<Target> {
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
-    let search = search(app, &tx, scope)?;
+    let search = search_for_refresh(app, &tx, scope)?;
     providers::estimate(search.source)?;
     if search
         .deadline

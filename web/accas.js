@@ -53,24 +53,80 @@ export function clearAccas() {
   notice("acca-status");
 }
 
-export function showAccas(board, leagueLabel, log, openInCatcher = null) {
-  const { accas, fixtures, limited, mapped_exchange } = board;
+export function showAccas(board, leagueLabel, log, openInCatcher = null, { synced = false, providerLabel = "" } = {}) {
+  const {
+    accas,
+    fixtures,
+    limited,
+    provider,
+    exchange_linked,
+    mapped_exchange,
+    feed_linked,
+    mapped_from,
+    deadline_passed,
+    saved_snapshots = 0,
+    fresh_snapshots = 0,
+    expired_fixtures = 0,
+    filtered_fixtures = 0,
+  } = board;
   const mbActive = Boolean($("acca-money-back")?.checked);
+  const legsNeeded = Number($("acca-legs").value);
   $("acca-title").textContent = mbActive ? "Best Money Back accas" : "Closest accas";
-  const messages = [fixtures + (fixtures === 1 ? " eligible fixture." : " eligible fixtures.")];
+  setCountBadge("acca-count", accas.length);
+  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0, log, openInCatcher)));
+
+  if (deadline_passed) {
+    notice("acca-status", "This to-do's deadline has passed.", true);
+    return;
+  }
+  if (provider === "manual") {
+    notice("acca-status", "Manual entry mode has no saved odds. Choose an odds provider in Settings to search accas.", "info");
+    return;
+  }
+  if (exchange_linked === false) {
+    notice("acca-status", (providerLabel || "This provider") + " has no feed for your lay exchange. Choose a matched exchange or switch odds supplier on the left.", "info");
+    return;
+  }
+  if (feed_linked === false) {
+    notice("acca-status", "No direct feed for this bookmaker and sport. Link a similar bookmaker or switch odds supplier on the left.", "info");
+    return;
+  }
+
+  const messages = [
+    (synced && accas.length ? "Synced — " : "")
+    + fixtures + (fixtures === 1 ? " eligible fixture." : " eligible fixtures."),
+  ];
+  if (mapped_from) messages.push("Back prices from " + mapped_from + ".");
   if (mapped_exchange) messages.push("Lay prices from " + mapped_exchange + ".");
   if (mbActive) messages.push("Ranked by highest sequential Lock-In profit & No-Lay EV.");
   if (limited) messages.push("Partial results. Choose a league or tighten the per-leg filters to narrow the search.");
-  if (fixtures < Number($("acca-legs").value)) {
-    messages.push("Too few distinct fixtures with current saved prices for this number of legs.");
+
+  if (fixtures === 0) {
+    if (filtered_fixtures > 0) {
+      messages.push(
+        filtered_fixtures + (filtered_fixtures === 1 ? " fresh fixture was" : " fresh fixtures were")
+        + " excluded by your acca filters. Lower min leg odds, widen max leg gap, or uncheck confirmed liquidity.",
+      );
+    } else if (expired_fixtures > 0 || (saved_snapshots > 0 && fresh_snapshots === 0)) {
+      messages.push("Saved odds have expired. Click Get fresh matches to refresh current prices.");
+    } else {
+      const via = providerLabel ? " on " + providerLabel : "";
+      messages.push(
+        (synced ? "Synced — no upcoming paired prices found" : "No saved odds found")
+        + via + " yet. Click Get fresh matches to fetch current prices, or pick a similar bookmaker / supplier on the left.",
+      );
+    }
+  } else if (fixtures < legsNeeded) {
+    messages.push(
+      "Too few distinct fixtures with current saved prices for " + legsNeeded
+      + " legs. Try choosing all leagues or clicking Get fresh matches.",
+    );
   } else if (!accas.length) {
     messages.push(mbActive && $("acca-mb-sequential")?.checked
       ? "No non-overlapping combinations met these filters. Uncheck non-overlapping kickoffs or widen filters."
       : "No combinations met these filters at one bookmaker.");
   }
-  setCountBadge("acca-count", accas.length);
-  notice("acca-status", messages.join(" "), "info");
-  $("acca-list").replaceChildren(...accas.map((acca, index) => accaRow(acca, leagueLabel, index === 0, log, openInCatcher)));
+  notice("acca-status", messages.join(" "), synced && accas.length ? "success" : "info");
 }
 
 function accaRow(acca, leagueLabel, open, log, openInCatcher) {

@@ -830,4 +830,15 @@ mod tests {
         assert_eq!(bf_lay.markets[0].outcomes[0].price, 2.14);
         assert_eq!(bf_lay.markets[0].outcomes[0].bet_limit, Some(500.0));
     }
+
+    #[test]
+    fn freshest_update_prefers_recent_market_verification_over_older_price_change() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 27, 9, 0, 0).unwrap();
+        let older = now - Duration::hours(12);
+        assert_eq!(freshest_update(Some(older), Some(now), Some(older)), Some(now));
+        assert_eq!(freshest_update(Some(older), None, Some(now)), Some(now));
+        assert_eq!(freshest_update(Some(now), Some(older), Some(older)), Some(now));
+        assert_eq!(freshest_update(Some(older), None, None), Some(older));
+        assert_eq!(freshest_update(None, None, None), None);
+    }
 }

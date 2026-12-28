@@ -212,13 +212,7 @@ fn export_rows<T: serde::de::DeserializeOwned>(
 }
 
 fn list_compacted_ids(db: &Connection) -> Result<Vec<String>> {
-    let mut stmt = db.prepare("SELECT id FROM compacted_bets ORDER BY id")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    let mut ids = Vec::new();
-    for item in rows {
-        ids.push(item?);
-    }
-    Ok(ids)
+    store::list_compacted_bets(db)
 }
 
 /// Builds a complete portable JSON export bundle from SQLite without reading `secrets.sqlite`.
@@ -423,9 +417,10 @@ pub fn apply_import_bundle(
 
     if mode == ImportMode::Replace {
         for kind in PORTABLE_KINDS {
-            tx.execute("DELETE FROM records WHERE kind=?1", [kind])?;
+            let storage_kind = store::scoped_kind(&tx, kind)?;
+            tx.execute("DELETE FROM records WHERE kind=?1", [storage_kind])?;
         }
-        tx.execute("DELETE FROM compacted_bets", [])?;
+        store::clear_compacted_bets(&tx)?;
     }
 
     for row in &data.books {
@@ -468,7 +463,7 @@ pub fn apply_import_bundle(
         store::put(&tx, "ledger", "carried", carried)?;
     }
     for id in &data.compacted_bet_ids {
-        tx.execute("INSERT OR IGNORE INTO compacted_bets VALUES (?1)", [id])?;
+        store::insert_compacted_bet(&tx, id)?;
     }
     for row in &data.commissions {
         store::put(&tx, "commission", &row.id, &row.value)?;

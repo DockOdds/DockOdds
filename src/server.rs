@@ -20,7 +20,8 @@ use serde_json::json;
 
 use crate::{
     auth::Auth, books, calculator, calculators, clubs, daily_offers, deposits, ev, external_api,
-    gmail, ledger, maintenance, odds, secrets::Secrets, settings, store::Store, tasks, transfer,
+    gmail, ledger, maintenance, odds, profiles, secrets::Secrets, settings, store::Store, tasks,
+    transfer,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -83,6 +84,12 @@ pub fn routes(app: Shared) -> Router {
     let private = Router::new()
         .route("/api/session", get(crate::auth::session))
         .route("/api/logout", post(crate::auth::logout))
+        .route("/api/profiles", get(profiles::list).post(profiles::create))
+        .route("/api/profiles/select", post(profiles::select))
+        .route(
+            "/api/profiles/{id}",
+            put(profiles::rename).delete(profiles::remove),
+        )
         .route("/api/books", get(books::list).post(books::add))
         .route("/api/books/directory", get(books::directory))
         .route("/api/books/availability", get(odds::availability::list))
@@ -5445,5 +5452,274 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         let estimate: Value = est_res.json().await.unwrap();
         assert_eq!(estimate["provider"], "propline");
         assert_eq!(estimate["cost"], 1);
+    }
+
+    #[tokio::test]
+    async fn user_profiles_isolate_bookies_and_share_odds_cache() {
+        let password = format!("pw-{}", store::id());
+        let server = spawn_test_server(&password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, &password).await;
+
+        // 1. Default profile is active initially and can be named cleanly.
+        let initial: Value = client
+            .get(format!("{}/api/profiles", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial["active_id"], "default");
+        assert_eq!(initial["items"].as_array().unwrap().len(), 1);
+
+        let renamed: Value = client
+            .put(format!("{}/api/profiles/default", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Tom" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(renamed["active_name"], "Tom");
+
+        // 2. Seed bookies, balance, to-do, and shared odds snapshot under Tom (default).
+        {
+            let db = server.store.open().unwrap();
+            let now = Utc::now();
+            store::put(
+                &db,
+                "book",
+                "bet365",
+                &books::Book {
+                    name: "bet365".into(),
+                    feed: "bet365".into(),
+                    status: books::Status::Known,
+                    related_to: None,
+                    details: Default::default(),
+                },
+            )
+            .unwrap();
+            store::put(
+                &db,
+                "book",
+                "coral",
+                &books::Book {
+                    name: "Coral".into(),
+                    feed: "coral".into(),
+                    status: books::Status::Known,
+                    related_to: None,
+                    details: Default::default(),
+                },
+            )
+            .unwrap();
+            store::put(
+                &db,
+                "settings",
+                "football",
+                &json!({ "provider": "the_odds_api" }),
+            )
+            .unwrap();
+            let snapshot = odds::cache::Snapshot {
+                fetched_at: now,
+                events: vec![odds::cache::Event {
+                    id: "evt-shared-1".into(),
+                    home_team: "Arsenal".into(),
+                    away_team: "Chelsea".into(),
+                    commence_time: now + Duration::hours(6),
+                    bookmakers: vec![
+                        odds::cache::Firm {
+                            key: "bet365".into(),
+                            last_update: Some(now),
+                            markets: vec![odds::cache::Market {
+                                key: "h2h".into(),
+                                last_update: Some(now),
+                                outcomes: vec![odds::cache::Outcome {
+                                    name: "Arsenal".into(),
+                                    price: 2.1,
+                                    last_update: Some(now),
+                                    bet_limit: None,
+                                    link: None,
+                                }],
+                                link: None,
+                            }],
+                            link: None,
+                        },
+                        odds::cache::Firm {
+                            key: "smarkets".into(),
+                            last_update: Some(now),
+                            markets: vec![odds::cache::Market {
+                                key: "h2h_lay".into(),
+                                last_update: Some(now),
+                                outcomes: vec![odds::cache::Outcome {
+                                    name: "Arsenal".into(),
+                                    price: 2.12,
+                                    last_update: Some(now),
+                                    bet_limit: Some(500.0),
+                                    link: None,
+                                }],
+                                link: None,
+                            }],
+                            link: None,
+                        },
+                    ],
+                }],
+            };
+            store::put(&db, "odds", "soccer_epl/bet365/smarkets", &snapshot).unwrap();
+        }
+        let bal_res = client
+            .put(format!("{}/api/books/bet365/balance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "balance": 125.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bal_res.status(), StatusCode::OK);
+
+        // 3. Duplicate name (case-insensitive) is rejected with 409 Conflict.
+        let dup_res = client
+            .post(format!("{}/api/profiles", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "tom", "book_seed": "empty" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup_res.status(), StatusCode::CONFLICT);
+
+        // 4. Create Partner with fresh_prospective bookies list and switch immediately.
+        let create_res = client
+            .post(format!("{}/api/profiles", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "name": "Partner",
+                "book_seed": "fresh_prospective",
+                "switch_to": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let board: Value = create_res.json().await.unwrap();
+        let partner_id = board["active_id"].as_str().unwrap().to_owned();
+        assert_ne!(partner_id, "default");
+        assert_eq!(board["active_name"], "Partner");
+        assert_eq!(board["items"].as_array().unwrap().len(), 2);
+
+        // Partner starts with Tom's 2 bookies reset to Prospective and £0 balance.
+        let partner_dir: Value = client
+            .get(format!("{}/api/books/directory", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let p_items = partner_dir.as_array().unwrap();
+        assert_eq!(p_items.len(), 2);
+        assert!(p_items.iter().all(|row| row["value"]["category"] == "prospective"));
+        assert!(p_items.iter().all(|row| row["value"]["balance"].is_null()));
+
+        // 5. Partner promotes bet365 to Good, adds a Partner-only bookie, and matches shared odds cache.
+        let edit_res = client
+            .put(format!("{}/api/books/bet365", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "bet365", "feed": "bet365", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(edit_res.status(), StatusCode::NO_CONTENT);
+
+        let add_sky = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Sky Bet", "feed": "skybet", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(add_sky.status(), StatusCode::CREATED);
+
+        let shared_matches: Value = client
+            .post(format!("{}/api/matches", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "book": "bet365", "league": "soccer_epl", "stake": 10.0 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(shared_matches["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(shared_matches["matches"][0]["selection"], "Arsenal");
+
+        // 6. Switch back to Tom and confirm Tom's bookies and balance are isolated.
+        let back: Value = client
+            .post(format!("{}/api/profiles/select", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "id": "default" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(back["active_id"], "default");
+        assert_eq!(back["active_name"], "Tom");
+
+        let tom_dir: Value = client
+            .get(format!("{}/api/books/directory", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let t_items = tom_dir.as_array().unwrap();
+        assert_eq!(t_items.len(), 2);
+        assert!(t_items.iter().all(|row| row["id"] != "skybet"));
+        let tom_bet365 = t_items.iter().find(|row| row["id"] == "bet365").unwrap();
+        assert_eq!(tom_bet365["value"]["balance"], 125.0);
+
+        // 7. Default profile cannot be deleted; deleting active Partner switches back to Tom cleanly.
+        let del_default = client
+            .delete(format!("{}/api/profiles/default", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_default.status(), StatusCode::BAD_REQUEST);
+
+        let _ = client
+            .post(format!("{}/api/profiles/select", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "id": &partner_id }))
+            .send()
+            .await
+            .unwrap();
+        let del_partner = client
+            .delete(format!("{}/api/profiles/{partner_id}", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_partner.status(), StatusCode::OK);
+        let after_del: Value = del_partner.json().await.unwrap();
+        assert_eq!(after_del["active_id"], "default");
+        assert_eq!(after_del["items"].as_array().unwrap().len(), 1);
     }
 }

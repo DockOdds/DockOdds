@@ -49,6 +49,8 @@ const defaultTheme = {
   usage_smooth: true,
 };
 let apiPaneOpen = false;
+let userPaneOpen = false;
+let renamingUserId = null;
 try {
   apiPaneOpen = window.localStorage.getItem(paneStorageKey) === "1";
 } catch {}
@@ -189,8 +191,143 @@ function syncApiPane(hasItems) {
   $("nav-api-toggle").setAttribute("aria-expanded", String(open));
 }
 
+function syncUserPane() {
+  const hasProfiles = Boolean(workspace?.profiles?.items?.length);
+  const open = hasProfiles && userPaneOpen;
+  $("user-pane").hidden = !open;
+  $("nav-user-toggle").setAttribute("aria-expanded", String(open));
+}
+
+function setUserPaneOpen(open) {
+  userPaneOpen = Boolean(open);
+  if (userPaneOpen && apiPaneOpen) setApiPaneOpen(false);
+  if (!userPaneOpen) {
+    renamingUserId = null;
+    notice("user-pane-status");
+  }
+  syncUserPane();
+  if (userPaneOpen && workspace?.profiles) renderProfiles(workspace.profiles);
+}
+
+async function applyProfileSwitch(nextProfiles, message) {
+  userPaneOpen = false;
+  renamingUserId = null;
+  notice("user-pane-status");
+  syncUserPane();
+  await reload({ resetMatcher: true });
+  await showPage();
+  if (message) flashStatus(message);
+  else if (nextProfiles?.active_name) flashStatus("Switched to " + nextProfiles.active_name + ".");
+}
+
+function renderProfiles(profiles) {
+  const menu = $("nav-user-menu");
+  const nameEl = $("nav-user-name");
+  const list = $("user-pane-list");
+  if (!menu || !nameEl || !list) return;
+  const items = profiles?.items ?? [];
+  if (!items.length) {
+    menu.hidden = true;
+    list.replaceChildren();
+    syncUserPane();
+    return;
+  }
+
+  menu.hidden = false;
+  nameEl.textContent = profiles.active_name || "Default";
+  $("nav-user-toggle").title = "Active user: " + (profiles.active_name || "Default") + " · Click to switch or manage users";
+
+  list.replaceChildren(...items.map(item => {
+    const row = element("div", null, item.active ? "user-pane-row api-pane-active" : "user-pane-row");
+    const main = element("div", null, "user-pane-main");
+
+    const switchBtn = element("button", null, "user-pane-switch");
+    switchBtn.type = "button";
+    const metaText = item.good_count + " good · " + item.book_count + (item.book_count === 1 ? " bookie" : " bookies");
+    switchBtn.append(element("strong", item.name), element("small", metaText, "muted"));
+    if (item.active) {
+      switchBtn.disabled = true;
+      switchBtn.setAttribute("aria-current", "true");
+    } else {
+      switchBtn.addEventListener("click", () => run(switchBtn, "user-pane-status", async () => {
+        const updated = await api("/api/profiles/select", "POST", { id: item.id });
+        await applyProfileSwitch(updated, "Switched to " + item.name + ".");
+      }));
+    }
+
+    const actions = element("div", null, "user-pane-actions");
+    if (item.active) actions.append(badge("Active", "good"));
+
+    const renameBtn = element("button", renamingUserId === item.id ? "Cancel" : "Rename", "small");
+    renameBtn.type = "button";
+    renameBtn.addEventListener("click", () => {
+      renamingUserId = renamingUserId === item.id ? null : item.id;
+      notice("user-pane-status");
+      renderProfiles(workspace.profiles);
+      if (renamingUserId === item.id) {
+        const input = list.querySelector(".user-rename-form input");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }
+    });
+    actions.append(renameBtn);
+
+    if (!item.is_default) {
+      const delBtn = element("button", "Delete", "small danger");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", () => run(delBtn, "user-pane-status", async () => {
+        const msg = "Delete user \"" + item.name + "\"? This permanently removes their bookies list, balances, to-dos, and bet log.";
+        if (!window.confirm(msg)) return;
+        const updated = await api("/api/profiles/" + encodeURIComponent(item.id), "DELETE");
+        if (item.active) {
+          await applyProfileSwitch(updated, "Deleted " + item.name + " and switched to " + updated.active_name + ".");
+        } else {
+          workspace = { ...workspace, profiles: updated };
+          renderProfiles(updated);
+          notice("user-pane-status", "Deleted " + item.name + ".", "success");
+        }
+      }));
+      actions.append(delBtn);
+    }
+
+    main.append(switchBtn, actions);
+    row.append(main);
+
+    if (renamingUserId === item.id) {
+      const form = element("form", null, "user-rename-form");
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 48;
+      input.required = true;
+      input.value = item.name;
+      input.setAttribute("aria-label", "New name for " + item.name);
+      const saveBtn = element("button", "Save", "primary small");
+      saveBtn.type = "submit";
+      form.append(input, saveBtn);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        run(saveBtn, "user-pane-status", async () => {
+          const updated = await api("/api/profiles/" + encodeURIComponent(item.id), "PUT", { name: input.value });
+          renamingUserId = null;
+          workspace = { ...workspace, profiles: updated };
+          renderProfiles(updated);
+          notice("user-pane-status", "Renamed user to " + input.value.trim() + ".", "success");
+        });
+      });
+      row.append(form);
+    }
+
+    return row;
+  }));
+
+  syncUserPane();
+}
+
 function setApiPaneOpen(open) {
   apiPaneOpen = Boolean(open);
+  if (apiPaneOpen && userPaneOpen) setUserPaneOpen(false);
   try {
     window.localStorage.setItem(paneStorageKey, apiPaneOpen ? "1" : "0");
   } catch {}
@@ -362,13 +499,19 @@ const gmailView = setupGmail({
 });
 
 async function reload({ resetMatcher = false } = {}) {
-  const [books, tasks, clubs, settings, maintenance] = await Promise.all([
-    api("/api/books"), api("/api/tasks"), api("/api/clubs"), api("/api/settings"), api("/api/maintenance"),
+  const [books, tasks, clubs, settings, maintenance, profiles] = await Promise.all([
+    api("/api/books"),
+    api("/api/tasks"),
+    api("/api/clubs"),
+    api("/api/settings"),
+    api("/api/maintenance"),
+    api("/api/profiles"),
   ]);
   const first = !workspace;
-  workspace = { books, tasks, clubs, settings, maintenance };
+  workspace = { books, tasks, clubs, settings, maintenance, profiles };
   setCurrency(settings.value.currency);
   applyTheme(settings.theme);
+  renderProfiles(profiles);
   renderApiUsage(settings);
   $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
   const dailySummary = settings.daily_offers ?? { configured_count: 0, remaining_today: 0 };
@@ -398,8 +541,13 @@ async function enter() {
 function hideWorkspaceChrome() {
   workspace = null;
   access = null;
+  userPaneOpen = false;
+  renamingUserId = null;
   $("workspace").hidden = true;
   $("nav").hidden = true;
+  $("nav-user-menu").hidden = true;
+  $("user-pane-list").replaceChildren();
+  $("user-pane").hidden = true;
   $("nav-api-usage").hidden = true;
   $("nav-api-toggle").replaceChildren();
   $("api-pane-list").replaceChildren();
@@ -504,8 +652,28 @@ window.addEventListener("hashchange", showPage);
 window.addEventListener("session-expired", showSignIn);
 $("nav-api-toggle").addEventListener("click", () => setApiPaneOpen(!apiPaneOpen));
 $("api-pane-close").addEventListener("click", () => setApiPaneOpen(false));
+$("nav-user-toggle").addEventListener("click", () => setUserPaneOpen(!userPaneOpen));
+$("user-pane-close").addEventListener("click", () => setUserPaneOpen(false));
+document.addEventListener("click", event => {
+  if (!userPaneOpen) return;
+  const pane = $("user-pane");
+  const menu = $("nav-user-menu");
+  if (!pane.contains(event.target) && !menu.contains(event.target)) {
+    setUserPaneOpen(false);
+  }
+});
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !$("api-pane").hidden) setApiPaneOpen(false);
+  if (event.key === "Escape") {
+    if (!$("api-pane").hidden) setApiPaneOpen(false);
+    if (!$("user-pane").hidden) setUserPaneOpen(false);
+  }
+});
+submit("user-add-form", "user-pane-status", async () => {
+  const name = $("user-add-name").value;
+  const book_seed = $("user-add-seed").value;
+  const updated = await api("/api/profiles", "POST", { name, book_seed, switch_to: true });
+  $("user-add-name").value = "";
+  await applyProfileSwitch(updated, "Added and switched to " + updated.active_name + ".");
 });
 $("api-pane").querySelector("a").addEventListener("click", () => {
   settingsView.openTab("apis");

@@ -244,7 +244,7 @@ pub fn compact_settled_before(db: &Connection, cutoff: NaiveDate) -> Result<usiz
         };
         history.native.net_pence = history.native.net_pence.saturating_add(net_pence);
         history.native.count = history.native.count.saturating_add(1);
-        db.execute("INSERT OR IGNORE INTO compacted_bets (id) VALUES (?1)", [&row.id])?;
+        store::insert_compacted_bet(db, &row.id)?;
         store::remove(db, "bet", &row.id)?;
         compacted += 1;
     }

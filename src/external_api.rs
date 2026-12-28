@@ -451,7 +451,13 @@ struct TaskBatch<'a> {
 
 /// Validates and inserts `spec.count` tasks inside `tx`, returning their public `TodoRecord`s.
 fn insert_task_batch(tx: &Connection, spec: &TaskBatch<'_>) -> Result<Vec<TodoRecord>> {
-    let mut created = Vec::with_capacity(usize::from(spec.count));
+    if spec.count == 0 {
+        return Ok(Vec::new());
+    }
+    if spec.count > MAX_BATCH_COUNT {
+        return Err(Error::bad("Count must be between 1 and 20."));
+    }
+    let mut created = Vec::new();
     for idx in 1..=spec.count {
         let task = Task {
             book: spec.book_id.to_owned(),

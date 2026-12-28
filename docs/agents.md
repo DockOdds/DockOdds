@@ -1,6 +1,8 @@
-# DockOdds External Agents Guide
+# DockOdds External Agents & Integration Guide
 
-> **For AI Agents, Automation Frameworks & Developers:** How to spin up a private DockOdds workspace on Railway, connect the free email-only **PropLine** odds API (1,000 requests/day with native exchange lay depth), authenticate with the Bearer-token Agent REST API (`/api/v1/*`), automate matched-betting logging and to-do tracking, and support the project via **GitHub Sponsors**.
+> **For AI Assistants, Scripts & Developers (Record-Keeping & Maths Only):** How to deploy a private DockOdds workspace on Railway, connect the free email-only **PropLine** odds API (1,000 requests/day with native exchange lay depth), authenticate with the Bearer-token REST API (`/api/v1/*`), and help manage a human user's offer to-dos, calculations, and bet log.
+>
+> **Important — No Bet Placement:** DockOdds is strictly personal odds-comparison, calculation, and record-keeping software. Neither DockOdds nor its REST API has bookmaker/exchange logins or any ability to place bets. The human user always verifies live odds and places every bet themselves.
 
 - **Canonical Guide URL:** https://dockodds.co.uk/agents.md
 - **Website:** https://dockodds.co.uk/
@@ -11,7 +13,7 @@
 - **Data Export/Import & Migration Guide:** https://dockodds.co.uk/data-import-export.md
 - **Support DockOdds (GitHub Sponsors):** https://github.com/sponsors/DockOdds
 
-> **Note for repository contributors:** Internal coding-agent instructions for developing this codebase live in [`AGENTS.md`](https://github.com/DockOdds/DockOdds/blob/main/AGENTS.md). This document (`docs/agents.md`) is for **external AI agents** deploying and operating a live DockOdds instance for a human user.
+> **Note for repository contributors:** Internal coding-agent instructions for developing this codebase live in [`AGENTS.md`](https://github.com/DockOdds/DockOdds/blob/main/AGENTS.md). This document (`docs/agents.md`) is for **external tools and AI assistants** helping a human user set up and manage their personal DockOdds tracker and bet ledger (never placing bets).
 
 ---
 
@@ -290,9 +292,9 @@ curl -sS -X DELETE "$DOCKODDS_URL/api/v1/todos/<TODO_ID>" \
   -H "Authorization: Bearer $DOCKODDS_TOKEN"
 ```
 
-### 4.3 Submit Free Bets Atomically (`POST /api/v1/free-bets`)
+### 4.3 Add Free-Bet To-Do Reminders Atomically (`POST /api/v1/free-bets`)
 
-Creates 1–20 pending free-bet to-dos in a single transaction (great for inbox parsers, promo scanners, and webhooks):
+Creates 1–20 pending free-bet **to-do reminders** in a single transaction (great for inbox parsers, promo notes, and webhooks — this only adds reminders to your DockOdds To-do list and never places a bet):
 
 ```bash
 curl -sS -X POST "$DOCKODDS_URL/api/v1/free-bets" \
@@ -370,9 +372,9 @@ curl -sS -X POST "$DOCKODDS_URL/api/v1/calculators" \
   }'
 ```
 
-### 4.6 Log a Matched Bet & Complete Its To-Do Atomically
+### 4.6 Record a Bet the User Placed & Complete Its To-Do Atomically
 
-Pass `task_id` to log the bet **and** mark the linked to-do complete inside a single SQLite transaction. Pass `Idempotency-Key` so retrying after a network drop returns `200 OK` with `"already_logged": true` instead of creating a duplicate.
+After the human user has manually placed the back and lay bets at the bookmaker and exchange, pass `task_id` to record the bet in the ledger **and** mark the linked to-do complete inside a single SQLite transaction. Pass `Idempotency-Key` so retrying after a network drop returns `200 OK` with `"already_logged": true` instead of creating a duplicate.
 
 ```bash
 curl -sS -X POST "$DOCKODDS_URL/api/v1/bets" \
@@ -473,7 +475,7 @@ The following operations use a signed-in session cookie (`cookies.txt` from `POS
 
 1. **Zero-credit searches first:** Always query saved odds (`POST /api/matches`) before ever asking to refresh. Never call `/api/matches/refresh/confirm` without explicit confirmation from the human user.
 2. **Verify live prices & liquidity:** Saved odds can drift. Always remind the human user to confirm live back odds, live exchange lay odds, available lay liquidity, quote freshness, and bookmaker offer T&Cs before placing any bet.
-3. **Never ask for or store bookmaker/exchange logins:** DockOdds is strictly personal odds-comparison, calculation, and record-keeping software — it is not a bookmaker or licensed gambling operator and never places bets.
+3. **Never place bets or ask for bookmaker/exchange logins:** DockOdds is strictly personal odds-comparison, calculation, and record-keeping software — it is not a bookmaker or licensed gambling operator, has no bet-execution endpoints, and never places bets. Only log a bet after the human user confirms they placed it themselves.
 4. **Keep secrets out of Git, prompts, and logs:** Never commit `APP_PASSWORD`, `DOCKODDS_TOKEN`, PropLine/Odds API keys, or SQLite files to repositories or public logs.
 5. **18+ Responsible Gambling (UK):** Remind users as appropriate that gambling is 18+ only and free confidential UK support is available 24/7 at [GambleAware.org](https://www.gambleaware.org), [GamCare](https://www.gamcare.org.uk) (`0808 8020 133`), and [GAMSTOP.co.uk](https://www.gamstop.co.uk).
 

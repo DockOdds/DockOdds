@@ -4,6 +4,7 @@ import {
 } from "./ui.js";
 
 const BOOK_HOME = {
+  "10bet": "https://www.10bet.co.uk/sports/",
   "888sport": "https://www.888sport.com/",
   sport888: "https://www.888sport.com/",
   bet365: "https://www.bet365.com/",

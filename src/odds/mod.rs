@@ -557,11 +557,22 @@ fn board(app: &App, db: &Connection, search: &Search, now: DateTime<Utc>) -> Res
             .leagues
             .iter()
             .any(|league| cache::is_racing_league(league));
-    let coverage_note = if is_propline_racing
-        && (search.resolved_exchange.is_none() || search.targets.is_empty() || matches.is_empty())
-    {
+    let using_racing_ref = is_propline_racing
+        && search
+            .targets
+            .iter()
+            .any(|target| target.feed.remote_back == cache::PROPLINE_RACING_REFERENCE);
+    let coverage_note = if is_propline_racing && search.resolved_exchange.is_none() {
         Some(
-            "PropLine horse racing currently covers TAB AU and PointsBet AU with Betfair Exchange (races starting within 24h); UK bookmakers and Smarkets are not covered on PropLine's racing feed.",
+            "PropLine horse racing requires Betfair Exchange (Smarkets is not covered on PropLine's racing feed). Link Betfair Exchange as your matched exchange below.",
+        )
+    } else if using_racing_ref {
+        Some(
+            "PropLine does not carry UK bookmaker horse racing feeds (such as 10bet or Paddy Power); showing Betfair Exchange reference prices (with +1 tick lay estimates where PropLine omits lay depth) — verify live bookmaker back odds and exchange lay liquidity before placing.",
+        )
+    } else if is_propline_racing && (search.targets.is_empty() || matches.is_empty()) {
+        Some(
+            "PropLine horse racing covers UK & Irish races via Betfair Exchange and AU races via TAB AU / PointsBet AU (races starting within 24h).",
         )
     } else {
         None

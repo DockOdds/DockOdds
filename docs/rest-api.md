@@ -1,8 +1,10 @@
-# DockOdds Agent & External REST API (`/api/v1/*`)
+# DockOdds External & Record-Keeping REST API (`/api/v1/*`)
 
-DockOdds includes an optional, security-hardened Bearer-authenticated REST API for AI agents, personal automations, scripts, iOS Shortcuts, webhooks, and Home Assistant.
+DockOdds includes an optional, security-hardened Bearer-authenticated REST API for personal scripts, iOS Shortcuts, webhooks, Home Assistant, and AI assistants to manage your **to-dos, calculations, balances, and bet ledger**.
 
-> **New to deploying DockOdds for an AI agent?** See the step-by-step **[External Agents Guide](https://dockodds.co.uk/agents.md)** covering 1-click Railway spin-up, email-only PropLine API setup (1,000 req/day free), and full workflow recipes.
+> **Record-keeping & maths only — no bet placement:** `/api/v1/*` has no bookmaker or exchange credentials and cannot place bets. You always check live odds and place every bet yourself; these endpoints only update your private DockOdds tracker and run calculators.
+>
+> **New to setting up the DockOdds API?** See the step-by-step **[Setup & Integration Guide](https://dockodds.co.uk/agents.md)** covering 1-click Railway spin-up, email-only PropLine API setup (1,000 req/day free), and full workflow recipes.
 
 ## Security Model
 
@@ -47,14 +49,14 @@ Content-Type: application/json
 | | `PUT` | `/api/v1/todos/{id}/stake` | Update or clear the planned stake on a pending to-do |
 | | `PUT` | `/api/v1/todos/{id}/offer` | Link or unlink a pending to-do to an `offer_group` |
 | | `DELETE` | `/api/v1/todos/{id}` | Delete a pending to-do |
-| **Free Bets** | `GET` | `/api/v1/free-bets` | List pending free-bet to-dos ordered by due date |
-| | `POST` | `/api/v1/free-bets` | Create 1–20 pending free-bet to-dos atomically |
+| **Free Bets** | `GET` | `/api/v1/free-bets` | List pending free-bet to-do reminders ordered by due date |
+| | `POST` | `/api/v1/free-bets` | Add 1–20 pending free-bet to-do reminders atomically |
 | **Offers & EV** | `GET` | `/api/v1/offers` | Profit-per-offer rollups across linked qualifying & free bets |
-| | `POST` | `/api/v1/offers` | Create linked qualifying + free-bet offer bundle (with True EV guard) |
+| | `POST` | `/api/v1/offers` | Create linked qualifying + free-bet offer to-dos (with True EV guard) |
 | | `GET` | `/api/v1/ev` | Inspect empirical personal EV rates & pending offer EVs |
 | | `POST` | `/api/v1/todos/validate-ev` | Atomically remove negative-EV pending offers |
 | **Bet Log** | `GET` | `/api/v1/bets` | List up to 100 recent unarchived bets |
-| | `POST` | `/api/v1/bets` | Log a matched bet and atomically complete any linked `task_id` |
+| | `POST` | `/api/v1/bets` | Record a bet you placed and atomically complete any linked `task_id` |
 | | `PUT` | `/api/v1/bets/{id}/offer` | Link or unlink a logged bet to an `offer_group` |
 | **Daily Offers** | `GET` | `/api/v1/daily-offers` | List today's daily offers (`?pending_only=true`, UK midnight reset) |
 | | `PUT` | `/api/v1/bookmakers/{id}/daily-offer` | Save or update a bookmaker's daily offer config |
@@ -125,9 +127,9 @@ Set an exchange balance (`PUT /api/v1/exchanges/{id}/balance`, where `{id}` is `
 
 ---
 
-### 3. Free Bets (`POST /api/v1/free-bets`)
+### 3. Free-Bet To-Do Reminders (`POST /api/v1/free-bets`)
 
-Shortcut for submitting 1–20 single free-bet to-dos atomically with required `book` and `stake`:
+Shortcut for adding 1–20 single free-bet to-do reminders atomically with required `book` and `stake` (records reminders only — never places a bet):
 
 ```bash
 curl -sS -X POST https://your-dockodds.example/api/v1/free-bets \
@@ -176,7 +178,9 @@ Returns `201 Created` on first submission (`"duplicate": false`) and `200 OK` (`
 
 ---
 
-### 5. Logging Bets Atomically (`GET/POST /api/v1/bets`)
+### 5. Recording Placed Bets Atomically (`GET/POST /api/v1/bets`)
+
+Records a matched bet that you have already placed manually at your bookmaker and exchange.
 
 ```json
 {
@@ -260,4 +264,4 @@ Example (`standard`):
 
 ## Support DockOdds
 
-DockOdds is free for personal non-commercial use with zero paywalls. If this API helps you or your AI agent automate matched betting, please consider supporting development via **[GitHub Sponsors](https://github.com/sponsors/DockOdds)**.
+DockOdds is free for personal non-commercial use with zero paywalls. If this API helps you track your matched-betting to-dos and bet log, please consider supporting development via **[GitHub Sponsors](https://github.com/sponsors/DockOdds)**.

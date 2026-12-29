@@ -62,7 +62,7 @@ export function setupClubs({ reload, openTasks }) {
 
 function clubRow(row, workspace, reload, openTasks) {
   const club = row.value;
-  const detail = element("div", null, "club-detail");
+  const detail = element("div", null, "grow");
 
   const summary = [bookName(workspace, club.book)];
   if (club.qualifying > 0) {
@@ -100,9 +100,9 @@ function clubRow(row, workspace, reload, openTasks) {
   }
   detail.append(badges);
 
-  const progress = element("div", null, "club-progress");
+  const progress = element("div", null, "stack-sm");
   const meter = document.createElement("meter");
-  meter.className = "club-meter";
+  meter.className = "meter";
   meter.min = 0;
   meter.max = Math.max(1, totalTarget);
   meter.value = Math.min(doneTotal, Math.max(1, totalTarget));

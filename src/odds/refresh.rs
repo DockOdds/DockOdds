@@ -340,6 +340,91 @@ pub struct Confirmation {
     id: String,
 }
 
+/// Returns the indices of feeds that are due for a refresh given optional previous timestamps
+/// and a minimum cooldown window in seconds.
+fn filter_due_indices(
+    target: &Target,
+    now: DateTime<Utc>,
+    previous: Option<&[Option<DateTime<Utc>>]>,
+    cooldown_secs: i64,
+) -> Vec<usize> {
+    let cutoff = now - chrono::Duration::seconds(cooldown_secs);
+    target
+        .targets
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, _)| {
+            let fetched = target.fetched_at.get(idx).copied().flatten();
+            let prev = previous.and_then(|list| list.get(idx).copied().flatten());
+            let recent = fetched.is_some_and(|at| {
+                at <= now && (previous.is_some_and(|_| Some(at) != prev) || at > cutoff)
+            });
+            (!recent).then_some(idx)
+        })
+        .collect()
+}
+
+/// Returns the user-facing error when a refresh exceeds the configured daily or monthly cap.
+fn cap_exceeded_error(source: Source) -> Error {
+    Error::bad(match QuotaPeriod::for_source(source) {
+        QuotaPeriod::Daily => "The app's daily limit is too low for this refresh.",
+        QuotaPeriod::Monthly => "The app's monthly limit is too low for this refresh.",
+    })
+}
+
+/// Reads the newest snapshot timestamp across all feed targets in a read transaction.
+fn newest_target_fetch(
+    app: &App,
+    target: &Target,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction()?;
+    newest_snapshot_at(&tx, target.search.source, &target.targets, now)
+}
+
+/// Fetches non-PropLine feeds sequentially, overwriting SQLite cache only on successful responses.
+async fn fetch_sequential(
+    app: &App,
+    target: &Target,
+    due_indices: &[usize],
+    budget: &Budget<'_>,
+    unit_cost: u32,
+    partial_ok: bool,
+) -> Result<(usize, usize)> {
+    let mut ok_count = 0usize;
+    let mut err_count = 0usize;
+    for &idx in due_indices {
+        let Some(item) = target.targets.get(idx) else {
+            continue;
+        };
+        if unit_cost > budget.limit.saturating_sub(budget.read()?.spent) {
+            if partial_ok {
+                break;
+            }
+            return Err(cap_exceeded_error(target.search.source));
+        }
+        match providers::fetch(
+            &app.refresh.client,
+            &target.search,
+            &item.league,
+            &item.feed,
+            &target.key,
+            budget,
+        )
+        .await
+        {
+            Ok(snapshot) => {
+                store::put(&app.store.open()?, "odds", &item.feed.key, &snapshot)?;
+                ok_count = ok_count.saturating_add(1);
+            }
+            Err(err) if !partial_ok => return Err(err),
+            Err(_) => err_count = err_count.saturating_add(1),
+        }
+    }
+    Ok((ok_count, err_count))
+}
+
 /// HTTP handler for `POST /api/matches/refresh/confirm`; executes one confirmed paid refresh.
 pub async fn confirm(
     State(app): State<Shared>,
@@ -368,55 +453,11 @@ pub async fn confirm(
         ));
     }
     let (unit_cost, _) = providers::estimate(target.search.source)?;
+    let due_indices = filter_due_indices(&target, Utc::now(), Some(&pending.previous), 60);
     if target.search.source == Source::PropLine {
-        let due_indices: Vec<usize> = target
-            .targets
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, _)| {
-                let fetched = target.fetched_at.get(idx).copied().flatten();
-                let previous = pending.previous.get(idx).copied().flatten();
-                let recent = fetched.is_some_and(|at| {
-                    let now = Utc::now();
-                    at <= now
-                        && (Some(at) != previous || at > now - chrono::Duration::minutes(1))
-                });
-                (!recent).then_some(idx)
-            })
-            .collect();
         execute_propline_parallel(&app, &target, &due_indices, cap, unit_cost, false).await?;
     } else {
-        for (idx, item) in target.targets.iter().enumerate() {
-            let fetched = target.fetched_at.get(idx).copied().flatten();
-            let previous = pending.previous.get(idx).copied().flatten();
-            let recent = fetched.is_some_and(|at| {
-                let now = Utc::now();
-                at <= now && (Some(at) != previous || at > now - chrono::Duration::minutes(1))
-            });
-            if recent {
-                continue;
-            }
-            if unit_cost > budget.limit.saturating_sub(budget.read()?.spent) {
-                return Err(Error::bad(
-                    match QuotaPeriod::for_source(target.search.source) {
-                        QuotaPeriod::Daily => "The app's daily limit is too low for this refresh.",
-                        QuotaPeriod::Monthly => {
-                            "The app's monthly limit is too low for this refresh."
-                        }
-                    },
-                ));
-            }
-            let snapshot = providers::fetch(
-                &app.refresh.client,
-                &target.search,
-                &item.league,
-                &item.feed,
-                &target.key,
-                &budget,
-            )
-            .await?;
-            store::put(&app.store.open()?, "odds", &item.feed.key, &snapshot)?;
-        }
+        fetch_sequential(&app, &target, &due_indices, &budget, unit_cost, false).await?;
     }
     let mut db = app.store.open()?;
     let tx = db.transaction()?;
@@ -547,6 +588,19 @@ pub struct LiveRefreshResponse {
     board: Option<Board>,
 }
 
+impl LiveRefreshResponse {
+    fn skipped(reason: &'static str, last_refreshed_at: Option<DateTime<Utc>>) -> Self {
+        Self {
+            refreshed: false,
+            refreshed_leagues: 0,
+            failed_leagues: 0,
+            skipped_reason: Some(reason),
+            last_refreshed_at,
+            board: None,
+        }
+    }
+}
+
 /// HTTP handler for `POST /api/matches/refresh/live`; refreshes the active scope's cache
 /// at most once per 55s while an opted-in browser client is actively viewing Odds Search.
 /// Never overwrites cached odds when a provider call fails.
@@ -566,57 +620,18 @@ pub async fn live(
     }
 
     let Ok(_guard) = app.refresh.guard.try_lock() else {
-        return Ok(Json(LiveRefreshResponse {
-            refreshed: false,
-            refreshed_leagues: 0,
-            failed_leagues: 0,
-            skipped_reason: Some("busy"),
-            last_refreshed_at: None,
-            board: None,
-        }));
+        return Ok(Json(LiveRefreshResponse::skipped("busy", None)));
     };
 
-    let target = match target(&app, &scope) {
-        Ok(target) => target,
-        Err(_) => {
-            return Ok(Json(LiveRefreshResponse {
-                refreshed: false,
-                refreshed_leagues: 0,
-                failed_leagues: 0,
-                skipped_reason: Some("unavailable"),
-                last_refreshed_at: None,
-                board: None,
-            }));
-        }
+    let Ok(target) = target(&app, &scope) else {
+        return Ok(Json(LiveRefreshResponse::skipped("unavailable", None)));
     };
 
     let now = Utc::now();
-    let due_indices: Vec<usize> = target
-        .targets
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, _)| {
-            let fetched = target.fetched_at.get(idx).copied().flatten();
-            let fresh_recently = fetched.is_some_and(|at| {
-                at <= now && at > now - chrono::Duration::seconds(LIVE_REFRESH_COOLDOWN_SECS)
-            });
-            (!fresh_recently).then_some(idx)
-        })
-        .collect();
-
+    let due_indices = filter_due_indices(&target, now, None, LIVE_REFRESH_COOLDOWN_SECS);
     if due_indices.is_empty() {
-        let mut db = app.store.open()?;
-        let tx = db.transaction()?;
-        let last_refreshed_at =
-            newest_snapshot_at(&tx, target.search.source, &target.targets, now)?;
-        return Ok(Json(LiveRefreshResponse {
-            refreshed: false,
-            refreshed_leagues: 0,
-            failed_leagues: 0,
-            skipped_reason: Some("cooldown"),
-            last_refreshed_at,
-            board: None,
-        }));
+        let last = newest_target_fetch(&app, &target, now)?;
+        return Ok(Json(LiveRefreshResponse::skipped("cooldown", last)));
     }
 
     let (unit_cost, _) = providers::estimate(target.search.source)?;
@@ -627,52 +642,14 @@ pub async fn live(
     let remaining_app_cap = budget.limit.saturating_sub(budget.read()?.spent);
     let needed_cost = unit_cost.saturating_mul(u32::try_from(due_indices.len()).unwrap_or(1));
     if needed_cost > remaining_app_cap {
-        let mut db = app.store.open()?;
-        let tx = db.transaction()?;
-        let last_refreshed_at =
-            newest_snapshot_at(&tx, target.search.source, &target.targets, now)?;
-        return Ok(Json(LiveRefreshResponse {
-            refreshed: false,
-            refreshed_leagues: 0,
-            failed_leagues: 0,
-            skipped_reason: Some("quota_limit"),
-            last_refreshed_at,
-            board: None,
-        }));
+        let last = newest_target_fetch(&app, &target, now)?;
+        return Ok(Json(LiveRefreshResponse::skipped("quota_limit", last)));
     }
 
     let (refreshed_leagues, failed_leagues) = if target.search.source == Source::PropLine {
         execute_propline_parallel(&app, &target, &due_indices, cap, unit_cost, true).await?
     } else {
-        let mut ok_count = 0usize;
-        let mut err_count = 0usize;
-        for idx in due_indices {
-            let Some(item) = target.targets.get(idx) else {
-                continue;
-            };
-            if unit_cost > budget.limit.saturating_sub(budget.read()?.spent) {
-                break;
-            }
-            match providers::fetch(
-                &app.refresh.client,
-                &target.search,
-                &item.league,
-                &item.feed,
-                &target.key,
-                &budget,
-            )
-            .await
-            {
-                Ok(snapshot) => {
-                    store::put(&app.store.open()?, "odds", &item.feed.key, &snapshot)?;
-                    ok_count = ok_count.saturating_add(1);
-                }
-                Err(_) => {
-                    err_count = err_count.saturating_add(1);
-                }
-            }
-        }
-        (ok_count, err_count)
+        fetch_sequential(&app, &target, &due_indices, &budget, unit_cost, true).await?
     };
 
     let after = Utc::now();
@@ -684,11 +661,7 @@ pub async fn live(
         refreshed: refreshed_leagues > 0,
         refreshed_leagues,
         failed_leagues,
-        skipped_reason: if refreshed_leagues == 0 && failed_leagues > 0 {
-            Some("provider_error")
-        } else {
-            None
-        },
+        skipped_reason: (refreshed_leagues == 0 && failed_leagues > 0).then_some("provider_error"),
         last_refreshed_at,
         board: Some(updated_board),
     }))

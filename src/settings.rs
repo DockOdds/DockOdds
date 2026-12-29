@@ -531,23 +531,47 @@ pub async fn reset_sports(State(app): State<Shared>) -> Result<Json<Vec<crate::f
     Ok(Json(saved))
 }
 
+/// Saves a validated `Theme` into SQLite in an immediate transaction.
+fn write_theme(app: &App, theme: &Theme) -> Result<()> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    store::put(&tx, "settings", "theme", theme)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Persists the active odds provider inside the `settings/football` preference record.
+fn write_provider_pref(tx: &Connection, provider: Source) -> Result<()> {
+    let mut football = store::get::<Value>(tx, "settings", "football")?.unwrap_or_else(
+        || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
+    );
+    football["provider"] = json!(provider);
+    store::put(tx, "settings", "football", &football)?;
+    Ok(())
+}
+
+/// Reads, mutates, and persists core `Settings` inside a single immediate SQLite transaction.
+pub(crate) fn update_default(app: &App, mutate: impl FnOnce(&mut Settings)) -> Result<Settings> {
+    let mut db = app.store.open()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut value = read(&tx)?;
+    mutate(&mut value);
+    store::put(&tx, "settings", "default", &value)?;
+    tx.commit()?;
+    Ok(value)
+}
+
 /// HTTP handler for `PUT /api/settings/theme`; validates and saves theme colours and gradients.
 pub async fn save_theme(State(app): State<Shared>, Json(input): Json<Theme>) -> Result<Json<Theme>> {
     let theme = input.validated()?;
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    store::put(&tx, "settings", "theme", &theme)?;
-    tx.commit()?;
+    write_theme(&app, &theme)?;
     Ok(Json(theme))
 }
 
 /// HTTP handler for `POST /api/settings/theme/reset`; restores default Forest theme colours.
 pub async fn reset_theme(State(app): State<Shared>) -> Result<Json<Theme>> {
     let theme = Theme::default();
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    store::put(&tx, "settings", "theme", &theme)?;
-    tx.commit()?;
+    write_theme(&app, &theme)?;
     Ok(Json(theme))
 }
 
@@ -582,12 +606,9 @@ fn validate_odds_range(min: Option<f64>, max: Option<f64>, range_err: &'static s
     Ok(())
 }
 
-/// HTTP handler for `PUT /api/settings`; saves provider, exchange, commission, odds bounds, and block sharing.
-pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Result<StatusCode> {
-    let mut value = update.value;
-    if value.matched_exchange == Some(value.exchange) {
-        value.matched_exchange = None;
-    }
+/// Validates core `Settings` ranges before persistence.
+fn validate_settings(value: &Settings) -> Result<()> {
+    let in_range = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
     if !valid_stake(value.stake) || !(0.0..100.0).contains(&value.commission) {
         return Err(Error::bad(
             "Enter a positive stake and an exchange commission below 100%.",
@@ -611,69 +632,61 @@ pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Resu
         "Free bet odds must be between 1.01 and 10000.",
         "Free bet minimum odds cannot exceed maximum odds.",
     )?;
-    if value
-        .odds_monthly_limit
-        .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
-        || value
-            .oddspapi_monthly_limit
-            .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
-        || value
-            .propline_daily_limit
-            .is_some_and(|cap| cap > MAX_MONTHLY_LIMIT)
+    if [
+        value.odds_monthly_limit,
+        value.oddspapi_monthly_limit,
+        value.propline_daily_limit,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|cap| cap > MAX_MONTHLY_LIMIT)
     {
         return Err(Error::bad(
             "Monthly API limits must be between 0 and 1,000,000.",
         ));
     }
-    if !value.ev_qualifying_loss_pct.is_finite()
-        || !(0.0..=50.0).contains(&value.ev_qualifying_loss_pct)
-    {
+    if !in_range(value.ev_qualifying_loss_pct, 0.0, 50.0) {
         return Err(Error::bad(
             "Fallback qualifying loss % must be between 0% and 50%.",
         ));
     }
-    if !value.ev_freebet_snr_pct.is_finite()
-        || !(10.0..=100.0).contains(&value.ev_freebet_snr_pct)
-    {
+    if !in_range(value.ev_freebet_snr_pct, 10.0, 100.0) {
         return Err(Error::bad(
             "Fallback free-bet SNR extraction % must be between 10% and 100%.",
         ));
     }
-    if !value.ev_min_threshold.is_finite()
-        || !(-100.0..=1_000.0).contains(&value.ev_min_threshold)
-    {
+    if !in_range(value.ev_min_threshold, -100.0, 1_000.0) {
         return Err(Error::bad(
             "Minimum True EV threshold must be between -100 and 1000.",
         ));
     }
-    if !value.default_deposit_amount.is_finite()
-        || !(1.0..=10_000.0).contains(&value.default_deposit_amount)
-    {
+    if !in_range(value.default_deposit_amount, 1.0, 10_000.0) {
         return Err(Error::bad(
             "Default deposit amount must be between 1 and 10,000.",
         ));
     }
+    Ok(())
+}
+
+/// HTTP handler for `PUT /api/settings`; saves provider, exchange, commission, odds bounds, and block sharing.
+pub async fn save(State(app): State<Shared>, Json(update): Json<Update>) -> Result<StatusCode> {
+    let mut value = update.value;
+    if value.matched_exchange == Some(value.exchange) {
+        value.matched_exchange = None;
+    }
+    validate_settings(&value)?;
     let _guard = app.refresh.guard.lock().await;
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read(&tx)?;
     value.external_api_enabled = previous.external_api_enabled;
-    store::put(
-        &tx,
-        "commission",
-        previous.exchange.key(),
-        &previous.commission,
-    )?;
+    store::put(&tx, "commission", previous.exchange.key(), &previous.commission)?;
     store::put(&tx, "commission", value.exchange.key(), &value.commission)?;
     store::put(&tx, "settings", "default", &value)?;
     if value.share_linked_blocks {
         crate::books::prune_blocked_work(&tx)?;
     }
-    let mut football = store::get::<Value>(&tx, "settings", "football")?.unwrap_or_else(
-        || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
-    );
-    football["provider"] = json!(update.provider);
-    store::put(&tx, "settings", "football", &football)?;
+    write_provider_pref(&tx, update.provider)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -696,31 +709,23 @@ pub async fn save_provider(
     let _guard = app.refresh.guard.lock().await;
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut football = store::get::<Value>(&tx, "settings", "football")?.unwrap_or_else(
-        || json!({ "book": "", "league": "soccer_epl", "mode": "qualifying", "cheap_api": true }),
-    );
-    football["provider"] = json!(input.provider);
-    store::put(&tx, "settings", "football", &football)?;
+    write_provider_pref(&tx, input.provider)?;
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Reusable boolean toggle payload (`{ "enabled": true|false }`).
 #[derive(Deserialize)]
-pub struct AutoRefreshInput {
-    enabled: bool,
+pub struct ToggleInput {
+    pub enabled: bool,
 }
 
 /// HTTP handler for `PUT /api/settings/auto-refresh`; enables or disables active-client 1m cache refresh.
 pub async fn save_auto_refresh(
     State(app): State<Shared>,
-    Json(input): Json<AutoRefreshInput>,
+    Json(input): Json<ToggleInput>,
 ) -> Result<Json<Value>> {
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut value = read(&tx)?;
-    value.auto_refresh_enabled = input.enabled;
-    store::put(&tx, "settings", "default", &value)?;
-    tx.commit()?;
+    let value = update_default(&app, |cfg| cfg.auto_refresh_enabled = input.enabled)?;
     Ok(Json(json!({ "auto_refresh_enabled": value.auto_refresh_enabled })))
 }
 
@@ -752,16 +757,13 @@ pub async fn save_api_limits(
         ));
     }
     let _guard = app.refresh.guard.lock().await;
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut value = read(&tx)?;
-    value.odds_monthly_limit = Some(input.the_odds_api);
-    value.oddspapi_monthly_limit = Some(input.oddspapi);
-    if let Some(cap) = input.propline {
-        value.propline_daily_limit = Some(cap);
-    }
-    store::put(&tx, "settings", "default", &value)?;
-    tx.commit()?;
+    update_default(&app, |cfg| {
+        cfg.odds_monthly_limit = Some(input.the_odds_api);
+        cfg.oddspapi_monthly_limit = Some(input.oddspapi);
+        if let Some(cap) = input.propline {
+            cfg.propline_daily_limit = Some(cap);
+        }
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -771,14 +773,11 @@ pub async fn save_matched_exchange(
     Json(input): Json<MatchedExchangeInput>,
 ) -> Result<StatusCode> {
     let _guard = app.refresh.guard.lock().await;
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut value = read(&tx)?;
-    value.matched_exchange = input
-        .matched_exchange
-        .filter(|&matched| matched != value.exchange);
-    store::put(&tx, "settings", "default", &value)?;
-    tx.commit()?;
+    update_default(&app, |cfg| {
+        cfg.matched_exchange = input
+            .matched_exchange
+            .filter(|&matched| matched != cfg.exchange);
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -787,15 +786,19 @@ pub struct KeyInput {
     key: String,
 }
 
+fn require_key_name(source: Source) -> Result<&'static str> {
+    source
+        .key_name()
+        .ok_or_else(|| Error::bad("Choose an odds provider."))
+}
+
 /// HTTP handler for `PUT /api/settings/keys/{source}`; validates and stores a provider API key.
 pub async fn save_key(
     State(app): State<Shared>,
     Path(source): Path<Source>,
     Json(input): Json<KeyInput>,
 ) -> Result<StatusCode> {
-    let name = source
-        .key_name()
-        .ok_or_else(|| Error::bad("Choose an odds provider."))?;
+    let name = require_key_name(source)?;
     let key = input.key.trim();
     if !valid_provider_key(key) {
         return Err(Error::bad(
@@ -812,9 +815,7 @@ pub async fn remove_key(
     State(app): State<Shared>,
     Path(source): Path<Source>,
 ) -> Result<StatusCode> {
-    let name = source
-        .key_name()
-        .ok_or_else(|| Error::bad("Choose an odds provider."))?;
+    let name = require_key_name(source)?;
     let _guard = app.refresh.guard.lock().await;
     app.secrets.save(name, None)?;
     Ok(StatusCode::NO_CONTENT)

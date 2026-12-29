@@ -342,8 +342,8 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     const list = sports ?? [];
     $("sport-names").replaceChildren(...list.map(sport => new Option(sport.name, sport.name)));
     $("sports-list").replaceChildren(...list.map(sport => {
-      const row = element("li", null, "row sport-row");
-      const main = element("div", null, "sport-row-main");
+      const row = element("li", null, "row");
+      const main = element("div", null, "grow");
 
       const checkLabel = element("label", null, "check");
       const toggle = document.createElement("input");
@@ -363,7 +363,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       checkLabel.append(toggle, element("strong", sport.name));
       main.append(checkLabel);
 
-      const chips = element("div", null, "sport-leagues");
+      const chips = element("div", null, "badge-row");
       for (const league of sport.leagues ?? []) {
         const chip = element("span", null, "league-chip");
         chip.append(document.createTextNode(league.name + " "), element("code", league.key));
@@ -491,9 +491,9 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : (spent > 0 ? 100 : 0);
       const resetsOn = usage?.resets_on ?? (isDaily ? defaultDailyReset : defaultReset);
 
-      const card = element("li", null, "api-usage-card");
+      const card = element("li", null, "box");
 
-      const head = element("div", null, "api-usage-head");
+      const head = element("div", null, "panel-head");
       head.append(element("strong", providerName(id) ?? id));
       if (active && configured) head.append(badge("Active", "good"));
       else if (configured) head.append(badge("Configured", "accent"));
@@ -503,7 +503,7 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
 
       const warnRatio = (settings.theme?.usage_warn_pct ?? 80) / 100;
       const meter = document.createElement("meter");
-      meter.className = "api-usage-meter";
+      meter.className = "meter";
       meter.min = 0;
       meter.max = Math.max(limit, 1);
       meter.low = Math.max(1, Math.floor(limit * warnRatio));
@@ -588,6 +588,32 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
     if ($("import-mode-label")) $("import-mode-label").hidden = isCsv;
   });
 
+  async function postRawImport(url, contentType, body, authErr, failErr) {
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": contentType,
+        "x-matched-better": "web",
+      },
+      body,
+    });
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent("session-expired"));
+      throw new Error(authErr);
+    }
+    const raw = await response.text();
+    let result = null;
+    try {
+      result = JSON.parse(raw);
+    } catch {}
+    if (!response.ok) throw new Error(result?.error || failErr);
+    $("import-form").reset();
+    if ($("import-mode-label")) $("import-mode-label").hidden = false;
+    await reload({ resetMatcher: true });
+    return result;
+  }
+
   submit("import-form", "import-status", async () => {
     const file = $("import-file")?.files?.[0];
     if (!file) throw new Error("Choose a DockOdds .json or .csv file first.");
@@ -607,28 +633,13 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       ) {
         return;
       }
-      const response = await fetch("/api/data/import?mode=" + encodeURIComponent(mode), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "x-matched-better": "web",
-        },
-        body: trimmed,
-      });
-      if (response.status === 401) {
-        window.dispatchEvent(new CustomEvent("session-expired"));
-        throw new Error("Sign in to import workspace data.");
-      }
-      const raw = await response.text();
-      let result = null;
-      try {
-        result = JSON.parse(raw);
-      } catch {}
-      if (!response.ok) throw new Error(result?.error || "Could not import JSON file.");
-      $("import-form").reset();
-      if ($("import-mode-label")) $("import-mode-label").hidden = false;
-      await reload({ resetMatcher: true });
+      const result = await postRawImport(
+        "/api/data/import?mode=" + encodeURIComponent(mode),
+        "application/json; charset=utf-8",
+        trimmed,
+        "Sign in to import workspace data.",
+        "Could not import JSON file.",
+      );
       const parts = [
         result.books ? result.books + " bookies" : null,
         result.bets ? result.bets + " bets" : null,
@@ -645,28 +656,13 @@ export function setupSettings(reload, { onThemePreview, onThemeSaved } = {}) {
       return;
     }
 
-    const response = await fetch("/api/data/import/bets-csv", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "content-type": "text/csv; charset=utf-8",
-        "x-matched-better": "web",
-      },
-      body: text,
-    });
-    if (response.status === 401) {
-      window.dispatchEvent(new CustomEvent("session-expired"));
-      throw new Error("Sign in to import bets.");
-    }
-    const raw = await response.text();
-    let result = null;
-    try {
-      result = JSON.parse(raw);
-    } catch {}
-    if (!response.ok) throw new Error(result?.error || "Could not import CSV file.");
-    $("import-form").reset();
-    if ($("import-mode-label")) $("import-mode-label").hidden = false;
-    await reload({ resetMatcher: true });
+    const result = await postRawImport(
+      "/api/data/import/bets-csv",
+      "text/csv; charset=utf-8",
+      text,
+      "Sign in to import bets.",
+      "Could not import CSV file.",
+    );
     const summary = [
       result.imported + " new bet" + (result.imported === 1 ? "" : "s"),
       result.updated ? result.updated + " updated" : null,

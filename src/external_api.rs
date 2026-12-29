@@ -216,23 +216,12 @@ pub async fn require_bearer(State(app): State<Shared>, request: Request, next: N
     next.run(request).await
 }
 
-/// Payload for `PUT /api/settings/external-api`.
-#[derive(Deserialize)]
-pub struct ToggleInput {
-    enabled: bool,
-}
-
 /// HTTP handler for `PUT /api/settings/external-api`; enables or disables the external REST API.
 pub async fn set_enabled(
     State(app): State<Shared>,
-    Json(input): Json<ToggleInput>,
+    Json(input): Json<settings::ToggleInput>,
 ) -> Result<Json<Value>> {
-    let mut db = app.store.open()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut current = settings::read(&tx)?;
-    current.external_api_enabled = input.enabled;
-    store::put(&tx, "settings", "default", &current)?;
-    tx.commit()?;
+    let current = settings::update_default(&app, |cfg| cfg.external_api_enabled = input.enabled)?;
     Ok(Json(json!({
         "enabled": current.external_api_enabled,
         "token_configured": has_token(&app)?,
@@ -320,18 +309,75 @@ pub struct FreeBetRecord {
     pub offer_label: Option<String>,
 }
 
-/// Response body returned by `POST /api/v1/free-bets`.
-#[derive(Serialize)]
-pub struct SubmitFreeBetResponse {
-    pub duplicate: bool,
-    pub count: usize,
-    pub free_bets: Vec<FreeBetRecord>,
-}
-
 /// Stored idempotency receipt preventing duplicate external free-bet submissions on retry.
 #[derive(Deserialize, Serialize)]
 struct IdempotencyReceipt {
     free_bets: Vec<FreeBetRecord>,
+}
+
+impl From<TodoRecord> for FreeBetRecord {
+    fn from(row: TodoRecord) -> Self {
+        Self {
+            id: row.id,
+            book: row.book,
+            book_name: row.book_name,
+            title: row.title,
+            stake: row.stake,
+            stake_returned: row.stake_returned,
+            due: row.due,
+            league: row.league,
+            min_odds: row.min_odds,
+            max_odds: row.max_odds,
+            note: row.note,
+            acca: row.acca,
+            offer_group: row.offer_group,
+            offer_label: row.offer_label,
+        }
+    }
+}
+
+/// Normalises an optional text field by trimming whitespace and dropping empty strings.
+fn clean_opt(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// Validates an optional custom to-do title (at most 200 bytes).
+fn validate_title(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(custom) = clean_opt(raw) else {
+        return Ok(None);
+    };
+    if custom.len() > 200 {
+        return Err(Error::bad("Title must be 200 bytes or fewer."));
+    }
+    Ok(Some(custom))
+}
+
+/// Converts integer pence to GBP decimal pounds for REST JSON responses.
+fn pounds(pence: i64) -> f64 {
+    pence as f64 / 100.0
+}
+
+/// Loads a map of `book_id -> display_name` from SQLite.
+fn book_names(db: &Connection) -> Result<std::collections::HashMap<String, String>> {
+    Ok(store::list::<Book>(db, "book")?
+        .into_iter()
+        .map(|row| (row.id, row.value.name))
+        .collect())
+}
+
+/// Formats a recorded bookmaker balance into its canonical REST JSON object.
+fn balance_json(book_id: &str, book_name: &str, bal: &books::AccountBalance) -> Value {
+    json!({
+        "book": book_id,
+        "book_name": book_name,
+        "balance": pounds(bal.balance_pence),
+        "balance_pence": bal.balance_pence,
+        "free_bet_balance": bal.free_bet_pence.map(pounds),
+        "note": bal.note,
+        "updated_at": bal.updated_at,
+    })
 }
 
 /// Normalises a bookmaker identifier or display name for case- and punctuation-insensitive lookup.
@@ -342,44 +388,102 @@ fn normalise_book_token(raw: &str) -> String {
         .collect()
 }
 
-/// Resolves a bookmaker by ID or display name and validates that it is not gubbed/blocked.
-fn resolve_active_book(db: &Connection, query: &str) -> Result<(String, Book)> {
+/// Resolves a saved bookmaker by ID or display name, optionally enforcing non-gubbed status.
+fn resolve_book(db: &Connection, query: &str, require_active: bool) -> Result<(String, Book)> {
     let trimmed = query.trim();
     if trimmed.is_empty() || trimmed.len() > 120 {
-        return Err(Error::bad("Provide a valid bookmaker ID or name in 'book'."));
+        return Err(Error::bad(if require_active {
+            "Provide a valid bookmaker ID or name in 'book'."
+        } else {
+            "Provide a valid bookmaker ID or name."
+        }));
     }
-    if store::get::<Book>(db, "book", trimmed)?.is_some() {
-        let active = books::active(db, trimmed)?;
-        return Ok((trimmed.to_owned(), active));
+    let matched = if let Some(book) = store::get::<Book>(db, "book", trimmed)? {
+        (trimmed.to_owned(), book)
+    } else {
+        let wanted_lower = trimmed.to_ascii_lowercase();
+        let wanted_norm = normalise_book_token(trimmed);
+        let all = store::list::<Book>(db, "book")?;
+        let row = all
+            .iter()
+            .find(|r| {
+                r.id.eq_ignore_ascii_case(&wanted_lower)
+                    || r.value.name.eq_ignore_ascii_case(&wanted_lower)
+            })
+            .or_else(|| {
+                (!wanted_norm.is_empty()).then(|| {
+                    all.iter().find(|r| {
+                        normalise_book_token(&r.id) == wanted_norm
+                            || normalise_book_token(&r.value.name) == wanted_norm
+                    })
+                })?
+            })
+            .ok_or(Error(
+                StatusCode::NOT_FOUND,
+                "Bookmaker not found. Call GET /api/v1/bookmakers to list valid bookmaker IDs.",
+            ))?;
+        (row.id.clone(), row.value.clone())
+    };
+    if require_active {
+        let active = books::active(db, &matched.0)?;
+        return Ok((matched.0, active));
     }
+    Ok(matched)
+}
 
-    let wanted_lower = trimmed.to_ascii_lowercase();
-    let wanted_norm = normalise_book_token(trimmed);
-    let all = store::list::<Book>(db, "book")?;
-    let matched_id = all
-        .iter()
-        .find(|row| {
-            row.id.eq_ignore_ascii_case(&wanted_lower)
-                || row.value.name.eq_ignore_ascii_case(&wanted_lower)
-        })
-        .or_else(|| {
-            if wanted_norm.is_empty() {
-                None
+/// Shared spec for inserting a homogeneous batch of `Task` rows in one transaction.
+struct TaskBatch<'a> {
+    book_id: &'a str,
+    book_name: &'a str,
+    base_title: &'a str,
+    mode: Mode,
+    count: u8,
+    total: u16,
+    stake: Option<f64>,
+    format: Format,
+    acca: Option<AccaRules>,
+    mixed_formats: bool,
+    note: &'a str,
+    plan: &'a Plan,
+    offer_group: Option<&'a str>,
+    offer_label: Option<&'a str>,
+}
+
+/// Validates and inserts `spec.count` tasks inside `tx`, returning their public `TodoRecord`s.
+fn insert_task_batch(tx: &Connection, spec: &TaskBatch<'_>) -> Result<Vec<TodoRecord>> {
+    if spec.count == 0 {
+        return Ok(Vec::new());
+    }
+    if spec.count > MAX_BATCH_COUNT {
+        return Err(Error::bad("Count must be between 1 and 20."));
+    }
+    let mut created = Vec::new();
+    for idx in 1..=spec.count {
+        let task = Task {
+            book: spec.book_id.to_owned(),
+            title: tasks::batch_title(spec.base_title, spec.mode, idx, spec.count, spec.total),
+            mode: spec.mode,
+            stake: spec.stake,
+            format: spec.format,
+            acca: if spec.format == Format::Accumulator {
+                spec.acca
             } else {
-                all.iter().find(|row| {
-                    normalise_book_token(&row.id) == wanted_norm
-                        || normalise_book_token(&row.value.name) == wanted_norm
-                })
-            }
-        })
-        .map(|row| row.id.clone())
-        .ok_or(Error(
-            StatusCode::NOT_FOUND,
-            "Bookmaker not found. Call GET /api/v1/bookmakers to list valid bookmaker IDs.",
-        ))?;
-
-    let active = books::active(db, &matched_id)?;
-    Ok((matched_id, active))
+                None
+            },
+            mixed_formats: spec.mixed_formats,
+            note: spec.note.to_owned(),
+            plan: spec.plan.clone(),
+            club_id: None,
+            offer_group: spec.offer_group.map(str::to_owned),
+            offer_label: spec.offer_label.map(str::to_owned),
+        };
+        let details = Details::load(tx, task)?;
+        details.require_format_in(tx, spec.format)?;
+        let id = store::id();
+        store::put(tx, "task", &id, &details.task)?;
+        created.push(to_todo_record(id, spec.book_name.to_owned(), &details.task));
+    }
+    Ok(created)
 }
 
 /// Validates and extracts an optional idempotency key from the JSON payload or `Idempotency-Key` header.
@@ -416,32 +520,12 @@ fn format_stake_label(stake: f64) -> String {
     }
 }
 
-/// Converts a stored `Task` and resolved bookmaker name into a public REST API `FreeBetRecord`.
-fn to_record(id: String, book_name: String, task: &Task) -> FreeBetRecord {
-    FreeBetRecord {
-        id,
-        book: task.book.clone(),
-        book_name,
-        title: task.title.clone(),
-        stake: task.stake,
-        stake_returned: task.plan.free_stake_returned,
-        due: task.plan.due,
-        league: task.plan.league.clone(),
-        min_odds: task.plan.filters.min_back,
-        max_odds: task.plan.filters.max_back,
-        note: task.note.clone(),
-        acca: task.acca,
-        offer_group: task.offer_group.clone(),
-        offer_label: task.offer_label.clone(),
-    }
-}
-
 /// HTTP handler for `POST /api/v1/free-bets`; creates 1–20 pending free-bet to-dos atomically.
 pub async fn submit_free_bets(
     State(app): State<Shared>,
     headers: HeaderMap,
     Json(input): Json<SubmitFreeBetInput>,
-) -> Result<(StatusCode, Json<SubmitFreeBetResponse>)> {
+) -> Result<(StatusCode, Json<Value>)> {
     if !valid_stake(input.stake) {
         return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
     }
@@ -453,15 +537,10 @@ pub async fn submit_free_bets(
     }
     let idempotency_key =
         resolve_idempotency_key(&headers, input.idempotency_key.as_deref())?;
+    let custom_title = validate_title(input.title.as_deref())?;
 
-    let league = input
-        .league
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let plan = Plan {
-        league,
+        league: clean_opt(input.league.as_deref()),
         due: input.due,
         offer_id: None,
         filters: Filters {
@@ -481,66 +560,61 @@ pub async fn submit_free_bets(
     {
         return Ok((
             StatusCode::OK,
-            Json(SubmitFreeBetResponse {
-                duplicate: true,
-                count: receipt.free_bets.len(),
-                free_bets: receipt.free_bets,
-            }),
+            Json(json!({
+                "duplicate": true,
+                "count": receipt.free_bets.len(),
+                "free_bets": receipt.free_bets,
+            })),
         ));
     }
 
-    let (book_id, book) = resolve_active_book(&tx, &input.book)?;
-    let base_title = match input.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(custom) => {
-            if custom.len() > 200 {
-                return Err(Error::bad("Title must be 200 bytes or fewer."));
-            }
-            custom.to_owned()
-        }
-        None => format!("{} {} free bet", book.name, format_stake_label(input.stake)),
-    };
-
+    let (book_id, book) = resolve_book(&tx, &input.book, true)?;
+    let base_title = custom_title
+        .unwrap_or_else(|| format!("{} {} free bet", book.name, format_stake_label(input.stake)));
     let offer_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
     let offer_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
-    let total = u16::from(input.count);
-    let mut created = Vec::with_capacity(usize::from(input.count));
-    for idx in 1..=input.count {
-        let task = Task {
-            book: book_id.clone(),
-            title: tasks::batch_title(&base_title, Mode::Freebet, idx, input.count, total),
+    let created: Vec<FreeBetRecord> = insert_task_batch(
+        &tx,
+        &TaskBatch {
+            book_id: &book_id,
+            book_name: &book.name,
+            base_title: &base_title,
             mode: Mode::Freebet,
+            count: input.count,
+            total: u16::from(input.count),
             stake: Some(input.stake),
             format: Format::Single,
             acca: None,
             mixed_formats: false,
-            note: input.note.clone(),
-            plan: plan.clone(),
-            club_id: None,
-            offer_group: offer_group.clone(),
-            offer_label: offer_label.clone(),
-        };
-        let details = Details::load(&tx, task)?;
-        details.require_single_in(&tx)?;
-        let id = store::id();
-        store::put(&tx, "task", &id, &details.task)?;
-        created.push(to_record(id, book.name.clone(), &details.task));
-    }
+            note: &input.note,
+            plan: &plan,
+            offer_group: offer_group.as_deref(),
+            offer_label: offer_label.as_deref(),
+        },
+    )?
+    .into_iter()
+    .map(FreeBetRecord::from)
+    .collect();
 
     if let Some(ref key) = idempotency_key {
-        let receipt = IdempotencyReceipt {
-            free_bets: created.clone(),
-        };
-        store::put(&tx, IDEMPOTENCY_KIND, key, &receipt)?;
+        store::put(
+            &tx,
+            IDEMPOTENCY_KIND,
+            key,
+            &IdempotencyReceipt {
+                free_bets: created.clone(),
+            },
+        )?;
     }
 
     tx.commit()?;
     Ok((
         StatusCode::CREATED,
-        Json(SubmitFreeBetResponse {
-            duplicate: false,
-            count: created.len(),
-            free_bets: created,
-        }),
+        Json(json!({
+            "duplicate": false,
+            "count": created.len(),
+            "free_bets": created,
+        })),
     ))
 }
 
@@ -548,19 +622,16 @@ pub async fn submit_free_bets(
 pub async fn list_free_bets(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
     let gubbed = books::blocked_ids(&db)?;
-    let books_map: std::collections::HashMap<String, String> = store::list::<Book>(&db, "book")?
-        .into_iter()
-        .map(|row| (row.id, row.value.name))
-        .collect();
+    let names = book_names(&db)?;
     let mut items: Vec<FreeBetRecord> = store::list::<Task>(&db, "task")?
         .into_iter()
         .filter(|row| row.value.mode == Mode::Freebet && !gubbed.contains(&row.value.book))
         .map(|row| {
-            let book_name = books_map
+            let book_name = names
                 .get(&row.value.book)
                 .cloned()
                 .unwrap_or_else(|| row.value.book.clone());
-            to_record(row.id, book_name, &row.value)
+            FreeBetRecord::from(to_todo_record(row.id, book_name, &row.value))
         })
         .collect();
     items.sort_by(|a, b| {
@@ -588,34 +659,6 @@ struct ExternalBookmaker {
     welcome_offer: Option<books::WelcomeOffer>,
 }
 
-/// Resolves any saved bookmaker by ID or display name (including gubbed/prospective for balances).
-fn resolve_any_book(db: &Connection, query: &str) -> Result<(String, Book)> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() || trimmed.len() > 120 {
-        return Err(Error::bad("Provide a valid bookmaker ID or name."));
-    }
-    if let Some(book) = store::get::<Book>(db, "book", trimmed)? {
-        return Ok((trimmed.to_owned(), book));
-    }
-    let wanted_lower = trimmed.to_ascii_lowercase();
-    let wanted_norm = normalise_book_token(trimmed);
-    let all = store::list::<Book>(db, "book")?;
-    let row = all
-        .into_iter()
-        .find(|row| {
-            row.id.eq_ignore_ascii_case(&wanted_lower)
-                || row.value.name.eq_ignore_ascii_case(&wanted_lower)
-                || (!wanted_norm.is_empty()
-                    && (normalise_book_token(&row.id) == wanted_norm
-                        || normalise_book_token(&row.value.name) == wanted_norm))
-        })
-        .ok_or(Error(
-            StatusCode::NOT_FOUND,
-            "Bookmaker not found. Call GET /api/v1/bookmakers to list valid bookmaker IDs.",
-        ))?;
-    Ok((row.id, row.value))
-}
-
 /// HTTP handler for `GET /api/v1/bookmakers`; lists active (non-gubbed) bookmakers with balance summaries.
 pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
@@ -626,17 +669,14 @@ pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
         .filter(|row| books::active(&db, &row.id).is_ok())
         .map(|row| {
             let bal = balances.get(&row.id);
-            let welcome_offer = welcomes.get(&row.id).cloned();
             ExternalBookmaker {
-                id: row.id,
                 category: Category::from(&row.value.status),
                 name: row.value.name,
-                balance: bal.map(|b| b.balance_pence as f64 / 100.0),
-                free_bet_balance: bal
-                    .and_then(|b| b.free_bet_pence)
-                    .map(|p| p as f64 / 100.0),
+                balance: bal.map(|b| pounds(b.balance_pence)),
+                free_bet_balance: bal.and_then(|b| b.free_bet_pence).map(pounds),
                 balance_updated_at: bal.map(|b| b.updated_at),
-                welcome_offer,
+                welcome_offer: welcomes.get(&row.id).cloned(),
+                id: row.id,
             }
         })
         .collect();
@@ -650,10 +690,7 @@ pub async fn list_bookmakers(State(app): State<Shared>) -> Result<Json<Value>> {
 /// HTTP handler for `GET /api/v1/balances`; lists recorded balances across all bookmakers with totals.
 pub async fn list_balances(State(app): State<Shared>) -> Result<Json<Value>> {
     let db = app.store.open()?;
-    let all_books: std::collections::HashMap<String, Book> = store::list::<Book>(&db, "book")?
-        .into_iter()
-        .map(|row| (row.id, row.value))
-        .collect();
+    let names = book_names(&db)?;
     let balances = books::all_balances(&db)?;
     let mut total_pence: i64 = 0;
     let mut total_free_pence: i64 = 0;
@@ -661,19 +698,8 @@ pub async fn list_balances(State(app): State<Shared>) -> Result<Json<Value>> {
     for (id, bal) in balances {
         total_pence = total_pence.saturating_add(bal.balance_pence);
         total_free_pence = total_free_pence.saturating_add(bal.free_bet_pence.unwrap_or(0));
-        let name = all_books
-            .get(&id)
-            .map(|b| b.name.clone())
-            .unwrap_or_else(|| id.clone());
-        items.push(json!({
-            "book": id,
-            "book_name": name,
-            "balance": bal.balance_pence as f64 / 100.0,
-            "balance_pence": bal.balance_pence,
-            "free_bet_balance": bal.free_bet_pence.map(|p| p as f64 / 100.0),
-            "note": bal.note,
-            "updated_at": bal.updated_at,
-        }));
+        let name = names.get(&id).map(String::as_str).unwrap_or(&id);
+        items.push(balance_json(&id, name, &bal));
     }
     items.sort_by(|a, b| {
         a["book_name"]
@@ -684,9 +710,9 @@ pub async fn list_balances(State(app): State<Shared>) -> Result<Json<Value>> {
     });
     Ok(Json(json!({
         "count": items.len(),
-        "total_balance": total_pence as f64 / 100.0,
+        "total_balance": pounds(total_pence),
         "total_balance_pence": total_pence,
-        "total_free_bet_balance": total_free_pence as f64 / 100.0,
+        "total_free_bet_balance": pounds(total_free_pence),
         "balances": items,
     })))
 }
@@ -697,30 +723,22 @@ pub async fn get_book_balance(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     let db = app.store.open()?;
-    let (book_id, book) = resolve_any_book(&db, &id)?;
+    let (book_id, book) = resolve_book(&db, &id, false)?;
     let bal = books::read_balance(&db, &book_id)?;
-    Ok(Json(match bal {
-        Some(b) => json!({
-            "book": book_id,
-            "book_name": book.name,
-            "recorded": true,
-            "balance": b.balance_pence as f64 / 100.0,
-            "balance_pence": b.balance_pence,
-            "free_bet_balance": b.free_bet_pence.map(|p| p as f64 / 100.0),
-            "note": b.note,
-            "updated_at": b.updated_at,
-        }),
+    let mut payload = match bal {
+        Some(ref b) => balance_json(&book_id, &book.name, b),
         None => json!({
             "book": book_id,
             "book_name": book.name,
-            "recorded": false,
             "balance": null,
             "balance_pence": null,
             "free_bet_balance": null,
             "note": "",
             "updated_at": null,
         }),
-    }))
+    };
+    payload["recorded"] = json!(bal.is_some());
+    Ok(Json(payload))
 }
 
 /// HTTP handler for `PUT /api/v1/bookmakers/{id}/balance`; records how much is in a bookmaker account.
@@ -731,18 +749,10 @@ pub async fn set_book_balance(
 ) -> Result<Json<Value>> {
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (book_id, book) = resolve_any_book(&tx, &id)?;
+    let (book_id, book) = resolve_book(&tx, &id, false)?;
     let saved = books::save_balance(&tx, &book_id, &input)?;
     tx.commit()?;
-    Ok(Json(json!({
-        "book": book_id,
-        "book_name": book.name,
-        "balance": saved.balance_pence as f64 / 100.0,
-        "balance_pence": saved.balance_pence,
-        "free_bet_balance": saved.free_bet_pence.map(|p| p as f64 / 100.0),
-        "note": saved.note,
-        "updated_at": saved.updated_at,
-    })))
+    Ok(Json(balance_json(&book_id, &book.name, &saved)))
 }
 
 /// Query filters for `GET /api/v1/todos`.
@@ -810,14 +820,11 @@ pub async fn list_todos(
     Query(query): Query<TodoListQuery>,
 ) -> Result<Json<Value>> {
     let db = app.store.open()?;
-    let book_filter = match query.book.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(resolve_any_book(&db, raw)?.0),
+    let book_filter = match clean_opt(query.book.as_deref()) {
+        Some(raw) => Some(resolve_book(&db, &raw, false)?.0),
         None => None,
     };
-    let books_map: std::collections::HashMap<String, String> = store::list::<Book>(&db, "book")?
-        .into_iter()
-        .map(|row| (row.id, row.value.name))
-        .collect();
+    let names = book_names(&db)?;
     let gubbed = books::blocked_ids(&db)?;
     let mut items: Vec<TodoRecord> = store::list::<Task>(&db, "task")?
         .into_iter()
@@ -829,7 +836,7 @@ pub async fn list_todos(
                 && query.mode.is_none_or(|m| row.value.mode == m)
         })
         .map(|row| {
-            let book_name = books_map
+            let book_name = names
                 .get(&row.value.book)
                 .cloned()
                 .unwrap_or_else(|| row.value.book.clone());
@@ -943,15 +950,10 @@ pub async fn create_todos(
     }
     let idempotency_key =
         resolve_idempotency_key(&headers, input.idempotency_key.as_deref())?;
+    let custom_title = validate_title(input.title.as_deref())?;
 
-    let league = input
-        .league
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let plan = Plan {
-        league,
+        league: clean_opt(input.league.as_deref()),
         due: input.due,
         offer_id: None,
         filters: Filters {
@@ -978,57 +980,41 @@ pub async fn create_todos(
         ));
     }
 
-    let (book_id, book) = resolve_active_book(&tx, &input.book)?;
-    let base_title = match input.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(custom) => {
-            if custom.len() > 200 {
-                return Err(Error::bad("Title must be 200 bytes or fewer."));
-            }
-            custom.to_owned()
-        }
-        None => {
-            let stake_part = input
-                .stake
-                .map(|s| format!(" {}", format_stake_label(s)))
-                .unwrap_or_default();
-            let kind = match input.mode {
-                Mode::Qualifying => "qualifying bet",
-                Mode::Freebet => "free bet",
-                Mode::Manual => "bet",
-            };
-            format!("{}{stake_part} {kind}", book.name)
-        }
-    };
+    let (book_id, book) = resolve_book(&tx, &input.book, true)?;
+    let base_title = custom_title.unwrap_or_else(|| {
+        let stake_part = input
+            .stake
+            .map(|s| format!(" {}", format_stake_label(s)))
+            .unwrap_or_default();
+        let kind = match input.mode {
+            Mode::Qualifying => "qualifying bet",
+            Mode::Freebet => "free bet",
+            Mode::Manual => "bet",
+        };
+        format!("{}{stake_part} {kind}", book.name)
+    });
 
     let offer_group = tasks::normalise_offer_group(input.offer_group.as_deref())?;
     let offer_label = tasks::normalise_offer_label(input.offer_label.as_deref())?;
-    let total = u16::from(input.count);
-    let mut created = Vec::with_capacity(usize::from(input.count));
-    for idx in 1..=input.count {
-        let task = Task {
-            book: book_id.clone(),
-            title: tasks::batch_title(&base_title, input.mode, idx, input.count, total),
+    let created = insert_task_batch(
+        &tx,
+        &TaskBatch {
+            book_id: &book_id,
+            book_name: &book.name,
+            base_title: &base_title,
             mode: input.mode,
+            count: input.count,
+            total: u16::from(input.count),
             stake: input.stake,
             format,
-            acca: if format == Format::Accumulator {
-                input.acca
-            } else {
-                None
-            },
+            acca: input.acca,
             mixed_formats: false,
-            note: input.note.clone(),
-            plan: plan.clone(),
-            club_id: None,
-            offer_group: offer_group.clone(),
-            offer_label: offer_label.clone(),
-        };
-        let details = Details::load(&tx, task)?;
-        details.require_format_in(&tx, format)?;
-        let id = store::id();
-        store::put(&tx, "task", &id, &details.task)?;
-        created.push(to_todo_record(id, book.name.clone(), &details.task));
-    }
+            note: &input.note,
+            plan: &plan,
+            offer_group: offer_group.as_deref(),
+            offer_label: offer_label.as_deref(),
+        },
+    )?;
 
     if let Some(ref key) = idempotency_key {
         store::put(
@@ -1117,7 +1103,7 @@ pub async fn log_bet(
 ) -> Result<(StatusCode, Json<Value>)> {
     let (book_id, default_exchange, default_commission) = {
         let db = app.store.open()?;
-        let (book_id, _) = resolve_active_book(&db, &input.book)?;
+        let (book_id, _) = resolve_book(&db, &input.book, true)?;
         let cfg = settings::read(&db)?;
         let exchange = input.exchange.unwrap_or(cfg.exchange);
         let commission = input.commission.unwrap_or_else(|| {
@@ -1129,8 +1115,8 @@ pub async fn log_bet(
         (book_id, exchange, commission)
     };
 
-    let bet_id = match input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(explicit) => explicit.to_owned(),
+    let bet_id = match clean_opt(input.id.as_deref()) {
+        Some(explicit) => explicit,
         None => match resolve_idempotency_key(&headers, None)? {
             Some(key) => {
                 let digest = Sha256::digest(format!("v1-bet:{key}").as_bytes());
@@ -1248,30 +1234,24 @@ pub async fn create_offer(
         Some(custom) => custom,
         None => store::id(),
     };
-    let league = input
-        .league
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let league = clean_opt(input.league.as_deref());
     let mixed_formats = input.qualifying_count > 0
         && input.free_count > 0
         && input.qualifying_acca.is_some() != input.free_acca.is_some();
 
     let mut db = app.store.open()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (book_id, book) = resolve_active_book(&tx, &input.book)?;
+    let (book_id, book) = resolve_book(&tx, &input.book, true)?;
     let rates = crate::ev::HistoricalRates::load(&tx)?;
-    let qual_format = if input.qualifying_acca.is_some() {
-        Format::Accumulator
-    } else {
-        Format::Single
+    let format_for = |acca: Option<AccaRules>| {
+        if acca.is_some() {
+            Format::Accumulator
+        } else {
+            Format::Single
+        }
     };
-    let free_format = if input.free_acca.is_some() {
-        Format::Accumulator
-    } else {
-        Format::Single
-    };
+    let qual_format = format_for(input.qualifying_acca);
+    let free_format = format_for(input.free_acca);
     let ev = crate::ev::evaluate_batch(
         &rates,
         input.qualifying_count,
@@ -1297,8 +1277,6 @@ pub async fn create_offer(
         ));
     }
 
-    let mut created = Vec::with_capacity(usize::from(total));
-
     let qual_plan = Plan {
         league: league.clone(),
         due: input.due,
@@ -1309,28 +1287,6 @@ pub async fn create_offer(
         },
         free_stake_returned: false,
     };
-    for i in 1..=input.qualifying_count {
-        let task = Task {
-            book: book_id.clone(),
-            title: tasks::batch_title(title, Mode::Qualifying, i, input.qualifying_count, total),
-            mode: Mode::Qualifying,
-            stake: input.qualifying_stake,
-            format: qual_format,
-            acca: input.qualifying_acca,
-            mixed_formats,
-            note: input.note.clone(),
-            plan: qual_plan.clone(),
-            club_id: None,
-            offer_group: Some(offer_group.clone()),
-            offer_label: Some(title.to_owned()),
-        };
-        let details = Details::load(&tx, task)?;
-        details.require_format_in(&tx, qual_format)?;
-        let id = store::id();
-        store::put(&tx, "task", &id, &details.task)?;
-        created.push(to_todo_record(id, book.name.clone(), &details.task));
-    }
-
     let free_plan = Plan {
         league,
         due: input.due,
@@ -1341,27 +1297,45 @@ pub async fn create_offer(
         },
         free_stake_returned: input.stake_returned,
     };
-    for i in 1..=input.free_count {
-        let task = Task {
-            book: book_id.clone(),
-            title: tasks::batch_title(title, Mode::Freebet, i, input.free_count, total),
+
+    let mut created = insert_task_batch(
+        &tx,
+        &TaskBatch {
+            book_id: &book_id,
+            book_name: &book.name,
+            base_title: title,
+            mode: Mode::Qualifying,
+            count: input.qualifying_count,
+            total,
+            stake: input.qualifying_stake,
+            format: qual_format,
+            acca: input.qualifying_acca,
+            mixed_formats,
+            note: &input.note,
+            plan: &qual_plan,
+            offer_group: Some(&offer_group),
+            offer_label: Some(title),
+        },
+    )?;
+    created.extend(insert_task_batch(
+        &tx,
+        &TaskBatch {
+            book_id: &book_id,
+            book_name: &book.name,
+            base_title: title,
             mode: Mode::Freebet,
+            count: input.free_count,
+            total,
             stake: input.free_stake,
             format: free_format,
             acca: input.free_acca,
             mixed_formats,
-            note: input.note.clone(),
-            plan: free_plan.clone(),
-            club_id: None,
-            offer_group: Some(offer_group.clone()),
-            offer_label: Some(title.to_owned()),
-        };
-        let details = Details::load(&tx, task)?;
-        details.require_format_in(&tx, free_format)?;
-        let id = store::id();
-        store::put(&tx, "task", &id, &details.task)?;
-        created.push(to_todo_record(id, book.name.clone(), &details.task));
-    }
+            note: &input.note,
+            plan: &free_plan,
+            offer_group: Some(&offer_group),
+            offer_label: Some(title),
+        },
+    )?);
     tx.commit()?;
 
     Ok((

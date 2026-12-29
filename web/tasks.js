@@ -224,7 +224,7 @@ function taskGroupCard(rows, workspace, evByTaskId, open, reload) {
   if (qualCount > 0) parts.push(qualCount + " qualifying");
   if (freeCount > 0) parts.push(freeCount + (freeCount === 1 ? " free bet" : " free bets"));
 
-  const head = element("div", null, "task-group-head");
+  const head = element("div", null, "panel-head");
   const titleBox = element("div");
   titleBox.append(
     element("strong", todoTitleWithBook(workspace, first.book, first.offer_label || first.title)),
@@ -238,7 +238,7 @@ function taskGroupCard(rows, workspace, evByTaskId, open, reload) {
   }
   head.append(titleBox, headBadges);
 
-  const subList = element("ul", null, "task-group-items");
+  const subList = element("ul", null, "rows stack-sm");
   subList.replaceChildren(...ordered.map(row => taskRow(row, workspace, null, open, reload, true)));
 
   const card = element("li", null, "task-group");
@@ -308,7 +308,7 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
     editStake.hidden = false;
   }, "small");
 
-  const presets = element("div", null, "presets task-stake-presets");
+  const presets = element("div", null, "presets");
   for (const amount of [1, 2, 5, 10, 20, 25]) {
     const chip = button("£" + amount, () => {
       stakeInput.value = String(amount);
@@ -317,7 +317,7 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
     presets.append(chip);
   }
 
-  const controls = element("div", null, "task-stake-controls");
+  const controls = element("div", null, "actions");
   controls.append(stakeInput, saveStake, cancelStake);
   editor.append(controls, presets);
   editor.addEventListener("keydown", event => {

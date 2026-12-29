@@ -32,7 +32,7 @@
         <a href="#settings">Settings</a>
       </nav>
       <div class="top-meta">
-        <div class="api-usage" id="nav-api-usage" hidden>
+        <div id="nav-api-usage" hidden>
           <button id="nav-api-toggle" class="api-pct-btn" type="button" aria-expanded="false" aria-controls="api-pane"></button>
         </div>
         <button id="logout" class="small ghost-top" type="button" hidden>Sign out</button>
@@ -41,12 +41,12 @@
   </header>
 
   <aside class="api-pane" id="api-pane" aria-label="API usage" hidden>
-    <div class="api-pane-head">
+    <div class="panel-head">
       <strong>API usage</strong>
-      <button id="api-pane-close" class="small api-pane-close" type="button" aria-label="Hide API usage pane">Hide</button>
+      <button id="api-pane-close" class="small" type="button" aria-label="Hide API usage pane">Hide</button>
     </div>
-    <div class="api-pane-body" id="api-pane-list"></div>
-    <a class="api-pane-link" href="#settings">View details in Settings →</a>
+    <div class="stack-sm" id="api-pane-list"></div>
+    <a class="inline-link" href="#settings">View details in Settings →</a>
   </aside>
 
   <main>
@@ -59,7 +59,7 @@
         </div>
       </div>
       <form id="setup-form" method="post">
-        <div class="setup-group">
+        <div class="box stack-sm">
           <h2>1. Your account &amp; currency</h2>
           <div class="fields">
             <label>Username <input id="setup-username" maxlength="64" autocomplete="username" placeholder="Optional — e.g. alex"></label>
@@ -77,13 +77,13 @@
             <label>Workspace password <input id="setup-password" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional — leave blank for no password"></label>
             <label>Confirm password <input id="setup-password-confirm" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional"></label>
           </div>
-          <div class="password-strength" id="setup-strength" hidden>
-            <meter id="setup-strength-meter" class="strength-meter" min="0" max="4" low="2" high="3" optimum="4" value="0"></meter>
+          <div class="stack-sm" id="setup-strength" hidden>
+            <meter id="setup-strength-meter" class="meter" min="0" max="4" low="2" high="3" optimum="4" value="0"></meter>
             <small id="setup-strength-text"></small>
           </div>
           <small id="setup-creds-hint">Leave password blank if you prefer opening your workspace without a sign-in screen.</small>
         </div>
-        <div class="setup-group">
+        <div class="box stack-sm">
           <h2>2. Vital matching settings</h2>
           <div class="fields">
             <label>Lay exchange
@@ -128,7 +128,7 @@
         <button class="primary full-width">Sign in</button>
       </form>
       <p class="notice" id="login-status" role="status"></p>
-      <p class="sg-signin-note" id="safer-gambling-signin">
+      <p class="box sg-signin-note" id="safer-gambling-signin">
         <span class="sg-badge-18" aria-hidden="true">18+</span>
         <span>
           <strong>18+ only — underage gambling is an offence.</strong>
@@ -166,18 +166,18 @@
             <button class="primary small" id="bookie-add" type="button">+ Add bookie</button>
           </div>
         </header>
-        <div class="bookie-tabs" id="bookie-tabs" role="group" aria-label="Bookie categories">
+        <div class="tabs" id="bookie-tabs" role="group" aria-label="Bookie categories">
           <button type="button" data-category="good" aria-pressed="true">Good</button>
           <button type="button" data-category="gubbed" aria-pressed="false">Gubbed</button>
           <button type="button" data-category="prospective" aria-pressed="false">Prospective</button>
         </div>
-        <div class="columns bookies-columns">
+        <div class="columns columns-flip">
           <section class="panel">
             <div class="panel-head">
               <h2>Bookmaker list</h2>
               <span class="count-pill" id="bookies-count" hidden></span>
             </div>
-            <div class="filters-stack">
+            <div class="stack-sm">
               <div class="fields">
                 <label>League <select id="bookies-league"></select></label>
                 <label>Lay exchange
@@ -196,9 +196,9 @@
           </section>
           <div class="stack">
             <section class="panel" id="bookie-detail" hidden>
-              <div class="bookie-heading">
+              <div class="panel-head">
                 <div>
-                  <div class="title-with-badge">
+                  <div class="actions">
                     <h2 id="bookie-name"></h2>
                     <span id="bookie-category-badge"></span>
                   </div>
@@ -209,12 +209,12 @@
                   <button class="small" id="bookie-edit" type="button">Edit bookie</button>
                 </div>
               </div>
-              <div class="bookie-label-bar" id="bookie-label-bar">
+              <div class="box actions" id="bookie-label-bar">
                 <span class="presets-label">Mark as</span>
-                <div class="bookie-label-group" id="bookie-label-switch" role="group" aria-label="Change bookmaker label">
-                  <button type="button" class="chip bookie-label-good" data-label="good" aria-pressed="false">Good</button>
-                  <button type="button" class="chip bookie-label-prospective" data-label="prospective" aria-pressed="false">Prospective</button>
-                  <button type="button" class="chip bookie-label-gubbed" data-label="gubbed" aria-pressed="false">Gubbed</button>
+                <div class="actions" id="bookie-label-switch" role="group" aria-label="Change bookmaker label">
+                  <button type="button" class="chip tone-good" data-label="good" aria-pressed="false">Good</button>
+                  <button type="button" class="chip tone-warn" data-label="prospective" aria-pressed="false">Prospective</button>
+                  <button type="button" class="chip tone-bad" data-label="gubbed" aria-pressed="false">Gubbed</button>
                 </div>
                 <span class="muted small" id="bookie-label-note"></span>
               </div>
@@ -307,7 +307,7 @@
                 <p class="notice" id="book-deposit-status" role="status"></p>
               </details>
             </section>
-            <details class="panel bookie-editor" id="book-editor">
+            <details class="panel" id="book-editor">
               <summary>Add or edit a bookie</summary>
               <form id="book-form" method="post">
                 <label>Bookmaker <select id="settings-book"></select></label>
@@ -382,12 +382,12 @@
             <h2 id="open-task-title"></h2>
             <p id="open-task-terms"></p>
           </div>
-          <div class="actions task-context-actions">
+          <div class="actions">
             <button id="save-task-stake" class="primary small" type="button" hidden>Update to-do stake</button>
             <button id="clear-task" class="small" type="button">Close to-do</button>
           </div>
         </section>
-        <div class="columns matcher-columns" id="search-columns">
+        <div class="columns" id="search-columns">
           <section class="panel" aria-labelledby="saved-title">
             <div class="panel-head">
               <h2 id="saved-title">Saved matches</h2>
@@ -498,7 +498,7 @@
               </div>
               <div class="refresh-meta" id="match-refresh-meta">
                 <span class="muted small" id="match-refreshed-age">Not refreshed yet</span>
-                <label class="check small auto-refresh-toggle" id="match-auto-refresh-label">
+                <label class="check small" id="match-auto-refresh-label">
                   <input id="match-auto-refresh" type="checkbox">
                   <span>Auto-refresh (1m while active)</span>
                 </label>
@@ -533,7 +533,7 @@
                 </div>
               </form>
             </div>
-            <ul id="match-list" class="rows match-rows"></ul>
+            <ul id="match-list" class="rows"></ul>
           </section>
           <section class="panel" id="acca-panel" aria-labelledby="acca-title" hidden>
             <div class="panel-head">
@@ -562,11 +562,11 @@
               <label>Selection <input id="selection" maxlength="150" placeholder="Optional — e.g. Team or Draw"></label>
             </form>
             <div id="calculation" class="calc-card"></div>
-            <div class="log" id="log-controls">
+            <div class="stack-sm" id="log-controls">
               <button id="log-bet" type="button" class="primary full-width" disabled>Log bet</button>
             </div>
             <p class="notice" id="calculator-status" role="status"></p>
-            <div class="after-actions" id="calculator-after" hidden>
+            <div class="actions mt" id="calculator-after" hidden>
               <a class="inline-link" href="#history">Open Bet log</a>
               <a class="inline-link" href="#tasks">Back to To-dos</a>
             </div>
@@ -581,8 +581,8 @@
             <p class="subtitle">Full matched betting calculator suite — backed by exact integer-pence maths.</p>
           </div>
         </header>
-        <div class="calc-tabs" id="calc-tabs" role="group" aria-label="Calculator type"></div>
-        <div class="columns matcher-columns">
+        <div class="actions" id="calc-tabs" role="group" aria-label="Calculator type"></div>
+        <div class="columns">
           <section class="panel" aria-labelledby="calc-active-title">
             <h2 id="calc-active-title">Standard (Underlay/Overlay)</h2>
             <p class="muted small" id="calc-active-desc"></p>
@@ -643,7 +643,7 @@
                   <label>Refund if 1 leg loses (£) <input id="cs-acca-refund" type="number" min="0" max="10000" step="0.01" value="10"></label>
                   <label>Refund retention (%) <input id="cs-acca-retention" type="number" min="0" max="100" step="0.1" value="75"></label>
                 </div>
-                <div id="cs-acca-legs" class="calc-dynamic-list"></div>
+                <div id="cs-acca-legs" class="stack-sm"></div>
                 <div class="actions">
                   <button type="button" class="small" id="cs-acca-add-leg">+ Add leg</button>
                 </div>
@@ -690,7 +690,7 @@
                   </label>
                 </div>
                 <label class="check"><input id="cs-dutch-snr" type="checkbox"> Outcome 1 is a Free Bet (SNR) — convert without an exchange</label>
-                <div id="cs-dutch-outcomes" class="calc-dynamic-list"></div>
+                <div id="cs-dutch-outcomes" class="stack-sm"></div>
                 <div class="actions">
                   <button type="button" class="small" id="cs-dutch-add">+ Add outcome</button>
                 </div>
@@ -799,7 +799,7 @@
             <form id="task-form" method="post">
               <label>Title <input id="task-title" maxlength="200" placeholder="e.g. Bet £10 get £30 free bets" required></label>
               <label>Bookmaker <select id="task-book" required></select></label>
-              <div class="task-bet-group">
+              <div class="box stack-sm">
                 <div class="fields">
                   <label>Qualifying bets
                     <select id="task-qual-count">
@@ -835,7 +835,7 @@
                   <button type="button" class="chip" data-stake="50">£50</button>
                 </div>
               </div>
-              <div class="task-bet-group">
+              <div class="box stack-sm">
                 <div class="fields">
                   <label>Free bets
                     <select id="task-free-count">
@@ -905,13 +905,13 @@
             <a class="inline-link" href="#tasks">Open To-dos</a>
           </div>
         </header>
-        <div class="daily-toolbar">
-          <div class="bookie-tabs" id="daily-status-filter" role="group" aria-label="Filter daily offers by status">
+        <div class="actions" id="daily-toolbar">
+          <div class="tabs" id="daily-status-filter" role="group" aria-label="Filter daily offers by status">
             <button type="button" data-daily-status="pending" aria-pressed="true">To do today</button>
             <button type="button" data-daily-status="all" aria-pressed="false">All</button>
             <button type="button" data-daily-status="done" aria-pressed="false">Done today</button>
           </div>
-          <div class="bookie-tabs" id="daily-kind-filter" role="group" aria-label="Filter daily offers by type">
+          <div class="tabs" id="daily-kind-filter" role="group" aria-label="Filter daily offers by type">
             <button type="button" data-daily-kind="all" aria-pressed="true">All types</button>
             <button type="button" data-daily-kind="spinner" aria-pressed="false">Spinners</button>
             <button type="button" data-daily-kind="free_game" aria-pressed="false">Free games</button>
@@ -944,7 +944,7 @@
             <form id="club-form" method="post">
               <label>Title <input id="club-title" maxlength="200" placeholder="e.g. Sky Bet Club" required></label>
               <label>Bookmaker <select id="club-book" required></select></label>
-              <div class="task-bet-group">
+              <div class="box stack-sm">
                 <div class="fields">
                   <label>Qualifying bets
                     <select id="club-qual-count">
@@ -972,7 +972,7 @@
                   <button type="button" class="chip" data-stake="50">£50</button>
                 </div>
               </div>
-              <div class="task-bet-group">
+              <div class="box stack-sm">
                 <div class="fields">
                   <label>Free bets
                     <select id="club-free-count">
@@ -1073,7 +1073,7 @@
               <h2>Detected reload offers</h2>
               <span class="count-pill" id="gmail-offer-count" hidden></span>
             </div>
-            <div class="bookie-tabs" id="gmail-format-filter" role="tablist" aria-label="Filter detected offers by format">
+            <div class="tabs" id="gmail-format-filter" role="tablist" aria-label="Filter detected offers by format">
               <button type="button" role="tab" data-offer-filter="all" aria-pressed="true" aria-selected="true">All</button>
               <button type="button" role="tab" data-offer-filter="single" aria-pressed="false" aria-selected="false">Singles</button>
               <button type="button" role="tab" data-offer-filter="accumulator" aria-pressed="false" aria-selected="false">Accas</button>
@@ -1107,13 +1107,13 @@
               <span class="count-pill" id="withdrawal-count" hidden></span>
             </div>
             <ul class="rows" id="withdrawal-list"></ul>
-            <details class="withdrawn-log">
+            <details class="mt">
               <summary>Withdrawal log</summary>
               <ul class="rows" id="withdrawn-list"></ul>
             </details>
           </section>
         </div>
-        <section class="panel ledger-history">
+        <section class="panel mt">
           <h2>Recent settlements</h2>
           <ul id="bet-list" class="rows"></ul>
         </section>
@@ -1127,21 +1127,21 @@
           </div>
           <a class="inline-link" href="#history">Open Bet log</a>
         </header>
-        <div class="bookie-tabs settings-tabs" id="summary-tabs" role="tablist" aria-label="Summary sub-pages">
+        <div class="tabs" id="summary-tabs" role="tablist" aria-label="Summary sub-pages">
           <button type="button" role="tab" data-summary-tab="overview" aria-pressed="true" aria-selected="true">Overview</button>
           <button type="button" role="tab" data-summary-tab="balances" aria-pressed="false" aria-selected="false">Bookie balances <span class="count-pill" id="summary-funded-count" hidden></span></button>
         </div>
         <p class="notice" id="summary-status" role="status"></p>
         <div id="summary-panel-overview" data-summary-panel="overview">
         <dl class="ledger-totals summary-totals" id="summary-totals"></dl>
-        <section class="panel ledger-history">
+        <section class="panel mt">
           <div class="panel-head">
             <h2>Betting activity &amp; cadence</h2>
             <a class="inline-link" href="#history">Open Bet log</a>
           </div>
           <dl class="ledger-totals summary-totals" id="summary-activity"></dl>
         </section>
-        <section class="panel ledger-history">
+        <section class="panel mt">
           <div class="panel-head">
             <h2>Profit per offer</h2>
             <a class="inline-link" href="#tasks">Open To-dos</a>
@@ -1151,7 +1151,7 @@
           <dl class="ledger-totals summary-totals" id="summary-offer-totals"></dl>
           <ul class="rows" id="summary-offers"></ul>
         </section>
-        <div class="columns ledger-history">
+        <div class="columns mt">
           <section class="panel">
             <h2>Monthly profit and loss</h2>
             <ul class="summary-months" id="summary-months"></ul>
@@ -1160,10 +1160,10 @@
           <section class="panel">
             <h2>Withdrawals by venue</h2>
             <ul class="rows" id="summary-venues"></ul>
-            <a class="summary-link" href="#history">Open Bet log</a>
+            <a class="inline-link mt" href="#history">Open Bet log</a>
           </section>
         </div>
-        <section class="panel ledger-history">
+        <section class="panel mt">
           <h2>Manually logged items</h2>
           <p class="muted">Manual P&amp;L entries and bets logged without a saved fixture.</p>
           <dl class="ledger-totals summary-totals" id="summary-manual-totals"></dl>
@@ -1175,7 +1175,7 @@
         </div>
         <div id="summary-panel-balances" data-summary-panel="balances" hidden>
           <dl class="ledger-totals summary-totals" id="summary-funded-totals"></dl>
-          <section class="panel ledger-history">
+          <section class="panel mt">
             <div class="panel-head">
               <h2>Bookies &amp; exchanges with funds</h2>
               <a class="inline-link" href="#bookies">Manage balances</a>
@@ -1193,7 +1193,7 @@
             <p class="subtitle">Matching rules, API keys &amp; quotas, sports, bet log, and appearance.</p>
           </div>
         </header>
-        <div class="bookie-tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
+        <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
           <button type="button" role="tab" data-settings-tab="matching" aria-pressed="true" aria-selected="true">Matching</button>
           <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
           <button type="button" role="tab" data-settings-tab="email" aria-pressed="false" aria-selected="false">Email (IMAP)</button>
@@ -1202,7 +1202,7 @@
           <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="matching">
+        <div data-settings-panel="matching">
           <section class="panel settings-narrow">
             <h2>Odds &amp; matching</h2>
             <form id="settings-form" method="post">
@@ -1299,8 +1299,8 @@
           </section>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="apis" hidden>
-          <div class="columns settings-columns">
+        <div data-settings-panel="apis" hidden>
+          <div class="columns columns-flip">
             <div class="stack">
               <section class="panel">
                 <div class="panel-head">
@@ -1338,7 +1338,7 @@
               <section class="panel">
                 <h2>API usage &amp; refresh dates</h2>
                 <p class="muted small">Monthly limits reset on the 1st of each month (UTC); PropLine daily limits reset at 00:00 UTC. Balances update automatically on each confirmed fetch.</p>
-                <ul class="rows api-usage-list" id="settings-api-usage"></ul>
+                <ul class="rows stack-sm" id="settings-api-usage"></ul>
               </section>
               <section class="panel">
                 <div class="panel-head">
@@ -1358,8 +1358,8 @@
                     <button type="button" id="revoke-external-token" class="danger-ghost" hidden>Revoke token</button>
                   </div>
                 </form>
-                <div id="external-token-box" class="token-reveal" hidden>
-                  <div class="token-reveal-head">
+                <div id="external-token-box" class="box mt" hidden>
+                  <div class="panel-head">
                     <strong>New Bearer token (shown once)</strong>
                     <button type="button" id="copy-external-token" class="small">Copy token</button>
                   </div>
@@ -1372,7 +1372,7 @@
           </div>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="email" hidden>
+        <div data-settings-panel="email" hidden>
           <section class="panel settings-narrow">
             <div class="panel-head">
               <h2>Email inbox (IMAP)</h2>
@@ -1460,7 +1460,7 @@
           </section>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="sports" hidden>
+        <div data-settings-panel="sports" hidden>
           <section class="panel settings-narrow">
             <div class="panel-head">
               <h2>Sports &amp; leagues</h2>
@@ -1486,7 +1486,7 @@
           </section>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="ledger" hidden>
+        <div data-settings-panel="ledger" hidden>
           <div class="stack settings-narrow">
             <section class="panel">
               <h2>Bet history &amp; auto-log</h2>
@@ -1543,7 +1543,7 @@
           </div>
         </div>
 
-        <div class="settings-panel-group" data-settings-panel="appearance" hidden>
+        <div data-settings-panel="appearance" hidden>
           <section class="panel settings-narrow">
             <div class="panel-head">
               <h2>Appearance &amp; colour gradients</h2>
@@ -1586,11 +1586,11 @@
   </main>
 
   <footer class="sg-footer" id="safer-gambling-footer" aria-label="Safer gambling and legal notice">
-    <div class="sg-footer-inner">
-      <div class="sg-footer-top">
+    <div>
+      <div class="actions">
         <span class="sg-badge-18" aria-label="18 plus only">18+</span>
         <strong>Take time to think — please gamble responsibly. Underage gambling is an offence.</strong>
-        <span class="sg-links">
+        <span class="actions">
           <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
           <span aria-hidden="true">·</span>
           <a href="https://www.taketimetothink.co.uk" target="_blank" rel="noopener noreferrer">Take Time To Think</a>
@@ -1602,7 +1602,7 @@
           <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP (UK Self-Exclusion)</a>
         </span>
       </div>
-      <p class="sg-footer-note">
+      <p>
         Strictly 18+ (Great Britain / UK). Only bet what you can afford to lose. DockOdds is personal odds-comparison, lay-calculation, and record-keeping software.
         It is not a bookmaker or UKGC-licensed gambling operator, does not accept or place bets, and does not provide gambling advice or guarantee profit.
         Always verify live odds, exchange liquidity, and bookmaker terms yourself. DockOdds is independent software and is not affiliated with or endorsed by any bookmaker, exchange, or odds provider; all third-party names and trademarks belong to their respective owners.
@@ -1612,8 +1612,8 @@
 
   <dialog id="settlement-dialog" aria-labelledby="settlement-title">
     <h2 id="settlement-title">Settle bet</h2>
-    <p class="dialog-event" id="settlement-event"></p>
-    <p class="settlement-recap" id="settlement-summary" hidden></p>
+    <p id="settlement-event"></p>
+    <p class="box" id="settlement-summary" hidden></p>
     <div class="quick-settle" id="settlement-quick" hidden>
       <span class="presets-label">Quick fill</span>
       <div class="actions">
@@ -1641,25 +1641,25 @@
     <p class="notice" id="settlement-status" role="status"></p>
   </dialog>
 
-  <dialog id="bookie-status-dialog" class="bookie-status-dialog" aria-labelledby="bookie-dialog-name">
+  <dialog id="bookie-status-dialog" class="dialog-sm" aria-labelledby="bookie-dialog-name">
     <div class="panel-head">
-      <div class="title-with-badge">
+      <div class="actions">
         <h2 id="bookie-dialog-name"></h2>
         <span id="bookie-dialog-badge"></span>
       </div>
       <button type="button" class="small" id="bookie-dialog-x" aria-label="Close">✕</button>
     </div>
     <p class="muted small" id="bookie-dialog-summary"></p>
-    <div class="bookie-status-choices" id="bookie-dialog-choices" role="group" aria-label="Choose bookmaker status">
-      <button type="button" class="bookie-status-option bookie-status-good" data-label="good" aria-pressed="false">
+    <div class="stack-sm" id="bookie-dialog-choices" role="group" aria-label="Choose bookmaker status">
+      <button type="button" class="bookie-status-option tone-good" data-label="good" aria-pressed="false">
         <strong>Good</strong>
         <span>Active bookmaker — available in To-dos &amp; Odds Search</span>
       </button>
-      <button type="button" class="bookie-status-option bookie-status-prospective" data-label="prospective" aria-pressed="false">
+      <button type="button" class="bookie-status-option tone-warn" data-label="prospective" aria-pressed="false">
         <strong>Prospective</strong>
         <span>Not signed up yet, paused, or saved for welcome offer</span>
       </button>
-      <button type="button" class="bookie-status-option bookie-status-gubbed" data-label="gubbed" aria-pressed="false">
+      <button type="button" class="bookie-status-option tone-bad" data-label="gubbed" aria-pressed="false">
         <strong>Gubbed</strong>
         <span>Restricted / excluded from active matching</span>
       </button>
@@ -1672,7 +1672,7 @@
     </div>
   </dialog>
 
-  <dialog id="daily-bet-dialog" class="bookie-status-dialog" aria-labelledby="daily-bet-heading">
+  <dialog id="daily-bet-dialog" class="dialog-sm" aria-labelledby="daily-bet-heading">
     <div class="panel-head">
       <h2 id="daily-bet-heading">Add daily offer bets</h2>
       <button type="button" class="small" id="daily-bet-x" aria-label="Close">✕</button>

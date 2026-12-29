@@ -231,8 +231,8 @@ function renderApiUsage(settings) {
     const card = element("div", null, classes.join(" "));
 
     const ring = usageRing(item.provider, used, ratio, theme);
-    const meta = element("div", null, "api-pane-meta");
-    const title = element("div", null, "api-pane-title");
+    const meta = element("div", null, "grow");
+    const title = element("div", null, "actions");
     title.append(element("span", fullName));
     if (item.active) title.append(badge("Default", "good"));
 
@@ -241,7 +241,7 @@ function renderApiUsage(settings) {
       used + "/" + limit + (isDaily ? "/day" : ""),
     ];
     if (item.remaining != null) subParts.push(item.remaining + " left");
-    const sub = element("div", subParts.join(" · "), "api-pane-sub");
+    const sub = element("div", subParts.join(" · "), "muted");
     meta.append(title, sub);
     card.append(ring, meta);
 
@@ -507,7 +507,7 @@ $("api-pane-close").addEventListener("click", () => setApiPaneOpen(false));
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !$("api-pane").hidden) setApiPaneOpen(false);
 });
-$("api-pane").querySelector(".api-pane-link").addEventListener("click", () => {
+$("api-pane").querySelector("a").addEventListener("click", () => {
   settingsView.openTab("apis");
   if (window.innerWidth <= 820) setApiPaneOpen(false);
 });

@@ -130,7 +130,7 @@ export function setupBookies({ reload, switchExchange, openMatcher, openWelcomeO
         openStatusCard(row);
       }, "bookie-pick");
       pick.setAttribute("aria-pressed", String(row.id === selected));
-      const meta = element("div", null, "bookie-pick-meta");
+      const meta = element("div");
       meta.append(element("strong", row.value.name), element("span", description(row.id), "muted"));
       pick.append(meta, statusPill(row));
       item.append(pick);

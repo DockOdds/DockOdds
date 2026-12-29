@@ -248,11 +248,7 @@ fn previously_logged(
             auto_settled: bet.settlement.is_some(),
         }));
     }
-    let compacted: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM compacted_bets WHERE id=?1)",
-        [id],
-        |row| row.get(0),
-    )?;
+    let compacted = store::has_compacted_bet(db, id)?;
     Ok(compacted.then_some(Logged {
         expected_pence: None,
         already_logged: true,

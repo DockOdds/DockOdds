@@ -1095,6 +1095,7 @@ pub fn apply_bets_csv(db: &mut Connection, csv_text: &str) -> Result<CsvImportRe
             offer_label,
             task_title: None,
             settlement,
+            hidden_from_overall: false,
             details: BTreeMap::new(),
         };
         store::put(&tx, "bet", &bet_id, &bet)?;

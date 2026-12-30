@@ -66,6 +66,8 @@ pub struct Bet {
     pub(crate) task_title: Option<String>,
     #[serde(default)]
     pub(crate) settlement: Option<review::Settlement>,
+    #[serde(default)]
+    pub(crate) hidden_from_overall: bool,
     #[serde(flatten)]
     pub(crate) details: BTreeMap<String, serde_json::Value>,
 }
@@ -217,6 +219,7 @@ pub(crate) fn record(store: &store::Store, input: Log) -> Result<Logged> {
         offer_label,
         task_title: task.map(|task| task.title),
         settlement,
+        hidden_from_overall: false,
         details: BTreeMap::new(),
     };
     store::put(&tx, "bet", &input.id, &bet)?;

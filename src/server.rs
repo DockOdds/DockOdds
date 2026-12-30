@@ -20,8 +20,8 @@ use serde_json::json;
 
 use crate::{
     auth::Auth, books, calculator, calculators, clubs, daily_offers, deposits, ev, external_api,
-    gmail, ledger, maintenance, odds, profiles, secrets::Secrets, settings, store::Store, tasks,
-    transfer,
+    gmail, ledger, maintenance, odds, overall, profiles, secrets::Secrets, settings, store::Store,
+    tasks, transfer,
 };
 
 /// Maximum request body size accepted by the HTTP API (32 KiB).
@@ -90,6 +90,16 @@ pub fn routes(app: Shared) -> Router {
             "/api/profiles/{id}",
             put(profiles::rename).delete(profiles::remove),
         )
+        .route("/api/overall", get(overall::report))
+        .route("/api/overall/visibility", put(overall::save_visibility))
+        .route(
+            "/api/overall/bets/bulk-visibility",
+            put(overall::bulk_bet_visibility),
+        )
+        .route(
+            "/api/overall/bets/{profile_id}/{bet_id}/visibility",
+            put(overall::set_bet_visibility),
+        )
         .route("/api/books", get(books::list).post(books::add))
         .route("/api/books/directory", get(books::directory))
         .route("/api/books/availability", get(odds::availability::list))
@@ -151,6 +161,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/api/bets/acca", post(ledger::accas::log))
         .route("/api/ledger", get(ledger::review::report))
         .route("/api/bets/{id}/settlement", put(ledger::review::settle))
+        .route("/api/bets/{id}/visibility", put(overall::set_active_bet_visibility))
         .route("/api/bets/{id}/offer", put(ledger::review::link_offer))
         .route(
             "/api/bets/{id}/withdrawals/{venue}",
@@ -5721,5 +5732,307 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
         let after_del: Value = del_partner.json().await.unwrap();
         assert_eq!(after_del["active_id"], "default");
         assert_eq!(after_del["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn overall_multi_user_aggregates_and_enforces_visibility_controls() {
+        let password = "integration-test-password-overall";
+        let server = spawn_test_server(password).await;
+        let client = reqwest::Client::new();
+        let cookie = sign_in(&client, &server.base, password).await;
+
+        // 1. Rename default profile to Tom, add a bookie with balance, a settled bet, and a pending task.
+        let rename_res = client
+            .put(format!("{}/api/profiles/default", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Tom" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rename_res.status(), StatusCode::OK);
+
+        let tom_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Coral", "feed": "coral", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tom_book.status(), StatusCode::CREATED);
+
+        let tom_bal = client
+            .put(format!("{}/api/books/coral/balance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "balance": 120.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tom_bal.status(), StatusCode::OK);
+
+        let tom_bet_res = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": "00000000000000000000000000000a01",
+                "book": "coral",
+                "event": "Arsenal v Chelsea",
+                "selection": "Arsenal",
+                "exchange": "smarkets",
+                "league": "soccer_epl",
+                "prices": {
+                    "back": 3.0, "lay": 3.1, "stake": 10.0, "commission": 0.0, "mode": "freebet"
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tom_bet_res.status(), StatusCode::OK);
+
+        let tom_settle = client
+            .put(format!("{}/api/bets/00000000000000000000000000000a01/settlement", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "net": 6.45, "bookmaker_withdrawal": 20.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tom_settle.status(), StatusCode::NO_CONTENT);
+
+        let tom_task = client
+            .post(format!("{}/api/tasks", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "book": "coral",
+                "title": "Tom daily reload",
+                "mode": "qualifying",
+                "stake": 10.0,
+                "plan": { "filters": { "min_back": 2.0 } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tom_task.status(), StatusCode::CREATED);
+
+        // 2. Create Becci profile, add a bookie with balance and an open bet.
+        let becci_res = client
+            .post(format!("{}/api/profiles", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "name": "Becci",
+                "book_seed": "empty",
+                "switch_to": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(becci_res.status(), StatusCode::CREATED);
+        let becci_board: Value = becci_res.json().await.unwrap();
+        let becci_id = becci_board["active_id"].as_str().unwrap().to_owned();
+
+        let becci_book = client
+            .post(format!("{}/api/books", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "name": "Sky Bet", "feed": "skybet", "category": "good" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(becci_book.status(), StatusCode::CREATED);
+
+        let becci_bal = client
+            .put(format!("{}/api/books/skybet/balance", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "balance": 55.0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(becci_bal.status(), StatusCode::OK);
+
+        let becci_bet_res = client
+            .post(format!("{}/api/bets", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "id": "00000000000000000000000000000b01",
+                "book": "skybet",
+                "event": "Liverpool v Everton",
+                "selection": "Liverpool",
+                "exchange": "smarkets",
+                "league": "soccer_epl",
+                "prices": {
+                    "back": 4.0, "lay": 4.1, "stake": 10.0, "commission": 0.0, "mode": "freebet"
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(becci_bet_res.status(), StatusCode::OK);
+
+        // 3. GET /api/overall aggregates both users cleanly.
+        let initial: Value = client
+            .get(format!("{}/api/overall", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initial["totals"]["included_users"], 2);
+        assert_eq!(initial["totals"]["total_users"], 2);
+        assert_eq!(initial["totals"]["settled_count"], 1);
+        assert_eq!(initial["totals"]["open_count"], 1);
+        assert_eq!(initial["totals"]["hidden_bet_count"], 0);
+        assert_eq!(initial["totals"]["pending_todos_count"], 1);
+        assert_eq!(initial["totals"]["cash_pence"], 17_500);
+        assert_eq!(initial["totals"]["pending_withdrawal_pence"], 2_000);
+        assert_eq!(initial["bets"].as_array().unwrap().len(), 2);
+        assert_eq!(initial["todos"].as_array().unwrap().len(), 1);
+        assert_eq!(initial["balances"].as_array().unwrap().len(), 2);
+        assert_eq!(initial["withdrawals"].as_array().unwrap().len(), 1);
+        let initial_total_pence = initial["totals"]["total_pence"].as_i64().unwrap();
+        assert!(initial_total_pence > 645);
+
+        // 4. Hide Becci's bet via active-profile bet visibility endpoint; totals drop and bet is hidden by default.
+        let hide_active = client
+            .put(format!("{}/api/bets/00000000000000000000000000000b01/visibility", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "hidden": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hide_active.status(), StatusCode::NO_CONTENT);
+
+        let after_hide: Value = client
+            .get(format!("{}/api/overall", server.base))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after_hide["totals"]["open_count"], 0);
+        assert_eq!(after_hide["totals"]["hidden_bet_count"], 1);
+        assert_eq!(after_hide["totals"]["total_pence"], 645);
+        assert!(after_hide["totals"]["total_pence"].as_i64().unwrap() < initial_total_pence);
+        // Default include_hidden_bets is false so hidden bets are omitted from the list.
+        assert_eq!(after_hide["bets"].as_array().unwrap().len(), 1);
+
+        // Turning on include_hidden_bets lets the manager audit the hidden bet without adding it back to totals.
+        let audit_res = client
+            .put(format!("{}/api/overall/visibility", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "hidden_profiles": [],
+                "show_profit": true,
+                "show_bets": true,
+                "show_todos": true,
+                "show_balances": true,
+                "show_withdrawals": true,
+                "include_hidden_bets": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(audit_res.status(), StatusCode::OK);
+        let audited: Value = audit_res.json().await.unwrap();
+        assert_eq!(audited["totals"]["total_pence"], 645);
+        assert_eq!(audited["bets"].as_array().unwrap().len(), 2);
+        let hidden_row = audited["bets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["bet_id"] == "00000000000000000000000000000b01")
+            .unwrap();
+        assert_eq!(hidden_row["hidden_from_overall"], true);
+
+        // 5. Turn off include_hidden_bets, show_todos, and show_withdrawals, and exclude Tom via PUT /api/overall/visibility.
+        let vis_res = client
+            .put(format!("{}/api/overall/visibility", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "hidden_profiles": ["default"],
+                "show_profit": true,
+                "show_bets": true,
+                "show_todos": false,
+                "show_balances": true,
+                "show_withdrawals": false,
+                "include_hidden_bets": false
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vis_res.status(), StatusCode::OK);
+        let filtered: Value = vis_res.json().await.unwrap();
+        assert_eq!(filtered["totals"]["included_users"], 1);
+        assert_eq!(filtered["totals"]["cash_pence"], 5_500);
+        assert_eq!(filtered["bets"].as_array().unwrap().len(), 0);
+        assert_eq!(filtered["todos"].as_array().unwrap().len(), 0);
+        assert_eq!(filtered["withdrawals"].as_array().unwrap().len(), 0);
+        assert_eq!(filtered["balances"].as_array().unwrap().len(), 1);
+
+        // 6. Bulk unhide Becci's bets and verify via cross-profile endpoint that Tom's bet can also be toggled.
+        let bulk_res = client
+            .put(format!("{}/api/overall/bets/bulk-visibility", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "profile_id": &becci_id, "hidden": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bulk_res.status(), StatusCode::OK);
+        let after_bulk: Value = bulk_res.json().await.unwrap();
+        assert_eq!(after_bulk["totals"]["hidden_bet_count"], 0);
+        assert_eq!(after_bulk["bets"].as_array().unwrap().len(), 1);
+
+        let hide_tom_bet = client
+            .put(format!(
+                "{}/api/overall/bets/default/00000000000000000000000000000a01/visibility",
+                server.base
+            ))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({ "hidden": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hide_tom_bet.status(), StatusCode::OK);
+
+        // Re-include Tom and confirm Tom's bet is counted as hidden while Becci's is visible.
+        let restore_vis = client
+            .put(format!("{}/api/overall/visibility", server.base))
+            .header(header::COOKIE, &cookie)
+            .header("x-matched-better", "web")
+            .json(&json!({
+                "hidden_profiles": [],
+                "show_profit": true,
+                "show_bets": true,
+                "show_todos": true,
+                "show_balances": true,
+                "show_withdrawals": true,
+                "include_hidden_bets": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(restore_vis.status(), StatusCode::OK);
+        let restored: Value = restore_vis.json().await.unwrap();
+        assert_eq!(restored["totals"]["included_users"], 2);
+        assert_eq!(restored["totals"]["hidden_bet_count"], 1);
+        assert_eq!(restored["totals"]["settled_count"], 0);
+        assert_eq!(restored["totals"]["open_count"], 1);
+        assert_eq!(restored["withdrawals"].as_array().unwrap().len(), 0);
+        assert_eq!(restored["bets"].as_array().unwrap().len(), 2);
     }
 }

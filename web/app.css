@@ -340,6 +340,9 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
 .user-pane-form { margin-top: .85rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 .user-pane-form label { font-size: .82rem; gap: .26rem; }
 .user-pane-form input, .user-pane-form select { padding: .4rem .55rem; font-size: .85rem; }
+.user-overall-btn { margin-bottom: .65rem; font-weight: 660; }
+.overall-vis-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; cursor: pointer; }
+.overall-bet-hidden { opacity: .72; border-style: dashed; }
 .api-pane-item {
   display: flex;
   align-items: center;

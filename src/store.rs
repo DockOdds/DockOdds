@@ -162,6 +162,17 @@ pub fn get<T: DeserializeOwned>(db: &Connection, kind: &str, id: &str) -> Result
     get_raw(db, &storage_kind, id)
 }
 
+/// Reads and deserialises a single record for an explicit `profile_id`.
+pub fn get_for<T: DeserializeOwned>(
+    db: &Connection,
+    profile_id: &str,
+    kind: &str,
+    id: &str,
+) -> Result<Option<T>> {
+    let storage_kind = scoped_kind_for(profile_id, kind);
+    get_raw(db, &storage_kind, id)
+}
+
 fn get_raw<T: DeserializeOwned>(
     db: &Connection,
     storage_kind: &str,

@@ -234,13 +234,13 @@
         <span>DockOdds</span>
       </a>
       <nav class="nav" aria-label="Primary">
+        <a href="#demo">Live Demo</a>
         <a href="#why-cheap">Why DockOdds</a>
         <a href="#features">Features</a>
         <a href="#agents">REST API</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#quick-deploy">Get Started</a>
         <a href="#faq">FAQ</a>
-        <a href="#license">Sponsors</a>
         <a class="nav-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor</a>
         <a class="nav-cta" href="https://github.com/DockOdds/DockOdds">GitHub</a>
       </nav>
@@ -260,8 +260,8 @@
             weekly bet clubs, and private profit tracker all in one place.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://railway.com/deploy/kMG_79" target="_blank" rel="noopener noreferrer">Deploy on Railway (1-Click)</a>
-            <a class="btn btn-ghost" href="#quick-deploy">All setup options</a>
+            <a class="btn btn-primary" href="#demo">Try Live Demo (No Install)</a>
+            <a class="btn btn-ghost" href="https://railway.com/deploy/kMG_79" target="_blank" rel="noopener noreferrer">Deploy on Railway (1-Click)</a>
             <a class="btn btn-sponsor" href="https://github.com/sponsors/DockOdds">Sponsor on GitHub</a>
           </div>
           <ul class="hero-points">
@@ -309,6 +309,296 @@
             <span class="mock-badge-amber">Checks cost before refreshing</span>
           </div>
         </aside>
+      </div>
+    </section>
+
+    <section class="band band-alt" id="demo" aria-labelledby="demo-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">Zero-install interactive demo · Runs in your browser</span>
+          <h2 id="demo-heading">Try the calculator &amp; bet tracker before you deploy.</h2>
+          <p>
+            Click any sample match to load the exact integer-pence lay calculator (including <strong>Standard</strong>, <strong>Underlay</strong>, <strong>Overlay</strong> &amp; <strong>Money Back</strong>),
+            log it into the mock <strong>Bet Tracker</strong>, and try two-click <strong>Back won / Lay won</strong> settlements — 100% client-side with sample data and zero network calls.
+          </p>
+        </div>
+
+        <div class="demo-shell" id="dockodds-demo">
+          <div class="demo-topbar">
+            <div class="demo-topbar-brand">
+              <img src="./dockodds.png" width="24" height="24" alt="">
+              <span>DockOdds</span>
+              <span class="demo-live-pill">Interactive Demo · Sample Data</span>
+            </div>
+            <div class="demo-topbar-controls">
+              <label>
+                <span class="sr-only">Currency</span>
+                <select id="demo-currency" class="demo-topbar-select" aria-label="Demo currency">
+                  <option value="GBP">£ GBP</option>
+                  <option value="EUR">€ EUR</option>
+                  <option value="USD">$ USD</option>
+                  <option value="AUD">A$ AUD</option>
+                  <option value="CAD">C$ CAD</option>
+                </select>
+              </label>
+              <label>
+                <span class="sr-only">Lay exchange</span>
+                <select id="demo-exchange" class="demo-topbar-select" aria-label="Demo exchange and commission">
+                  <option value="smarkets_2">Smarkets (2%)</option>
+                  <option value="smarkets_0">Smarkets (0% promo)</option>
+                  <option value="betfair_2">Betfair Exchange (2%)</option>
+                  <option value="betfair_5">Betfair Exchange (5%)</option>
+                  <option value="matchbook_2">Matchbook (2%)</option>
+                </select>
+              </label>
+              <button type="button" id="demo-reset" class="demo-reset-btn">Reset demo</button>
+            </div>
+          </div>
+
+          <div class="demo-tabs" role="tablist" aria-label="Demo workspace views">
+            <button type="button" class="demo-tab is-active" role="tab" aria-selected="true" data-demo-tab="workspace">
+              Odds Search &amp; Calculator
+            </button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo-tab="tracker">
+              Bet Tracker &amp; P&amp;L
+              <span class="demo-tab-badge" id="demo-badge-tracker">2</span>
+            </button>
+            <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo-tab="todos">
+              Offer To-dos
+              <span class="demo-tab-badge" id="demo-badge-todos">3</span>
+            </button>
+            <span class="demo-tabs-hint">Saved locally in your browser · Never places bets</span>
+          </div>
+
+          <div id="demo-toast" class="demo-toast demo-toast-success" role="status" aria-live="polite" hidden></div>
+
+          <!-- Panel 1: Odds Search + Live Calculator -->
+          <div class="demo-panel" data-demo-panel="workspace" role="tabpanel">
+            <div class="demo-workspace-grid">
+              <div class="demo-card">
+                <div class="demo-card-head">
+                  <h3>Sample Saved Odds</h3>
+                  <span class="demo-zero-pill">0 API credits · Cached-first</span>
+                </div>
+                <div class="demo-filter-bar">
+                  <select id="demo-filter-book" aria-label="Filter sample odds by bookmaker">
+                    <option value="">All bookmakers</option>
+                    <option value="Coral">Coral</option>
+                    <option value="Bet365">Bet365</option>
+                    <option value="Sky Bet">Sky Bet</option>
+                    <option value="Paddy Power">Paddy Power</option>
+                    <option value="Ladbrokes">Ladbrokes</option>
+                    <option value="William Hill">William Hill</option>
+                  </select>
+                  <span class="demo-sub-note" id="demo-match-count" style="margin: 0;">10 saved matches</span>
+                </div>
+                <ul class="demo-match-list" id="demo-match-list"></ul>
+              </div>
+
+              <div class="demo-card">
+                <div class="demo-card-head">
+                  <h3>Live Lay Calculator</h3>
+                  <div class="demo-calc-switch" role="group" aria-label="Calculator type">
+                    <button type="button" class="demo-calc-pill is-active" data-calc-type="standard" aria-pressed="true">Standard</button>
+                    <button type="button" class="demo-calc-pill" data-calc-type="money_back" aria-pressed="false">Money Back</button>
+                  </div>
+                </div>
+
+                <div id="demo-active-todo" class="demo-active-todo" hidden></div>
+
+                <div class="demo-form-grid demo-form-grid-3">
+                  <label class="demo-field">
+                    Bookmaker
+                    <input type="text" id="demo-calc-book" value="Coral" maxlength="40">
+                  </label>
+                  <label class="demo-field">
+                    Event
+                    <input type="text" id="demo-calc-event" value="Arsenal v Chelsea" maxlength="80">
+                  </label>
+                  <label class="demo-field">
+                    Selection
+                    <input type="text" id="demo-calc-selection" value="Arsenal" maxlength="60">
+                  </label>
+                </div>
+
+                <div id="demo-std-fields" class="demo-form-grid">
+                  <label class="demo-field">
+                    Bet type
+                    <select id="demo-calc-kind">
+                      <option value="qualifying">Qualifying bet</option>
+                      <option value="freebet_snr">Free bet (SNR)</option>
+                      <option value="freebet_sr">Free bet (Stake returned)</option>
+                    </select>
+                  </label>
+                  <label class="demo-field">
+                    Lay strategy
+                    <select id="demo-calc-laymode">
+                      <option value="standard">Standard (Equal profit)</option>
+                      <option value="underlay">Underlay (Bias to bookie)</option>
+                      <option value="overlay">Overlay (Bias to exchange)</option>
+                      <option value="custom">Custom lay stake</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div id="demo-custom-lay-wrap" class="demo-form-grid" hidden>
+                  <label class="demo-field">
+                    Custom lay stake
+                    <input type="number" id="demo-calc-custom-lay" min="0" max="100000" step="0.01" placeholder="e.g. 9.50">
+                  </label>
+                </div>
+
+                <div id="demo-mb-fields" hidden>
+                  <div class="demo-form-grid demo-form-grid-3">
+                    <label class="demo-field">
+                      Refund amount
+                      <input type="number" id="demo-mb-refund" value="10" min="0.01" max="10000" step="0.01">
+                    </label>
+                    <label class="demo-field">
+                      Retention (%)
+                      <input type="number" id="demo-mb-retention" value="75" min="0" max="100" step="1">
+                    </label>
+                    <label class="demo-field">
+                      Trigger (%)
+                      <input type="number" id="demo-mb-trigger" value="100" min="1" max="100" step="1">
+                    </label>
+                  </div>
+                  <label class="demo-check-field">
+                    <input type="checkbox" id="demo-mb-underlay">
+                    Underlay (break even if back bet wins)
+                  </label>
+                </div>
+
+                <div class="demo-form-grid">
+                  <label class="demo-field">
+                    Back stake
+                    <input type="number" id="demo-calc-stake" value="10" min="0.01" max="10000" step="0.5">
+                  </label>
+                  <label class="demo-field">
+                    Exchange comm (%)
+                    <input type="number" id="demo-calc-comm" value="2" min="0" max="99.99" step="0.1">
+                  </label>
+                  <label class="demo-field">
+                    Back odds
+                    <input type="number" id="demo-calc-back" value="2.10" min="1.01" max="10000" step="0.01">
+                  </label>
+                  <label class="demo-field">
+                    Lay odds
+                    <input type="number" id="demo-calc-lay" value="2.14" min="1.01" max="10000" step="0.01">
+                  </label>
+                </div>
+
+                <div id="demo-calc-output" class="demo-calc-output" aria-live="polite"></div>
+
+                <button type="button" id="demo-log-bet" class="demo-log-btn">Log bet to tracker →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Mock Bet Tracker & Profit Summaries -->
+          <div class="demo-panel" data-demo-panel="tracker" role="tabpanel" hidden>
+            <div class="demo-kpi-strip" id="demo-kpi-strip"></div>
+
+            <div class="demo-tracker-grid">
+              <div class="demo-stack">
+                <div class="demo-card">
+                  <div class="demo-card-head">
+                    <h3>Open Bets — Two-Click Settlement</h3>
+                    <span class="demo-zero-pill">Click an outcome to settle</span>
+                  </div>
+                  <ul class="demo-list" id="demo-open-bets"></ul>
+                </div>
+
+                <div class="demo-card">
+                  <div class="demo-card-head">
+                    <h3>Settled History</h3>
+                  </div>
+                  <ul class="demo-list" id="demo-settled-bets"></ul>
+                </div>
+              </div>
+
+              <div class="demo-stack">
+                <div class="demo-card">
+                  <div class="demo-card-head">
+                    <h3>6-Month Profit Summary</h3>
+                    <span class="demo-sub-note" style="margin: 0;">*Current month updates live</span>
+                  </div>
+                  <div class="demo-chart" id="demo-profit-chart" aria-label="6-month sample profit chart"></div>
+                </div>
+
+                <div class="demo-card">
+                  <div class="demo-card-head">
+                    <h3>Pending Withdrawals</h3>
+                  </div>
+                  <ul class="demo-list" id="demo-withdrawals"></ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Offer To-dos -->
+          <div class="demo-panel" data-demo-panel="todos" role="tabpanel" hidden>
+            <div class="demo-tracker-grid">
+              <div class="demo-card">
+                <div class="demo-card-head">
+                  <h3>Offer To-dos</h3>
+                  <span class="demo-zero-pill">Open → Match → Log &amp; Tick Off</span>
+                </div>
+                <span class="demo-sub-note">Click <strong>Open in calculator</strong> on any offer to auto-filter sample odds and pre-fill the calculator.</span>
+                <ul class="demo-list" id="demo-todo-list"></ul>
+
+                <form id="demo-todo-form" class="demo-todo-form">
+                  <label class="demo-field">
+                    Bookmaker
+                    <select id="demo-todo-book">
+                      <option value="Coral">Coral</option>
+                      <option value="Bet365">Bet365</option>
+                      <option value="Sky Bet">Sky Bet</option>
+                      <option value="Paddy Power">Paddy Power</option>
+                      <option value="Ladbrokes">Ladbrokes</option>
+                      <option value="William Hill">William Hill</option>
+                    </select>
+                  </label>
+                  <label class="demo-field">
+                    Bet type
+                    <select id="demo-todo-kind">
+                      <option value="qualifying">Qualifying</option>
+                      <option value="freebet_snr">Free bet (SNR)</option>
+                      <option value="freebet_sr">Free bet (SR)</option>
+                    </select>
+                  </label>
+                  <label class="demo-field">
+                    Stake
+                    <input type="number" id="demo-todo-stake" value="10" min="0.01" max="10000" step="0.5">
+                  </label>
+                  <label class="demo-field">
+                    Offer note
+                    <input type="text" id="demo-todo-title" placeholder="e.g. Bet £10 Get £5" maxlength="80">
+                  </label>
+                  <button type="submit" class="demo-btn-primary-sm">Add to-do</button>
+                </form>
+              </div>
+
+              <div class="demo-card">
+                <div class="demo-card-head">
+                  <h3>Completed To-dos</h3>
+                </div>
+                <ul class="demo-list" id="demo-todo-done"></ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="demo-footer-cta">
+            <div>
+              <strong>Ready for live odds &amp; your own private SQLite ledger?</strong>
+              Connect PropLine's 1,000/day email-only free odds API, all 10 calculators, weekly bet clubs &amp; the optional REST API.
+            </div>
+            <div class="demo-footer-actions">
+              <a class="btn btn-primary" href="https://railway.com/deploy/kMG_79" target="_blank" rel="noopener noreferrer">Deploy on Railway (1-Click)</a>
+              <a class="btn btn-outline" href="#guide-docker">Self-Host with Docker</a>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -875,6 +1165,7 @@ docker compose up -d</pre>
           <p class="footer-tag">Simple, private matched-betting calculator and profit tracker — built to run anywhere.</p>
         </div>
         <div class="footer-links">
+          <a href="#demo">Live Demo</a>
           <a href="#why-cheap">Why DockOdds</a>
           <a href="#agents">REST API</a>
           <a href="#screenshots">Screenshots</a>
@@ -900,5 +1191,6 @@ docker compose up -d</pre>
       </p>
     </div>
   </footer>
+  <script src="./demo.js" defer></script>
 </body>
 </html>

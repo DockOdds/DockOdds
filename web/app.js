@@ -185,8 +185,28 @@ function usageRing(provider, used, ratio, theme) {
   return wrap;
 }
 
+const topHeader = document.querySelector("header.top");
+let lastHeaderHeight = -1;
+let lastHeaderBottom = -1;
+
+function syncHeaderOffset() {
+  if (!topHeader) return;
+  const rect = topHeader.getBoundingClientRect();
+  const height = Math.ceil(rect.height);
+  const bottom = Math.ceil(Math.max(0, rect.bottom));
+  if (height > 0 && height !== lastHeaderHeight) {
+    lastHeaderHeight = height;
+    document.documentElement.style.setProperty("--header-height", height + "px");
+  }
+  if (bottom > 0 && bottom !== lastHeaderBottom) {
+    lastHeaderBottom = bottom;
+    document.documentElement.style.setProperty("--header-bottom", bottom + "px");
+  }
+}
+
 function syncApiPane(hasItems) {
   const open = hasItems && apiPaneOpen;
+  if (open) syncHeaderOffset();
   $("api-pane").hidden = !open;
   $("nav-api-toggle").setAttribute("aria-expanded", String(open));
 }
@@ -194,6 +214,7 @@ function syncApiPane(hasItems) {
 function syncUserPane() {
   const hasProfiles = Boolean(workspace?.profiles?.items?.length);
   const open = hasProfiles && userPaneOpen;
+  if (open) syncHeaderOffset();
   $("user-pane").hidden = !open;
   $("nav-user-toggle").setAttribute("aria-expanded", String(open));
 }
@@ -649,6 +670,12 @@ async function showPage() {
   }
 }
 
+syncHeaderOffset();
+if (topHeader && typeof ResizeObserver === "function") {
+  new ResizeObserver(syncHeaderOffset).observe(topHeader);
+}
+window.addEventListener("resize", syncHeaderOffset);
+window.addEventListener("scroll", syncHeaderOffset, { passive: true });
 window.addEventListener("hashchange", showPage);
 window.addEventListener("session-expired", showSignIn);
 $("nav-api-toggle").addEventListener("click", () => setApiPaneOpen(!apiPaneOpen));

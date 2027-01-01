@@ -3,7 +3,7 @@
 > Lightweight, self-hosted matched-betting calculator, Odds Search, Accumulator Finder, True EV validator, weekly bet clubs, daily offers board, offer to-do queue, personal SQLite bet ledger, and optional record-keeping REST API packaged as a single hardened Rust + Docker container. Deploy in 1 click on Railway or run free on a Raspberry Pi, PC, or Mac — with zero monthly DockOdds subscription and zero paywalls. Neither DockOdds nor any connected AI assistant can place bets; you always place bets yourself.
 
 ## Overview
-- **Website:** https://dockodds.co.uk/
+- **Website & Interactive Demo:** https://dockodds.co.uk/ (zero-install browser demo at https://dockodds.co.uk/#demo)
 - **Repository:** https://github.com/DockOdds/DockOdds
 - **1-Click Railway Deploy:** https://railway.com/deploy/kMG_79
 - **External AI Agents Guide:** https://dockodds.co.uk/agents.md

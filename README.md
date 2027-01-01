@@ -4,6 +4,7 @@
   <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
   <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
   <p>
+    <a href="https://dockodds.co.uk/#demo"><strong>Try Interactive Demo (Zero Install)</strong></a> ·
     <a href="https://railway.com/deploy/kMG_79"><strong>Deploy on Railway (1-Click)</strong></a> ·
     <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
     <a href="docs/agents.md"><strong>External AI Agents Guide</strong></a> ·

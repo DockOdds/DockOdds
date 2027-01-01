@@ -1,6 +1,7 @@
 # DockOdds — Complete Documentation for AI Agents & Search Engines
 
 - **Canonical URL:** https://dockodds.co.uk/
+- **Zero-Install Interactive Demo:** https://dockodds.co.uk/#demo (100% client-side calculator, sample odds matcher, offer to-dos, and mock bet tracker)
 - **Repository:** https://github.com/DockOdds/DockOdds
 - **1-Click Railway Template:** https://railway.com/deploy/kMG_79
 - **External AI Agents Guide:** https://dockodds.co.uk/agents.md

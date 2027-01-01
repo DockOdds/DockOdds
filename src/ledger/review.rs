@@ -390,7 +390,7 @@ pub fn summarize_offers(bets: &[Row<Bet>], pending_tasks: &[Row<Task>]) -> Vec<O
                 entry.qualifying_pence = entry.qualifying_pence.saturating_add(amount);
                 entry.qualifying_bets += 1;
             }
-            Mode::Freebet => {
+            Mode::Freebet | Mode::Boost => {
                 entry.freebet_pence = entry.freebet_pence.saturating_add(amount);
                 entry.freebet_bets += 1;
             }

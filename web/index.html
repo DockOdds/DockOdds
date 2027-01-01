@@ -439,6 +439,7 @@
                   <select id="match-mode">
                     <option value="qualifying">Qualifying</option>
                     <option value="freebet">Free bet</option>
+                    <option value="boost">Boosted bet</option>
                     <option value="money_back">Money back</option>
                   </select>
                 </label>
@@ -485,6 +486,23 @@
                   <button type="button" class="chip" data-trig="15">15%</button>
                 </div>
                 <small>Ranks matches by highest guaranteed risk-free profit (at 100%) or expected value (conditional refund).</small>
+              </fieldset>
+              <fieldset id="match-boost" class="acca-filters" hidden disabled>
+                <legend>Profit boost terms</legend>
+                <div class="fields">
+                  <label>Profit boost (%)
+                    <input id="match-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" required>
+                  </label>
+                </div>
+                <div class="presets" id="match-boost-presets" role="group" aria-label="Quick profit boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
+                <small>Boosts profit by this % (effective odds = 1 + (back − 1) × (1 + boost%)) and ranks singles &amp; accas to maximise guaranteed profit.</small>
               </fieldset>
               <fieldset id="acca-filters" class="acca-filters" hidden disabled>
                 <legend>Odds filters</legend>
@@ -901,6 +919,51 @@
                   <button type="button" class="chip" data-stake="50">£50</button>
                 </div>
                 <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
+              </div>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Boosted bets
+                    <select id="task-boost-count">
+                      <option value="0" selected>0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Boosted stake (£) <input id="task-boost-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label>Profit boost (%) <input id="task-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" placeholder="e.g. 25"></label>
+                </div>
+                <div class="fields">
+                  <label>Boosted format
+                    <select id="task-boost-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="presets" id="task-boost-presets" role="group" aria-label="Quick boosted stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+                <div class="presets" id="task-boost-pct-presets" role="group" aria-label="Quick boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
               </div>
               <div class="fields">
                 <label>League <select id="task-league"></select></label>

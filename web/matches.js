@@ -312,6 +312,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const league = $("match-league").value || null;
     const rawMode = $("match-mode").value;
     const isMoneyBack = !accaMode && rawMode === "money_back";
+    const isBoost = rawMode === "boost";
     const stake = number("match-stake");
     const triggerVal = number("match-mb-trigger");
     return {
@@ -323,6 +324,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       mode: isMoneyBack ? "qualifying" : rawMode,
       stake,
       stake_returned: rawMode === "freebet" && $("match-returned").checked,
+      boost_pct: isBoost ? (number("match-boost-pct") ?? 25) : null,
       money_back: isMoneyBack ? {
         refund_amount: number("match-mb-refund") ?? stake ?? 10,
         retention_pct: number("match-mb-retention") ?? defaultRetentionPct,
@@ -425,6 +427,11 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     syncTaskStakeButton();
     $("match-returned").disabled = Boolean(value);
     $("match-returned").checked = Boolean(value?.plan.free_stake_returned);
+    if (value?.mode === "boost" && value?.plan?.boost_pct != null) {
+      $("match-boost-pct").value = String(value.plan.boost_pct);
+    }
+    $("match-boost-pct").readOnly = Boolean(value && value.mode === "boost");
+    syncBoostPresets();
     $("open-task").hidden = !value;
     $("open-task-title").textContent = value ? todoTitleWithBook(workspace, value.book, value.title) : "";
     $("open-task-terms").textContent = taskTerms(value);
@@ -439,7 +446,12 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("search-singles").setAttribute("aria-pressed", String(!accas));
     $("search-accas").setAttribute("aria-pressed", String(accas));
     $("saved-title").textContent = accas ? "Acca search" : "Saved matches";
-    $("match-mode-label").hidden = accas;
+    $("match-mode-label").hidden = false;
+    const mbOpt = $("match-mode").querySelector('option[value="money_back"]');
+    if (mbOpt) mbOpt.hidden = accas;
+    if (accas && $("match-mode").value === "money_back") {
+      $("match-mode").value = "qualifying";
+    }
     $("acca-legs-label").hidden = !accas;
     $("match-stake-label").textContent = accas ? "Acca stake (£)" : "Stake (£)";
     $("acca-filters").hidden = !accas;
@@ -475,10 +487,17 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     currentMatches = [];
     setCountBadge("match-count", 0);
     const isMoneyBack = !accaMode && $("match-mode").value === "money_back";
+    const isBoost = $("match-mode").value === "boost";
     $("match-returned-label").hidden = accaMode || $("match-mode").value !== "freebet";
     $("match-money-back").hidden = !isMoneyBack;
     $("match-money-back").disabled = !isMoneyBack;
-    $("acca-mb-fields").hidden = !accaMode || !$("acca-money-back").checked;
+    $("match-boost").hidden = !isBoost;
+    $("match-boost").disabled = !isBoost;
+    if (accaMode && isBoost && $("acca-money-back").checked) {
+      $("acca-money-back").checked = false;
+    }
+    $("acca-mb-fields").hidden = !accaMode || isBoost || !$("acca-money-back").checked;
+    syncBoostPresets();
     clearAccas();
     $("match-list").replaceChildren();
     if (resetCalculator) calculator.reset();
@@ -738,6 +757,7 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const betSummary = match.prices
       ? (match.result
         ? "Back " + match.selection + " " + money(match.prices.stake) + " @ " + formatOdds(match.prices.back)
+          + (match.boosted_back != null ? " → " + formatOdds(match.boosted_back) + " (+" + match.prices.boost_pct + "%)" : "")
           + " · Lay " + money(match.result.lay_stake) + " @ " + formatOdds(match.prices.lay)
         : "Bet: " + match.selection + " · Back " + formatOdds(match.prices.back) + " / Lay " + formatOdds(match.prices.lay))
       : "Bet: " + match.selection;
@@ -755,6 +775,9 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const [statusLabel, statusTone] = statusMeta[match.status] ?? [match.status, "neutral"];
     badges.append(badge(statusLabel, statusTone));
     if (match.prices) {
+      if (match.boosted_back != null) {
+        badges.append(badge("+" + match.prices.boost_pct + "% boost → " + formatOdds(match.boosted_back), "good"));
+      }
       badges.append(badge("Back " + formatOdds(match.prices.back) + " / Lay " + formatOdds(match.prices.lay), "neutral"));
       const diff = match.odds_diff ?? Math.abs(match.prices.lay - match.prices.back);
       badges.append(badge("Diff " + diff.toFixed(2), diffTone(diff)));
@@ -790,6 +813,17 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     const current = $("match-stake").value;
     for (const chip of $("match-stake-presets").querySelectorAll("button[data-stake]")) {
       chip.setAttribute("aria-pressed", String(chip.dataset.stake === current));
+    }
+  }
+
+  function syncBoostPresets() {
+    const input = $("match-boost-pct");
+    const group = $("match-boost-presets");
+    if (!input || !group) return;
+    const current = input.value;
+    for (const chip of group.querySelectorAll("button[data-boost]")) {
+      chip.disabled = input.readOnly || $("match-boost").disabled;
+      chip.setAttribute("aria-pressed", String(!chip.disabled && chip.dataset.boost === current));
     }
   }
 
@@ -839,12 +873,24 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
     $("acca-mb-retention").dataset.touched = "1";
     clearMatches();
   });
+  $("match-boost-presets")?.addEventListener("click", event => {
+    const chip = event.target.closest("button[data-boost]");
+    if (!chip || $("match-boost-pct").readOnly) return;
+    $("match-boost-pct").value = chip.dataset.boost;
+    syncBoostPresets();
+    clearMatches();
+  });
   $("open-all-calculators").addEventListener("click", () => {
     if (!openCalculator) return;
     const rawMode = $("match-mode").value;
+    const backVal = number("back");
+    const boostPct = rawMode === "boost" ? (number("match-boost-pct") ?? 25) : 0;
+    const boostedBack = rawMode === "boost" && backVal != null
+      ? Math.round((1 + (backVal - 1) * (1 + boostPct / 100)) * 10000) / 10000
+      : backVal;
     openCalculator({
-      kind: rawMode === "money_back" ? "money_back" : "standard",
-      back: number("back"),
+      kind: rawMode === "money_back" ? "money_back" : rawMode === "boost" ? "odds_boost" : "standard",
+      back: boostedBack,
       lay: number("lay"),
       stake: number("match-stake"),
       refund_amount: number("match-mb-refund"),
@@ -981,7 +1027,10 @@ function taskTerms(task) {
     task.format === "accumulator" && [
       modeName(task.mode) + " acca",
       task.mode === "freebet" && task.plan.free_stake_returned && "Stake returned",
+      task.mode === "boost" && task.plan.boost_pct != null && "+" + task.plan.boost_pct + "% boost",
     ].filter(Boolean).join(" · "),
+    task.format !== "accumulator" && task.mode === "boost" && task.plan.boost_pct != null
+      && "+" + task.plan.boost_pct + "% profit boost",
     task.plan.due && "Due " + task.plan.due,
     task.note,
     task.offer?.title,

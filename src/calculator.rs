@@ -28,6 +28,7 @@ pub enum Mode {
     #[default]
     Qualifying,
     Freebet,
+    Boost,
     Manual,
 }
 
@@ -40,6 +41,13 @@ pub struct Prices {
     pub mode: Mode,
     #[serde(default)]
     pub stake_returned: bool,
+    #[serde(default, skip_serializing_if = "is_zero_boost")]
+    pub boost_pct: f64,
+}
+
+/// Skip serializing zero boost percentage to keep non-boost payloads compact.
+fn is_zero_boost(value: &f64) -> bool {
+    *value == 0.0
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +62,22 @@ pub struct Calculation {
 
 /// Maximum decimal odds accepted by the matched-betting calculator.
 const MAX_DECIMAL_ODDS: f64 = 10_000.0;
+
+/// Maximum percentage profit boost accepted for boosted bets (e.g. 25.0 = +25%).
+pub const MAX_BOOST_PCT: f64 = 1_000.0;
+
+/// Checks that a profit boost percentage is finite and within `(0.0, MAX_BOOST_PCT]`.
+pub fn valid_boost_pct(value: f64) -> bool {
+    value.is_finite() && value > 0.0 && value <= MAX_BOOST_PCT
+}
+
+/// Computes effective decimal back odds after applying a percentage profit boost.
+///
+/// A profit boost increases only the profit portion `(back - 1.0)` by `boost_pct%`,
+/// yielding `1.0 + (back - 1.0) * (1.0 + boost_pct / 100.0)`.
+pub fn boosted_odds(back: f64, boost_pct: f64) -> f64 {
+    1.0 + (back - 1.0) * (1.0 + boost_pct / 100.0)
+}
 
 /// Converts a pound amount in floating-point to signed integer pence.
 ///
@@ -139,6 +163,7 @@ fn hedge(prices: Prices) -> Result<Hedge> {
         commission,
         mode,
         stake_returned,
+        boost_pct,
     } = prices;
     if mode == Mode::Manual
         || !valid_odds(back)
@@ -150,12 +175,25 @@ fn hedge(prices: Prices) -> Result<Hedge> {
             "Enter decimal odds above 1, a positive stake and commission below 100%.",
         ));
     }
+    if mode == Mode::Boost && !valid_boost_pct(boost_pct) {
+        return Err(Error::bad(
+            "Enter a profit boost percentage above 0% and up to 1,000%.",
+        ));
+    }
     let rate = commission / 100.0;
-    let cash_stake = if mode == Mode::Qualifying { stake } else { 0.0 };
-    let back_win = if mode == Mode::Freebet && stake_returned {
-        stake * back
+    let cash_stake = match mode {
+        Mode::Qualifying | Mode::Boost => stake,
+        Mode::Freebet | Mode::Manual => 0.0,
+    };
+    let effective_back = if mode == Mode::Boost {
+        boosted_odds(back, boost_pct)
     } else {
-        stake * (back - 1.0)
+        back
+    };
+    let back_win = if mode == Mode::Freebet && stake_returned {
+        stake * effective_back
+    } else {
+        stake * (effective_back - 1.0)
     };
     let unrounded_stake = (back_win + cash_stake) / (lay - rate);
     let lay_stake = (unrounded_stake * 100.0 + 0.5).floor() / 100.0;
@@ -192,6 +230,7 @@ mod tests {
             commission: 2.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         };
         let result = calculate(prices).unwrap();
         assert_eq!(result.lay_stake, 9.74);
@@ -204,6 +243,63 @@ mod tests {
     }
 
     #[test]
+    fn calculates_boosted_bet_profit_and_rejects_invalid_boost_pct() {
+        // Back 3.0 with +25% profit boost -> effective odds 1 + 2 * 1.25 = 3.50.
+        assert!((boosted_odds(3.0, 25.0) - 3.5).abs() < 1e-12);
+        let result = calculate(Prices {
+            back: 3.0,
+            lay: 3.1,
+            stake: 10.0,
+            commission: 2.0,
+            mode: Mode::Boost,
+            stake_returned: false,
+            boost_pct: 25.0,
+        })
+        .unwrap();
+        // (25 + 10) / (3.1 - 0.02) = 35 / 3.08 = 11.3636 -> 11.36
+        assert_eq!(result.lay_stake, 11.36);
+        assert!(result.expected_pence > 100);
+
+        // Higher odds extract more profit from the same percentage boost when spreads are tight.
+        let low = calculate(Prices {
+            back: 1.5,
+            lay: 1.52,
+            stake: 10.0,
+            commission: 2.0,
+            mode: Mode::Boost,
+            stake_returned: false,
+            boost_pct: 25.0,
+        })
+        .unwrap();
+        let high = calculate(Prices {
+            back: 5.0,
+            lay: 5.05,
+            stake: 10.0,
+            commission: 2.0,
+            mode: Mode::Boost,
+            stake_returned: false,
+            boost_pct: 25.0,
+        })
+        .unwrap();
+        assert!(high.expected_pence > low.expected_pence);
+
+        for bad in [0.0, -10.0, 1_000.1, f64::NAN] {
+            assert!(
+                calculate(Prices {
+                    back: 3.0,
+                    lay: 3.1,
+                    stake: 10.0,
+                    commission: 2.0,
+                    mode: Mode::Boost,
+                    stake_returned: false,
+                    boost_pct: bad,
+                })
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn logs_the_lower_displayed_outcome_at_a_half_penny_loss() {
         let result = calculate(Prices {
             stake: 1.0,
@@ -212,6 +308,7 @@ mod tests {
             commission: 0.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         })
         .unwrap();
         assert_eq!(result.win, -0.72);
@@ -244,6 +341,7 @@ mod tests {
             commission: 2.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         };
         let invalid = [
             Prices { mode: Mode::Manual, ..base },
@@ -271,6 +369,7 @@ mod tests {
             commission: 0.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         })
         .unwrap();
         assert!((qualifying.cash - (20.0 + qualifying.liability)).abs() < 1e-9);
@@ -282,6 +381,7 @@ mod tests {
             commission: 0.0,
             mode: Mode::Freebet,
             stake_returned: false,
+            boost_pct: 0.0,
         })
         .unwrap();
         assert!((freebet.cash - freebet.liability).abs() < 1e-9);

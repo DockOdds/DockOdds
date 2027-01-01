@@ -20,6 +20,7 @@
         <span>DockOdds</span>
       </a>
       <nav id="nav" aria-label="Workspace" hidden>
+        <a href="#overall" id="nav-overall" hidden>Overall</a>
         <a href="#summaries">Summaries</a>
         <a href="#bookies">Bookies</a>
         <a href="#matches">Odds Search</a>
@@ -62,6 +63,7 @@
       <button id="user-pane-close" class="small" type="button" aria-label="Hide users menu">Hide</button>
     </div>
     <p class="muted user-pane-hint">Each user has their own bookies list, balances, to-dos, and bet log on this shared database and odds cache.</p>
+    <button id="user-pane-overall" class="small full-width user-overall-btn" type="button">Overall (All users &amp; visibility) →</button>
     <div class="stack-sm" id="user-pane-list"></div>
     <form class="stack-sm user-pane-form" id="user-add-form">
       <label>Add user
@@ -185,6 +187,106 @@
 
     <div id="workspace" hidden>
       <p class="notice" id="app-status" role="status"></p>
+
+      <section id="overall" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Overall</h1>
+            <p class="subtitle" id="overall-subtitle">Combined view across named user accounts</p>
+          </div>
+        </header>
+        <p class="notice" id="overall-status" role="status"></p>
+
+        <section class="panel">
+          <details id="overall-vis-details" open>
+            <summary class="overall-vis-summary"><strong>Manager visibility controls</strong> <span class="muted">Choose which users, sections, and bets appear in Overall</span></summary>
+            <form id="overall-visibility-form" class="stack-sm mt">
+              <div class="box stack-sm">
+                <h3>Users included in Overall</h3>
+                <div class="actions" id="overall-vis-users"></div>
+              </div>
+              <div class="box stack-sm">
+                <h3>Visible sections &amp; bet controls</h3>
+                <div class="actions">
+                  <label class="check"><input id="overall-vis-profit" type="checkbox" checked> Profit &amp; monthly P&amp;L</label>
+                  <label class="check"><input id="overall-vis-bets" type="checkbox" checked> Bets taken</label>
+                  <label class="check"><input id="overall-vis-todos" type="checkbox" checked> Pending to-dos</label>
+                  <label class="check"><input id="overall-vis-balances" type="checkbox" checked> Funded balances</label>
+                  <label class="check"><input id="overall-vis-withdrawals" type="checkbox" checked> Pending withdrawals</label>
+                  <label class="check"><input id="overall-vis-hidden-bets" type="checkbox"> Show individually hidden bets (for review/unhide)</label>
+                </div>
+              </div>
+              <div class="actions">
+                <button id="overall-vis-save" class="primary small" type="submit">Save visibility</button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <dl class="ledger-totals summary-totals mt" id="overall-totals"></dl>
+
+        <div class="columns mt">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Users breakdown</h2>
+            </div>
+            <ul class="rows" id="overall-users-list"></ul>
+          </section>
+
+          <section class="panel" id="overall-months-panel">
+            <div class="panel-head">
+              <h2>Combined monthly P&amp;L</h2>
+            </div>
+            <ul class="summary-months" id="overall-months-list"></ul>
+          </section>
+        </div>
+
+        <section class="panel mt" id="overall-bets-panel">
+          <div class="panel-head">
+            <h2>Bets taken <span class="count-pill" id="overall-bets-count" hidden></span></h2>
+            <button id="overall-unhide-all" class="small" type="button" hidden>Unhide all bets</button>
+          </div>
+          <div class="fields">
+            <label>Filter by user
+              <select id="overall-bets-user"></select>
+            </label>
+            <label>Visibility
+              <select id="overall-bets-state">
+                <option value="all" selected>All shown</option>
+                <option value="visible">Visible only</option>
+                <option value="hidden">Hidden only</option>
+              </select>
+            </label>
+            <label>Search
+              <input id="overall-bets-search" type="search" placeholder="Event, selection, bookie, or user">
+            </label>
+          </div>
+          <ul class="rows mt" id="overall-bets-list"></ul>
+        </section>
+
+        <div class="columns mt">
+          <section class="panel" id="overall-todos-panel">
+            <div class="panel-head">
+              <h2>Pending to-dos <span class="count-pill" id="overall-todos-count" hidden></span></h2>
+            </div>
+            <ul class="rows" id="overall-todos-list"></ul>
+          </section>
+
+          <section class="panel" id="overall-balances-panel">
+            <div class="panel-head">
+              <h2>Funded balances <span class="count-pill" id="overall-balances-count" hidden></span></h2>
+            </div>
+            <ul class="rows" id="overall-balances-list"></ul>
+          </section>
+        </div>
+
+        <section class="panel mt" id="overall-withdrawals-panel">
+          <div class="panel-head">
+            <h2>Pending withdrawals <span class="count-pill" id="overall-withdrawals-count" hidden></span></h2>
+          </div>
+          <ul class="rows" id="overall-withdrawals-list"></ul>
+        </section>
+      </section>
 
       <section id="bookies" data-page hidden>
         <header class="page-title">
@@ -439,6 +541,7 @@
                   <select id="match-mode">
                     <option value="qualifying">Qualifying</option>
                     <option value="freebet">Free bet</option>
+                    <option value="boost">Boosted bet</option>
                     <option value="money_back">Money back</option>
                   </select>
                 </label>
@@ -485,6 +588,23 @@
                   <button type="button" class="chip" data-trig="15">15%</button>
                 </div>
                 <small>Ranks matches by highest guaranteed risk-free profit (at 100%) or expected value (conditional refund).</small>
+              </fieldset>
+              <fieldset id="match-boost" class="acca-filters" hidden disabled>
+                <legend>Profit boost terms</legend>
+                <div class="fields">
+                  <label>Profit boost (%)
+                    <input id="match-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" required>
+                  </label>
+                </div>
+                <div class="presets" id="match-boost-presets" role="group" aria-label="Quick profit boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
+                <small>Boosts profit by this % (effective odds = 1 + (back − 1) × (1 + boost%)) and ranks singles &amp; accas to maximise guaranteed profit.</small>
               </fieldset>
               <fieldset id="acca-filters" class="acca-filters" hidden disabled>
                 <legend>Odds filters</legend>
@@ -901,6 +1021,51 @@
                   <button type="button" class="chip" data-stake="50">£50</button>
                 </div>
                 <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
+              </div>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Boosted bets
+                    <select id="task-boost-count">
+                      <option value="0" selected>0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Boosted stake (£) <input id="task-boost-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label>Profit boost (%) <input id="task-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" placeholder="e.g. 25"></label>
+                </div>
+                <div class="fields">
+                  <label>Boosted format
+                    <select id="task-boost-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="presets" id="task-boost-presets" role="group" aria-label="Quick boosted stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+                <div class="presets" id="task-boost-pct-presets" role="group" aria-label="Quick boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
               </div>
               <div class="fields">
                 <label>League <select id="task-league"></select></label>

@@ -8,10 +8,14 @@ import {
 export function setupTasks({ open, reload }) {
   setupFormat("task-qual");
   setupFormat("task-free");
+  setupFormat("task-boost");
   $("task-qual-count").addEventListener("change", syncBetGroups);
   $("task-free-count").addEventListener("change", syncBetGroups);
+  $("task-boost-count").addEventListener("change", syncBetGroups);
   $("task-qual-stake").addEventListener("input", () => syncStakePresets("task-qual-stake", "task-qual-presets"));
   $("task-free-stake").addEventListener("input", () => syncStakePresets("task-free-stake", "task-free-presets"));
+  $("task-boost-stake").addEventListener("input", () => syncStakePresets("task-boost-stake", "task-boost-presets"));
+  $("task-boost-pct").addEventListener("input", () => syncBoostPresets("task-boost-pct", "task-boost-pct-presets"));
   $("task-qual-presets").addEventListener("click", event => {
     const chip = event.target.closest("button[data-stake]");
     if (!chip || $("task-qual-stake").disabled) return;
@@ -24,6 +28,18 @@ export function setupTasks({ open, reload }) {
     $("task-free-stake").value = chip.dataset.stake;
     syncStakePresets("task-free-stake", "task-free-presets");
   });
+  $("task-boost-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-stake]");
+    if (!chip || $("task-boost-stake").disabled) return;
+    $("task-boost-stake").value = chip.dataset.stake;
+    syncStakePresets("task-boost-stake", "task-boost-presets");
+  });
+  $("task-boost-pct-presets").addEventListener("click", event => {
+    const chip = event.target.closest("button[data-boost]");
+    if (!chip || $("task-boost-pct").disabled) return;
+    $("task-boost-pct").value = chip.dataset.boost;
+    syncBoostPresets("task-boost-pct", "task-boost-pct-presets");
+  });
 
   let latestWorkspace = null;
   let evByTaskId = new Map();
@@ -32,9 +48,9 @@ export function setupTasks({ open, reload }) {
 
   submit("task-form", "task-status", async () => {
     const payload = taskBatchInput(pendingWelcome?.offerGroup ?? null);
-    const total = payload.qualifying_count + payload.free_count;
+    const total = payload.qualifying_count + payload.free_count + payload.boost_count;
     if (total === 0) {
-      throw new Error("Choose at least 1 qualifying bet or free bet.");
+      throw new Error("Choose at least 1 qualifying, free, or boosted bet.");
     }
     const created = await api("/api/tasks/batch", "POST", payload);
     const completedWelcome = pendingWelcome;
@@ -214,16 +230,18 @@ function buildTaskListItems(workspace, evByTaskId, open, reload) {
 
 function taskGroupCard(rows, workspace, evByTaskId, open, reload) {
   const ordered = [...rows].sort((a, b) => {
-    const rank = mode => (mode === "qualifying" ? 0 : mode === "freebet" ? 1 : 2);
+    const rank = mode => (mode === "qualifying" ? 0 : mode === "freebet" ? 1 : mode === "boost" ? 2 : 3);
     return rank(a.value.mode) - rank(b.value.mode);
   });
   const first = ordered[0].value;
   const qualCount = ordered.filter(r => r.value.mode === "qualifying").length;
   const freeCount = ordered.filter(r => r.value.mode === "freebet").length;
+  const boostCount = ordered.filter(r => r.value.mode === "boost").length;
   const parts = [];
   if (first.book) parts.push(bookName(workspace, first.book));
   if (qualCount > 0) parts.push(qualCount + " qualifying");
   if (freeCount > 0) parts.push(freeCount + (freeCount === 1 ? " free bet" : " free bets"));
+  if (boostCount > 0) parts.push(boostCount + (boostCount === 1 ? " boosted bet" : " boosted bets"));
 
   const head = element("div", null, "panel-head");
   const titleBox = element("div");
@@ -258,7 +276,10 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
   detail.append(element("strong", displayTitle), element("span", summary.join(" · "), "muted"));
 
   const badges = element("div", null, "badge-row");
-  badges.append(badge(modeName(task.mode), task.mode === "freebet" ? "accent" : "neutral"));
+  badges.append(badge(modeName(task.mode), task.mode === "freebet" ? "accent" : task.mode === "boost" ? "good" : "neutral"));
+  if (task.mode === "boost" && task.plan.boost_pct != null) {
+    badges.append(badge("+" + task.plan.boost_pct + "% boost", "good"));
+  }
   if (acca) {
     const rules = task.acca;
     badges.append(badge(rules ? rules.legs + "-leg acca" : "Acca", "accent"));
@@ -427,22 +448,38 @@ function syncFormat(group, count) {
   return active;
 }
 
+function syncBoostPresets(inputId, groupId) {
+  const input = $(inputId);
+  const current = input.value;
+  for (const chip of $(groupId).querySelectorAll("button[data-boost]")) {
+    chip.disabled = input.disabled;
+    chip.setAttribute("aria-pressed", String(!input.disabled && chip.dataset.boost === current));
+  }
+}
+
 function syncBetGroups() {
   const qual = Number($("task-qual-count").value) || 0;
   const free = Number($("task-free-count").value) || 0;
+  const boost = Number($("task-boost-count").value) || 0;
   $("task-qual-stake").disabled = qual === 0;
   $("task-free-stake").disabled = free === 0;
+  $("task-boost-stake").disabled = boost === 0;
+  $("task-boost-pct").disabled = boost === 0;
   $("task-returned-label").hidden = free === 0;
   const qualifyingAcca = syncFormat("task-qual", qual);
   const freeAcca = syncFormat("task-free", free);
-  $("task-acca-terms").hidden = !qualifyingAcca && !freeAcca;
+  const boostAcca = syncFormat("task-boost", boost);
+  $("task-acca-terms").hidden = !qualifyingAcca && !freeAcca && !boostAcca;
   syncStakePresets("task-qual-stake", "task-qual-presets");
   syncStakePresets("task-free-stake", "task-free-presets");
+  syncStakePresets("task-boost-stake", "task-boost-presets");
+  syncBoostPresets("task-boost-pct", "task-boost-pct-presets");
 
-  const total = qual + free;
+  const total = qual + free + boost;
   const parts = [];
   if (qual > 0) parts.push(qual + " qualifying");
   if (free > 0) parts.push(free + (free === 1 ? " free bet" : " free bets"));
+  if (boost > 0) parts.push(boost + (boost === 1 ? " boosted bet" : " boosted bets"));
   const label = total === 0
     ? "Add to-do"
     : total === 1
@@ -454,6 +491,7 @@ function syncBetGroups() {
 function taskBatchInput(offerGroup = null) {
   const qualifying_count = Number($("task-qual-count").value) || 0;
   const free_count = Number($("task-free-count").value) || 0;
+  const boost_count = Number($("task-boost-count").value) || 0;
   return {
     book: $("task-book").value,
     title: $("task-title").value,
@@ -464,11 +502,16 @@ function taskBatchInput(offerGroup = null) {
     free_count,
     free_stake: free_count > 0 ? number("task-free-stake") : null,
     free_acca: $("task-free-acca-filters").disabled ? null : accaRules("task-free-"),
+    boost_count,
+    boost_stake: boost_count > 0 ? number("task-boost-stake") : null,
+    boost_pct: boost_count > 0 ? number("task-boost-pct") : null,
+    boost_acca: $("task-boost-acca-filters").disabled ? null : accaRules("task-boost-"),
     offer_group: offerGroup,
     plan: {
       league: $("task-league").value || null,
       due: $("task-due").value || null,
       free_stake_returned: free_count > 0 && $("task-returned").checked,
+      boost_pct: boost_count > 0 ? number("task-boost-pct") : null,
       filters: {
         min_back: number("min-back"),
         max_back: number("max-back"),

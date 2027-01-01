@@ -70,6 +70,7 @@ pub async fn log(State(app): State<Shared>, Json(input): Json<Input>) -> Result<
         offer_label: task.offer_label,
         task_title: Some(task.title),
         settlement: None,
+        hidden_from_overall: false,
         details: BTreeMap::from([("acca".into(), serde_json::to_value(acca)?)]),
     };
     store::put(&tx, "bet", &input.id, &bet)?;

@@ -11,7 +11,7 @@ use chrono_tz::Europe::London;
 use serde::Serialize;
 
 use crate::{
-    calculator::{Calculation, Prices, calculate},
+    calculator::{Calculation, Mode, Prices, boosted_odds, calculate},
     calculators::{MoneyBackInput, MoneyBackResult, calculate_money_back},
     ledger::Fixture,
 };
@@ -40,6 +40,8 @@ pub struct Match {
     pub available: Option<f64>,
     pub prices: Option<Prices>,
     pub result: Option<Calculation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boosted_back: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub money_back: Option<MoneyBackResult>,
     pub odds_diff: Option<f64>,
@@ -222,6 +224,11 @@ fn matches_for_event(
                 .outcomes
                 .iter()
                 .filter(|other| same_outcome(&other.name, &outcome.name, racing)))?;
+            let boost_pct = if search.mode == Mode::Boost {
+                search.boost_pct.unwrap_or(0.0)
+            } else {
+                0.0
+            };
             let prices = Prices {
                 back: outcome.price,
                 lay: opposite.price,
@@ -229,7 +236,10 @@ fn matches_for_event(
                 commission: search.settings.commission,
                 mode: search.mode,
                 stake_returned: search.stake_returned,
+                boost_pct,
             };
+            let boosted_back = (search.mode == Mode::Boost)
+                .then(|| (boosted_odds(outcome.price, boost_pct) * 10_000.0).round() / 10_000.0);
             let (result, money_back) = if let Some(mb) = search.money_back {
                 let mb_result = calculate_money_back(&MoneyBackInput {
                     back: outcome.price,
@@ -297,6 +307,7 @@ fn matches_for_event(
                 available,
                 prices: fresh.then_some(prices),
                 result: fresh.then_some(result),
+                boosted_back: fresh.then_some(boosted_back).flatten(),
                 money_back: fresh.then_some(money_back).flatten(),
                 odds_diff,
                 links,
@@ -394,6 +405,7 @@ mod tests {
             mode: Mode::Qualifying,
             stake: 10.0,
             stake_returned: false,
+            boost_pct: None,
             money_back: None,
             deadline: None,
             filters,
@@ -656,5 +668,36 @@ mod tests {
         let best_mb = results[0].money_back.as_ref().unwrap();
         assert!(best_mb.expected_pence > 580);
         assert!(best_mb.expected_pence > results[2].money_back.as_ref().unwrap().expected_pence);
+    }
+
+    #[test]
+    fn boosted_singles_finder_maximises_profit_over_tight_low_odds() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).unwrap();
+        let fresh = Some(now - Duration::minutes(5));
+        let saved = Saved {
+            snapshot: super::super::cache::Snapshot {
+                fetched_at: now - Duration::minutes(5),
+                events: vec![
+                    event_with("tight-low", now + Duration::hours(2), 1.5, 1.51, fresh, Some(50.0)),
+                    event_with("high-boost", now + Duration::hours(3), 5.0, 5.05, fresh, Some(50.0)),
+                    event_with("wide-spread", now + Duration::hours(4), 5.0, 6.5, fresh, Some(50.0)),
+                ],
+            },
+            hours: 6,
+            expires_at: now + Duration::hours(5),
+        };
+        let mut search = sample_search(Filters::default());
+        search.mode = Mode::Boost;
+        search.boost_pct = Some(25.0);
+        let feed = sample_feed();
+        let results = rank_for_league(&saved, &search, "soccer_epl", &feed, now);
+        let ordered: Vec<&str> = results.iter().map(|row| row.fixture.id.as_str()).collect();
+        assert_eq!(ordered, vec!["high-boost", "tight-low", "wide-spread"]);
+        assert_eq!(results[0].boosted_back, Some(6.0));
+        assert!(results[0].result.as_ref().unwrap().expected_pence > 150);
+        assert!(
+            results[0].result.as_ref().unwrap().expected_pence
+                > results[1].result.as_ref().unwrap().expected_pence
+        );
     }
 }

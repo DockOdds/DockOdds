@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use crate::football::league_name;
 use crate::{
-    calculator::{Calculation, Prices, pence},
+    calculator::{Calculation, Prices, pence, valid_boost_pct},
     server::{Error, Result},
     settings::MAX_ODDS_BOUND,
 };
@@ -131,6 +131,8 @@ pub struct Plan {
     pub filters: Filters,
     #[serde(default)]
     pub free_stake_returned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boost_pct: Option<f64>,
 }
 
 impl Plan {
@@ -144,6 +146,11 @@ impl Plan {
     pub fn validate_with(&self, allowed: impl Fn(&str) -> bool) -> Result<()> {
         if self.league.as_deref().is_some_and(|id| !allowed(id)) {
             return Err(Error::bad("Choose a supported sport league."));
+        }
+        if self.boost_pct.is_some_and(|pct| !valid_boost_pct(pct)) {
+            return Err(Error::bad(
+                "Enter a profit boost percentage above 0% and up to 1,000%.",
+            ));
         }
         self.filters.validate()
     }
@@ -238,6 +245,7 @@ mod tests {
             commission: 2.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         };
         let result = calculate(prices).unwrap();
         let filters = Filters {

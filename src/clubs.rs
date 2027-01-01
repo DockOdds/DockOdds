@@ -349,7 +349,7 @@ pub fn report_at(db: &Connection, now: DateTime<Utc>) -> Result<ClubsReport> {
             match row.value.mode {
                 Mode::Qualifying => entry.open_qualifying = entry.open_qualifying.saturating_add(1),
                 Mode::Freebet => entry.open_free = entry.open_free.saturating_add(1),
-                Mode::Manual => {}
+                Mode::Boost | Mode::Manual => {}
             }
         }
     }
@@ -369,7 +369,7 @@ pub fn report_at(db: &Connection, now: DateTime<Utc>) -> Result<ClubsReport> {
         match row.value.mode {
             Mode::Qualifying => entry.done_qualifying = entry.done_qualifying.saturating_add(1),
             Mode::Freebet => entry.done_free = entry.done_free.saturating_add(1),
-            Mode::Manual => {}
+            Mode::Boost | Mode::Manual => {}
         }
     }
 

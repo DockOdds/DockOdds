@@ -550,6 +550,7 @@ pub async fn submit_free_bets(
             min_liquidity: None,
         },
         free_stake_returned: input.stake_returned,
+        boost_pct: None,
     };
 
     let mut db = app.store.open()?;
@@ -847,7 +848,8 @@ pub async fn list_todos(
         let rank = |mode: Mode| match mode {
             Mode::Qualifying => 0u8,
             Mode::Freebet => 1u8,
-            Mode::Manual => 2u8,
+            Mode::Boost => 2u8,
+            Mode::Manual => 3u8,
         };
         a.due
             .unwrap_or(NaiveDate::MAX)
@@ -889,6 +891,8 @@ pub struct CreateTodoInput {
     #[serde(default)]
     stake_returned: bool,
     #[serde(default)]
+    boost_pct: Option<f64>,
+    #[serde(default)]
     due: Option<NaiveDate>,
     #[serde(default)]
     league: Option<String>,
@@ -923,8 +927,11 @@ pub async fn create_todos(
     headers: HeaderMap,
     Json(input): Json<CreateTodoInput>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    if !matches!(input.mode, Mode::Qualifying | Mode::Freebet) {
-        return Err(Error::bad("Mode must be 'qualifying' or 'freebet'."));
+    if !matches!(input.mode, Mode::Qualifying | Mode::Freebet | Mode::Boost) {
+        return Err(Error::bad("Mode must be 'qualifying', 'freebet', or 'boost'."));
+    }
+    if input.mode == Mode::Boost && !input.boost_pct.is_some_and(crate::calculator::valid_boost_pct) {
+        return Err(Error::bad("Enter a profit boost percentage above 0% and up to 1,000%."));
     }
     if input.count == 0 || input.count > MAX_BATCH_COUNT {
         return Err(Error::bad("Count must be between 1 and 20."));
@@ -963,6 +970,7 @@ pub async fn create_todos(
             min_liquidity: input.min_liquidity,
         },
         free_stake_returned: input.mode == Mode::Freebet && input.stake_returned,
+        boost_pct: if input.mode == Mode::Boost { input.boost_pct } else { None },
     };
 
     let mut db = app.store.open()?;
@@ -989,6 +997,7 @@ pub async fn create_todos(
         let kind = match input.mode {
             Mode::Qualifying => "qualifying bet",
             Mode::Freebet => "free bet",
+            Mode::Boost => "boosted bet",
             Mode::Manual => "bet",
         };
         format!("{}{stake_part} {kind}", book.name)
@@ -1072,6 +1081,8 @@ pub struct AgentLogBetInput {
     #[serde(default)]
     stake_returned: bool,
     #[serde(default)]
+    boost_pct: f64,
+    #[serde(default)]
     exchange: Option<Exchange>,
     #[serde(default)]
     task_id: Option<String>,
@@ -1141,6 +1152,7 @@ pub async fn log_bet(
                 lay: input.lay,
                 commission: default_commission,
                 stake_returned: input.stake_returned,
+                boost_pct: if input.mode == Mode::Boost { input.boost_pct } else { 0.0 },
             },
             exchange: default_exchange,
             task_id: input.task_id,
@@ -1286,6 +1298,7 @@ pub async fn create_offer(
             ..Filters::default()
         },
         free_stake_returned: false,
+        boost_pct: None,
     };
     let free_plan = Plan {
         league,
@@ -1296,6 +1309,7 @@ pub async fn create_offer(
             ..Filters::default()
         },
         free_stake_returned: input.stake_returned,
+        boost_pct: None,
     };
 
     let mut created = insert_task_batch(

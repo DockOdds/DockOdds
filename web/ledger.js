@@ -51,9 +51,13 @@ export function setupLedger(workspace) {
     detail.append(element("strong", value.event), element("span", meta, "muted"));
 
     const badges = element("div", null, "badge-row");
-    badges.append(badge(modeName(value.mode), value.mode === "freebet" ? "accent" : "neutral"));
+    badges.append(badge(modeName(value.mode), value.mode === "freebet" ? "accent" : value.mode === "boost" ? "good" : "neutral"));
     if (value.prices) {
       badges.append(badge(money(value.prices.stake) + " @ " + value.prices.back + " / " + value.prices.lay, "neutral"));
+      if (value.prices.mode === "boost" && value.prices.boost_pct > 0) {
+        const eff = 1 + (value.prices.back - 1) * (1 + value.prices.boost_pct / 100);
+        badges.append(badge("+" + value.prices.boost_pct + "% → " + eff.toFixed(2), "good"));
+      }
     }
     if (value.hidden_from_overall) {
       badges.append(badge("Hidden from Overall", "warn"));
@@ -64,6 +68,10 @@ export function setupLedger(workspace) {
       const back = Number(acca.back.toFixed(6));
       badges.append(badge(money(acca.stake_pence / 100) + " @ " + back));
       if (acca.stake_returned) badges.append(badge("Stake returned", "accent"));
+      if (acca.boost_pct > 0) {
+        const boosted = acca.boosted_back ? " → " + Number(acca.boosted_back.toFixed(4)) : "";
+        badges.append(badge("+" + acca.boost_pct + "% boost" + boosted, "good"));
+      }
       const legs = element("details", null, "logged-acca");
       legs.append(element("summary", "View legs"));
       const leagues = new Map(workspace().settings.leagues);
@@ -134,9 +142,12 @@ export function setupLedger(workspace) {
     if (!settledMath) return;
     const { prices, calc } = settledMath;
     if (outcome === "back") {
+      const effectiveBack = prices.mode === "boost" && prices.boost_pct > 0
+        ? 1 + (prices.back - 1) * (1 + prices.boost_pct / 100)
+        : prices.back;
       const bookReturn = prices.mode === "freebet" && !prices.stake_returned
-        ? prices.stake * (prices.back - 1)
-        : prices.stake * prices.back;
+        ? prices.stake * (effectiveBack - 1)
+        : prices.stake * effectiveBack;
       $("settlement-net").value = calc.win.toFixed(2);
       if (!$("settlement-book-label").hidden) $("settlement-book").value = bookReturn.toFixed(2);
       $("settlement-exchange").value = "";

@@ -266,10 +266,12 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
 
 .api-pane {
   position: fixed;
-  top: 4.15rem;
+  top: calc(var(--header-bottom, 3.65rem) + .5rem);
   right: 1rem;
-  z-index: 18;
+  z-index: 30;
   width: min(17.5rem, calc(100vw - 2rem));
+  max-height: calc(100vh - var(--header-bottom, 3.65rem) - 1.5rem);
+  overflow-y: auto;
   padding: .9rem .95rem;
   border-radius: var(--radius);
   border: 1px solid var(--line-strong);
@@ -305,7 +307,7 @@ nav a[aria-current] .nav-badge { background: rgba(255, 255, 255, 0.24); }
   border-color: rgba(255, 255, 255, 0.42);
 }
 .user-dot { width: .46rem; height: .46rem; border-radius: 999px; background: #86efc5; flex: 0 0 auto; }
-.user-pane { width: min(21rem, calc(100vw - 2rem)); max-height: calc(100vh - 5.2rem); overflow-y: auto; }
+.user-pane { width: min(21rem, calc(100vw - 2rem)); }
 .user-pane-hint { font-size: .78rem; margin-bottom: .72rem; line-height: 1.38; }
 .user-pane-row {
   display: grid;
@@ -700,7 +702,7 @@ button.chip[aria-pressed="true"] { background: var(--green); border-color: var(-
 .acca-actions { margin-top: .65rem; justify-content: flex-end; }
 
 /* Calculator readout & suite */
-.calculator-panel { position: sticky; top: 4.4rem; }
+.calculator-panel { position: sticky; top: calc(var(--header-height, 3.65rem) + .75rem); }
 #calc-tabs { margin-bottom: 1.1rem; }
 .calc-card {
   margin: 1rem 0;

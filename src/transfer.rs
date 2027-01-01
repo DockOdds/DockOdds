@@ -571,6 +571,7 @@ pub fn build_bets_csv(db: &Connection) -> Result<String> {
         let bet_type = match bet.mode {
             Mode::Qualifying => "qualifying",
             Mode::Freebet => "freebet",
+            Mode::Boost => "boost",
             Mode::Manual => "manual",
         };
         let stake = bet
@@ -817,6 +818,9 @@ fn parse_bet_type(raw: &str) -> (Mode, bool) {
             || (lower.contains("stake returned") && !lower.contains("not returned"));
         return (Mode::Freebet, sr);
     }
+    if lower.contains("boost") {
+        return (Mode::Boost, false);
+    }
     if lower.contains("manual")
         || lower.contains("casino")
         || lower.contains("mug")
@@ -1019,6 +1023,7 @@ pub fn apply_bets_csv(db: &mut Connection, csv_text: &str) -> Result<CsvImportRe
                     mode,
                     stake_returned,
                     commission,
+                    boost_pct: 0.0,
                 })
             }
             _ => None,

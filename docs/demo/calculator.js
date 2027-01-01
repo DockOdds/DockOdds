@@ -111,6 +111,7 @@ export function setupCalculator({ scope, settings, logging, bookInfo, beforeLog,
       stake: current.stake,
       mode: current.mode,
       stake_returned: current.stake_returned,
+      boost_pct: current.mode === "boost" ? (current.boost_pct ?? 0) : 0,
       commission: activeSettings?.commission ?? 0,
       money_back: current.money_back ?? null,
     };
@@ -264,7 +265,7 @@ function calcPence(value) {
   return Math.round(adjusted) * (value < 0 ? -1 : 1);
 }
 
-function computeCalculation({ back, lay, stake, commission, mode, stake_returned, money_back }) {
+function computeCalculation({ back, lay, stake, commission, mode, stake_returned, boost_pct = 0, money_back }) {
   if (
     mode === "manual"
     || !Number.isFinite(back) || !(back > 1 && back <= 10000)
@@ -272,6 +273,9 @@ function computeCalculation({ back, lay, stake, commission, mode, stake_returned
     || !Number.isFinite(stake) || !(stake > 0 && stake <= 10000)
     || !Number.isFinite(commission) || !(commission >= 0 && commission < 100)
   ) {
+    return null;
+  }
+  if (mode === "boost" && (!Number.isFinite(boost_pct) || !(boost_pct > 0 && boost_pct <= 1000))) {
     return null;
   }
   const rate = commission / 100;
@@ -316,8 +320,9 @@ function computeCalculation({ back, lay, stake, commission, mode, stake_returned
       is_money_back: true,
     };
   }
-  const cashStake = mode === "qualifying" ? stake : 0;
-  const backWin = mode === "freebet" && stake_returned ? stake * back : stake * (back - 1);
+  const cashStake = (mode === "qualifying" || mode === "boost") ? stake : 0;
+  const effectiveBack = mode === "boost" ? 1 + (back - 1) * (1 + boost_pct / 100) : back;
+  const backWin = mode === "freebet" && stake_returned ? stake * effectiveBack : stake * (effectiveBack - 1);
   const unroundedStake = (backWin + cashStake) / (lay - rate);
   const layStake = Math.floor(unroundedStake * 100 + 0.5) / 100;
   const liability = layStake * (lay - 1);
@@ -330,6 +335,8 @@ function computeCalculation({ back, lay, stake, commission, mode, stake_returned
     win: winPence / 100,
     lose: losePence / 100,
     expected_pence: Math.min(winPence, losePence),
+    boost_pct: mode === "boost" ? boost_pct : 0,
+    boosted_back: mode === "boost" ? Math.round(effectiveBack * 10000) / 10000 : null,
   };
 }
 
@@ -397,8 +404,11 @@ function showCalculation(result, logging) {
         value: result.expected_pence / 100,
       }
       : strategyOutcome(result, logging);
+    const leftText = result.boosted_back
+      ? "Boosted " + result.boosted_back.toFixed(2) + " (+" + result.boost_pct + "%) · Cash: " + money(result.cash)
+      : "Cash needed: " + money(result.cash);
     meta.append(
-      element("span", "Cash needed: " + money(result.cash), "amount"),
+      element("span", leftText, "amount"),
       element("strong", outcome.label + " " + signedMoney(outcome.value), amountClass(outcome.value)),
     );
   } else {

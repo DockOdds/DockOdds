@@ -1,0 +1,1769 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DockOdds — Live Interactive Container Demo</title>
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="shortcut icon" href="./favicon.ico" type="image/x-icon">
+  <link rel="icon" href="./dockodds.png" type="image/png">
+  <link rel="apple-touch-icon" href="./dockodds.png">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./demo-backend.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="bar">
+      <a class="wordmark" href="#summaries">
+        <img src="./dockodds.png" width="32" height="32" alt="">
+        <span>DockOdds</span>
+      </a>
+      <nav id="nav" aria-label="Workspace" hidden>
+        <a href="#summaries">Summaries</a>
+        <a href="#bookies">Bookies</a>
+        <a href="#matches">Odds Search</a>
+        <a href="#calculators">Calculators</a>
+        <a href="#tasks">To-dos <span class="nav-badge" id="nav-tasks-count" hidden></span></a>
+        <a href="#daily" id="nav-daily" hidden>Daily offers <span class="nav-badge" id="nav-daily-count" hidden></span></a>
+        <a href="#clubs">Bet clubs</a>
+        <a href="#gmail" id="nav-gmail" hidden>Email</a>
+        <a href="#history">Bet log</a>
+        <a href="#settings">Settings</a>
+      </nav>
+      <div class="top-meta">
+        <div id="nav-user-menu" hidden>
+          <button id="nav-user-toggle" class="user-switch-btn" type="button" aria-expanded="false" aria-controls="user-pane">
+            <span class="user-dot" aria-hidden="true"></span>
+            <span id="nav-user-name">Default</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+        </div>
+        <div id="nav-api-usage" hidden>
+          <button id="nav-api-toggle" class="api-pct-btn" type="button" aria-expanded="false" aria-controls="api-pane"></button>
+        </div>
+        <button id="logout" class="small ghost-top" type="button" hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <aside class="api-pane" id="api-pane" aria-label="API usage" hidden>
+    <div class="panel-head">
+      <strong>API usage</strong>
+      <button id="api-pane-close" class="small" type="button" aria-label="Hide API usage pane">Hide</button>
+    </div>
+    <div class="stack-sm" id="api-pane-list"></div>
+    <a class="inline-link" href="#settings">View details in Settings →</a>
+  </aside>
+
+  <aside class="api-pane user-pane" id="user-pane" aria-label="Switch user" hidden>
+    <div class="panel-head">
+      <strong>Users</strong>
+      <button id="user-pane-close" class="small" type="button" aria-label="Hide users menu">Hide</button>
+    </div>
+    <p class="muted user-pane-hint">Each user has their own bookies list, balances, to-dos, and bet log on this shared database and odds cache.</p>
+    <div class="stack-sm" id="user-pane-list"></div>
+    <form class="stack-sm user-pane-form" id="user-add-form">
+      <label>Add user
+        <input id="user-add-name" maxlength="48" placeholder="e.g. Partner or Alex" required>
+      </label>
+      <label>Starter bookies list
+        <select id="user-add-seed">
+          <option value="fresh_prospective" selected>Fresh UK bookies (all Prospective)</option>
+          <option value="copy_current">Copy current user's bookies</option>
+          <option value="empty">Empty bookies list</option>
+        </select>
+      </label>
+      <button class="primary small full-width" type="submit">Add &amp; switch</button>
+    </form>
+    <p class="notice" id="user-pane-status" role="status"></p>
+  </aside>
+
+  <main>
+    <section class="panel sign-in setup-card" id="setup" hidden>
+      <div class="sign-in-brand">
+        <img src="./dockodds.png" width="40" height="40" alt="">
+        <div>
+          <h1>Welcome to DockOdds</h1>
+          <p class="muted">Quick first-run setup — account, currency, and vital matching settings</p>
+        </div>
+      </div>
+      <form id="setup-form" method="post">
+        <div class="box stack-sm">
+          <h2>1. Your account &amp; currency</h2>
+          <div class="fields">
+            <label>Username <input id="setup-username" maxlength="64" autocomplete="username" placeholder="Optional — e.g. alex"></label>
+            <label>Currency
+              <select id="setup-currency">
+                <option value="GBP" selected>GBP (£)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+                <option value="AUD">AUD (A$)</option>
+                <option value="CAD">CAD (C$)</option>
+              </select>
+            </label>
+          </div>
+          <div class="fields">
+            <label>Workspace password <input id="setup-password" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional — leave blank for no password"></label>
+            <label>Confirm password <input id="setup-password-confirm" type="password" maxlength="256" autocomplete="new-password" placeholder="Optional"></label>
+          </div>
+          <div class="stack-sm" id="setup-strength" hidden>
+            <meter id="setup-strength-meter" class="meter" min="0" max="4" low="2" high="3" optimum="4" value="0"></meter>
+            <small id="setup-strength-text"></small>
+          </div>
+          <small id="setup-creds-hint">Leave password blank if you prefer opening your workspace without a sign-in screen.</small>
+        </div>
+        <div class="box stack-sm">
+          <h2>2. Vital matching settings</h2>
+          <div class="fields">
+            <label>Lay exchange
+              <select id="setup-exchange">
+                <option value="smarkets" selected>Smarkets</option>
+                <option value="betfair_ex_uk">Betfair Exchange</option>
+                <option value="matchbook">Matchbook</option>
+              </select>
+            </label>
+            <label>Commission (%) <input id="setup-commission" type="number" min="0" max="99.99" step="any" value="2" required></label>
+          </div>
+          <label>Odds provider
+            <select id="setup-provider">
+              <option value="the_odds_api" selected>The Odds API (500/mo free)</option>
+              <option value="oddspapi">OddsPapi (Premier League)</option>
+              <option value="propline">PropLine (1,000/day free)</option>
+              <option value="manual">Manual entry (no API key)</option>
+            </select>
+          </label>
+          <label id="setup-api-key-label">API key (optional — can add later in Settings)
+            <input id="setup-api-key" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your free-tier key or leave blank">
+            <small>Need a free key? <a href="https://prop-line.com/?ref=2hejaxow" target="_blank" rel="noopener noreferrer">Get 1,000/day free on PropLine (email only)</a>.</small>
+          </label>
+          <label class="check"><input id="setup-auto-log" type="checkbox"> Auto-log profit when logging a bet</label>
+        </div>
+        <button class="primary full-width" type="submit">Complete setup &amp; open workspace</button>
+      </form>
+      <p class="notice" id="setup-status" role="status"></p>
+    </section>
+
+    <section class="panel sign-in" id="signin" hidden>
+      <div class="sign-in-brand">
+        <img src="./dockodds.png" width="40" height="40" alt="">
+        <div>
+          <h1>Sign in</h1>
+          <p class="muted">Private matched-betting workspace</p>
+        </div>
+      </div>
+      <form id="login-form" method="post">
+        <label id="login-username-label" hidden>Username <input id="login-username" maxlength="64" autocomplete="username"></label>
+        <label>Workspace password <input id="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary full-width">Sign in</button>
+      </form>
+      <p class="notice" id="login-status" role="status"></p>
+      <p class="box sg-signin-note" id="safer-gambling-signin">
+        <span class="sg-badge-18" aria-hidden="true">18+</span>
+        <span>
+          <strong>18+ only — underage gambling is an offence.</strong>
+          DockOdds is self-hosted calculation and record-keeping software — not a bookmaker, and does not accept bets or guarantee profit.
+          Take time to think and only bet what you can afford to lose. Free, confidential 24/7 support:
+          <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>,
+          <a href="https://www.taketimetothink.co.uk" target="_blank" rel="noopener noreferrer">Take Time To Think</a>,
+          <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
+          (<a href="tel:08088020133">0808 8020 133</a>), or self-exclude via
+          <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP</a>.
+        </span>
+      </p>
+      <details class="sign-in-guide">
+        <summary>Set up or reset your password</summary>
+        <p>On the PC running DockOdds, the desktop shortcut can open the workspace without a password. To set or reset password sign-in:</p>
+        <ol>
+          <li>Open a terminal in the DockOdds project folder.</li>
+          <li>Set your password at the hidden prompt.<code>docker compose run --rm matchedbetter secret set app-password</code></li>
+          <li>Restart DockOdds, then sign in with the new password.<code>docker compose restart matchedbetter</code></li>
+        </ol>
+        <p>If your installation uses a Compose project name or environment file, use the same options for both commands.</p>
+      </details>
+    </section>
+
+    <div id="workspace" hidden>
+      <p class="notice" id="app-status" role="status"></p>
+
+      <section id="bookies" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Bookies</h1>
+            <p class="subtitle" id="bookies-provider"></p>
+          </div>
+          <div class="actions">
+            <button class="primary small" id="bookie-add" type="button">+ Add bookie</button>
+          </div>
+        </header>
+        <div class="tabs" id="bookie-tabs" role="group" aria-label="Bookie categories">
+          <button type="button" data-category="good" aria-pressed="true">Good</button>
+          <button type="button" data-category="gubbed" aria-pressed="false">Gubbed</button>
+          <button type="button" data-category="prospective" aria-pressed="false">Prospective</button>
+        </div>
+        <div class="columns columns-flip">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Bookmaker list</h2>
+              <span class="count-pill" id="bookies-count" hidden></span>
+            </div>
+            <div class="stack-sm">
+              <div class="fields">
+                <label>League <select id="bookies-league"></select></label>
+                <label>Lay exchange
+                  <select id="bookies-exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
+                  </select>
+                </label>
+              </div>
+              <label>Search bookies <input id="bookies-search" type="search" placeholder="Filter by bookmaker name"></label>
+              <label class="check" id="bookies-available-label"><input id="bookies-available" type="checkbox"> Only bookies with current odds</label>
+            </div>
+            <ul class="rows bookie-rows" id="bookies-list"></ul>
+            <p class="notice" id="bookies-status" role="status"></p>
+          </section>
+          <div class="stack">
+            <section class="panel" id="bookie-detail" hidden>
+              <div class="panel-head">
+                <div>
+                  <div class="actions">
+                    <h2 id="bookie-name"></h2>
+                    <span id="bookie-category-badge"></span>
+                  </div>
+                  <p class="muted" id="bookie-coverage"></p>
+                </div>
+                <div class="actions">
+                  <button class="primary small" id="bookie-open-matcher" type="button">Open matcher</button>
+                  <button class="small" id="bookie-edit" type="button">Edit bookie</button>
+                </div>
+              </div>
+              <div class="box actions" id="bookie-label-bar">
+                <span class="presets-label">Mark as</span>
+                <div class="actions" id="bookie-label-switch" role="group" aria-label="Change bookmaker label">
+                  <button type="button" class="chip tone-good" data-label="good" aria-pressed="false">Good</button>
+                  <button type="button" class="chip tone-warn" data-label="prospective" aria-pressed="false">Prospective</button>
+                  <button type="button" class="chip tone-bad" data-label="gubbed" aria-pressed="false">Gubbed</button>
+                </div>
+                <span class="muted small" id="bookie-label-note"></span>
+              </div>
+              <div id="bookie-welcome" class="subpanel" hidden>
+                <div class="panel-head">
+                  <h3 id="bookie-welcome-title">Welcome offer</h3>
+                  <span id="bookie-welcome-badge"></span>
+                </div>
+                <p class="muted small" id="bookie-welcome-terms"></p>
+                <div class="actions">
+                  <button class="primary small" id="bookie-welcome-start" type="button">Load into Add a to-do</button>
+                </div>
+                <p class="notice" id="bookie-welcome-status" role="status"></p>
+              </div>
+              <div id="bookie-actions">
+                <div class="subpanel">
+                  <div class="panel-head">
+                    <h3>Saved matches</h3>
+                    <span class="muted small">Click Use to load directly in calculator</span>
+                  </div>
+                  <ul class="rows" id="bookie-matches"></ul>
+                  <p class="notice" id="bookie-match-status" role="status"></p>
+                </div>
+                <div class="subpanel">
+                  <h3>Linked firm</h3>
+                  <form id="book-link-form" method="post">
+                    <div class="inline-form">
+                      <label>Linked bookie <select id="bookie-link"></select></label>
+                      <button class="small" type="submit" id="save-book-link">Save link</button>
+                    </div>
+                    <small>Link choices have current saved back odds for the selected league and provider.</small>
+                  </form>
+                  <p class="notice" id="bookie-incoming-links"></p>
+                  <p class="notice" id="bookie-link-status" role="status"></p>
+                </div>
+              </div>
+              <details class="subpanel" id="bookie-daily-panel">
+                <summary>Daily spinner &amp; offers <span id="bookie-daily-summary" class="muted small"></span></summary>
+                <form id="book-daily-form" method="post">
+                  <label class="check"><input id="book-daily-enabled" type="checkbox" checked> Include in Daily offers page</label>
+                  <div class="fields">
+                    <label>Offer / spinner name <input id="book-daily-title" maxlength="120" placeholder="e.g. Wonder Wheel or Rewards Grabber" required></label>
+                    <label>Category
+                      <select id="book-daily-kind">
+                        <option value="spinner">Daily spinner</option>
+                        <option value="free_game">Free-to-play game</option>
+                        <option value="daily_offer">Daily offer</option>
+                        <option value="price_boost">Price boost</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label>Direct promo URL <input id="book-daily-url" type="url" maxlength="512" placeholder="Optional — https://..."></label>
+                  <label>Notes <input id="book-daily-notes" maxlength="1000" placeholder="e.g. Free daily spin — resets midnight UK"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Save daily offer</button>
+                    <button class="small danger-ghost" type="button" id="book-daily-remove" hidden>Remove</button>
+                  </div>
+                </form>
+                <p class="notice" id="book-daily-status" role="status"></p>
+              </details>
+              <details class="subpanel" id="bookie-account-panel">
+                <summary>Account balance &amp; deposits <span id="bookie-account-summary" class="muted small"></span></summary>
+                <form id="book-balance-form" method="post">
+                  <div class="fields">
+                    <label>Cash balance (£) <input id="book-balance" type="number" min="0" max="10000000" step="0.01" placeholder="0.00" required></label>
+                    <label>Free bet balance (£) <input id="book-free-balance" type="number" min="0" max="10000000" step="0.01" placeholder="Optional"></label>
+                  </div>
+                  <label>Balance note <input id="book-balance-note" maxlength="500" placeholder="Optional note"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Save balance</button>
+                  </div>
+                </form>
+                <p class="notice" id="book-balance-status" role="status"></p>
+                <form id="book-deposit-form" method="post">
+                  <div class="fields">
+                    <label>Deposit / withdrawal (£) <input id="book-deposit-amount" type="number" min="0.01" max="10000000" step="0.01" placeholder="e.g. 25" required></label>
+                    <label>Type
+                      <select id="book-deposit-direction">
+                        <option value="deposit">Deposit (+)</option>
+                        <option value="withdrawal">Withdrawal (−)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label>Note <input id="book-deposit-note" maxlength="500" placeholder="Optional note (e.g. Qualifying top-up)"></label>
+                  <div class="actions">
+                    <button class="primary small" type="submit">Log &amp; update balance</button>
+                    <a class="calc-link" id="book-deposit-link" target="_blank" rel="noopener noreferrer" hidden>Open cashier ↗</a>
+                  </div>
+                </form>
+                <p class="notice" id="book-deposit-status" role="status"></p>
+              </details>
+            </section>
+            <details class="panel" id="book-editor">
+              <summary>Add or edit a bookie</summary>
+              <form id="book-form" method="post">
+                <label>Bookmaker <select id="settings-book"></select></label>
+                <div class="fields">
+                  <label>Name <input id="book-name" maxlength="100" required></label>
+                  <label>Category
+                    <select id="book-category">
+                      <option value="good">Good</option>
+                      <option value="gubbed">Gubbed</option>
+                      <option value="prospective">Prospective</option>
+                    </select>
+                  </label>
+                </div>
+                <label>The Odds API feed key <input id="book-feed" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. coral"></label>
+                <small>Leave the feed key blank for manual odds or to use a mapped bookmaker's prices.</small>
+                <label>Similar prices to <select id="book-similar"></select></label>
+                <small>Optional: map saved odds and fresh syncs from another bookmaker with similar prices.</small>
+                <button class="primary">Save bookmaker</button>
+              </form>
+              <p class="notice" id="book-status" role="status"></p>
+            </details>
+            <details class="panel" id="exchange-deposits-panel">
+              <summary>Exchange balances &amp; deposits (Smarkets) <span id="exchange-deposits-summary" class="muted small"></span></summary>
+              <form id="exchange-deposit-form" method="post">
+                <div class="fields">
+                  <label>Exchange
+                    <select id="exchange-deposit-venue">
+                      <option value="smarkets" selected>Smarkets</option>
+                      <option value="betfair_ex_uk">Betfair Exchange</option>
+                      <option value="matchbook">Matchbook</option>
+                    </select>
+                  </label>
+                  <label>Action
+                    <select id="exchange-deposit-direction">
+                      <option value="deposit">Deposit (+)</option>
+                      <option value="withdrawal">Withdrawal (−)</option>
+                      <option value="set_balance">Set balance (=)</option>
+                    </select>
+                  </label>
+                  <label>Amount (£) <input id="exchange-deposit-amount" type="number" min="0" max="10000000" step="0.01" placeholder="e.g. 50" required></label>
+                </div>
+                <label>Note <input id="exchange-deposit-note" maxlength="500" placeholder="Optional note (e.g. Lay float top-up)"></label>
+                <div class="actions">
+                  <button class="primary small" type="submit">Record in DockOdds</button>
+                  <a class="calc-link" id="exchange-deposit-link" href="https://smarkets.com/account/deposit" target="_blank" rel="noopener noreferrer">Open Smarkets deposit ↗</a>
+                </div>
+              </form>
+              <p class="notice" id="exchange-deposit-status" role="status"></p>
+              <h3>Exchange balances</h3>
+              <ul class="rows" id="exchange-balances-list"></ul>
+              <h3>Recent deposits &amp; withdrawals</h3>
+              <ul class="rows" id="recent-deposits-list"></ul>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="matches" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Odds Search</h1>
+            <p class="subtitle" id="matcher-source"></p>
+          </div>
+          <div id="search-kind" class="actions" role="group" aria-label="Search type">
+            <button class="chip" type="button" id="search-singles" aria-pressed="true">Singles</button>
+            <button class="chip" type="button" id="search-accas" aria-pressed="false">Accas</button>
+          </div>
+        </header>
+        <section class="task-context" id="open-task" hidden aria-label="Open to-do">
+          <div>
+            <span class="eyebrow">Working on to-do</span>
+            <h2 id="open-task-title"></h2>
+            <p id="open-task-terms"></p>
+          </div>
+          <div class="actions">
+            <button id="save-task-stake" class="primary small" type="button" hidden>Update to-do stake</button>
+            <button id="clear-task" class="small" type="button">Close to-do</button>
+          </div>
+        </section>
+        <div class="columns" id="search-columns">
+          <section class="panel" aria-labelledby="saved-title">
+            <div class="panel-head">
+              <h2 id="saved-title">Saved matches</h2>
+              <span class="count-pill" id="match-count" hidden></span>
+            </div>
+            <form id="scope-form" method="post">
+              <div class="fields">
+                <label>Bookmaker <select id="match-book" required></select></label>
+                <label>Sport <select id="match-sport" required></select></label>
+                <label>League <select id="match-league"></select></label>
+                <label>Lay exchange
+                  <select id="match-exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
+                  </select>
+                </label>
+                <label id="match-mode-label">Bet type
+                  <select id="match-mode">
+                    <option value="qualifying">Qualifying</option>
+                    <option value="freebet">Free bet</option>
+                    <option value="money_back">Money back</option>
+                  </select>
+                </label>
+                <label id="acca-legs-label" hidden>Legs
+                  <select id="acca-legs">
+                    <option value="2">2 (double)</option>
+                    <option value="3" selected>3 (treble)</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                  </select>
+                </label>
+                <label><span id="match-stake-label">Stake (£)</span><input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
+              </div>
+              <div class="presets" id="match-stake-presets" role="group" aria-label="Quick stake amounts">
+                <span class="presets-label">Quick stake</span>
+                <button type="button" class="chip" data-stake="5">£5</button>
+                <button type="button" class="chip" data-stake="10">£10</button>
+                <button type="button" class="chip" data-stake="20">£20</button>
+                <button type="button" class="chip" data-stake="25">£25</button>
+                <button type="button" class="chip" data-stake="50">£50</button>
+              </div>
+              <label class="check" id="match-returned-label" hidden><input id="match-returned" type="checkbox"> Free bet stake returned</label>
+              <fieldset id="match-money-back" class="acca-filters" hidden disabled>
+                <legend>Money back / refund terms</legend>
+                <div class="fields">
+                  <label>Max refund (£)
+                    <input id="match-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10" required>
+                  </label>
+                  <label>Refund retention (%)
+                    <input id="match-mb-retention" type="number" min="0" max="100" step="0.1" value="75" required>
+                  </label>
+                  <label>Trigger chance (%)
+                    <input id="match-mb-trigger" type="number" min="1" max="100" step="0.5" value="100" required>
+                  </label>
+                </div>
+                <div class="presets" id="match-mb-presets" role="group" aria-label="Quick money back presets">
+                  <span class="presets-label">Refund</span>
+                  <button type="button" class="chip" data-ret="75">Free bet 75%</button>
+                  <button type="button" class="chip" data-ret="100">Cash 100%</button>
+                  <span class="presets-label">Trigger</span>
+                  <button type="button" class="chip" data-trig="100">100% If loses</button>
+                  <button type="button" class="chip" data-trig="25">25% (2nd / 0-0)</button>
+                  <button type="button" class="chip" data-trig="15">15%</button>
+                </div>
+                <small>Ranks matches by highest guaranteed risk-free profit (at 100%) or expected value (conditional refund).</small>
+              </fieldset>
+              <fieldset id="acca-filters" class="acca-filters" hidden disabled>
+                <legend>Odds filters</legend>
+                <div class="fields">
+                  <label>Min back per leg
+                    <input id="acca-min-leg" type="number" min="1" max="10000" step="any" value="1.0" required>
+                  </label>
+                  <label>Max gap per leg
+                    <input id="acca-leg-gap" type="number" min="0" max="10000" step="any" placeholder="Any">
+                  </label>
+                  <label>Min combined back
+                    <input id="acca-min-combined" type="number" min="1" max="10000" step="any" value="1.0" required>
+                  </label>
+                  <label>Max combined gap
+                    <input id="acca-gap" type="number" min="0" max="10000" step="any" placeholder="Any">
+                  </label>
+                </div>
+                <label class="check"><input type="checkbox" id="acca-verified"> Only legs with confirmed liquidity</label>
+                <label class="check"><input type="checkbox" id="acca-money-back"> Money back (Acca Insurance — refund if 1 leg loses)</label>
+                <div id="acca-mb-fields" class="acca-mb-fields" hidden>
+                  <div class="fields">
+                    <label>Max refund (£)
+                      <input id="acca-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10">
+                    </label>
+                    <label>Refund retention (%)
+                      <input id="acca-mb-retention" type="number" min="0" max="100" step="0.1" value="75">
+                    </label>
+                  </div>
+                  <div class="presets" id="acca-mb-presets" role="group" aria-label="Quick acca refund presets">
+                    <span class="presets-label">Refund</span>
+                    <button type="button" class="chip" data-ret="75">Free bet 75%</button>
+                    <button type="button" class="chip" data-ret="100">Cash 100%</button>
+                  </div>
+                  <label class="check"><input type="checkbox" id="acca-mb-sequential"> Non-overlapping kickoffs only (sequential lay)</label>
+                </div>
+                <small>DockOdds checks each leg’s lay liquidity using the full stake as a single.</small>
+              </fieldset>
+              <div class="actions">
+                <button class="primary" id="compare">Search matches</button>
+                <button id="refresh" type="button">Get fresh matches</button>
+              </div>
+              <div class="refresh-meta" id="match-refresh-meta">
+                <span class="muted small" id="match-refreshed-age">Not refreshed yet</span>
+                <label class="check small" id="match-auto-refresh-label">
+                  <input id="match-auto-refresh" type="checkbox">
+                  <span>Auto-refresh (1m while active)</span>
+                </label>
+                <span class="muted small" id="match-auto-refresh-state" hidden></span>
+              </div>
+            </form>
+            <p class="notice" id="match-status" role="status"></p>
+            <div class="match-similar" id="match-exchange-similar-panel" hidden>
+              <form id="match-exchange-similar-form" method="post">
+                <p class="muted small" id="match-exchange-similar-note"></p>
+                <div class="inline-form">
+                  <label>Matched exchange <select id="match-exchange-similar" required></select></label>
+                  <button class="primary small" type="submit" id="apply-match-exchange-similar">Use matched exchange</button>
+                </div>
+              </form>
+            </div>
+            <div class="match-similar" id="match-similar-panel" hidden>
+              <form id="match-similar-form" method="post">
+                <p class="muted small" id="match-similar-note"></p>
+                <div class="inline-form">
+                  <label>Similar odds to <select id="match-similar" required></select></label>
+                  <button class="primary small" type="submit" id="apply-match-similar">Use similar odds</button>
+                </div>
+              </form>
+            </div>
+            <div class="match-similar" id="match-provider-panel" hidden>
+              <form id="match-provider-form" method="post">
+                <p class="muted small" id="match-provider-note"></p>
+                <div class="inline-form">
+                  <label>Odds API supplier <select id="match-provider-select" required></select></label>
+                  <button class="primary small" type="submit" id="apply-match-provider">Use API supplier</button>
+                </div>
+              </form>
+            </div>
+            <ul id="match-list" class="rows"></ul>
+          </section>
+          <section class="panel" id="acca-panel" aria-labelledby="acca-title" hidden>
+            <div class="panel-head">
+              <h2 id="acca-title">Closest accas</h2>
+              <span class="count-pill" id="acca-count" hidden></span>
+            </div>
+            <p class="muted">The gap compares combined back odds with the product of individual lay odds. The exchange may not offer a single lay at that price.</p>
+            <p class="notice" role="status" id="acca-status"></p>
+            <ol class="rows" id="acca-list"></ol>
+          </section>
+          <section class="panel calculator-panel" id="single-calculator" aria-labelledby="calculator-title">
+            <div class="panel-head">
+              <h2 id="calculator-title">Calculator</h2>
+              <div class="actions">
+                <span class="muted small" id="commission-note"></span>
+                <button type="button" class="small" id="open-all-calculators">All calculators →</button>
+              </div>
+            </div>
+            <div id="calculator-links" class="calc-links" hidden></div>
+            <form id="calculator-form" method="post">
+              <div class="fields">
+                <label>Back odds <input id="back" type="number" min="1.0001" max="10000" step="any" placeholder="e.g. 3.0"></label>
+                <label>Lay odds <input id="lay" type="number" min="1.0001" max="10000" step="any" placeholder="e.g. 3.1"></label>
+              </div>
+              <label>Event <input id="event" maxlength="200" placeholder="Optional — e.g. Home v Away"></label>
+              <label>Selection <input id="selection" maxlength="150" placeholder="Optional — e.g. Team or Draw"></label>
+            </form>
+            <div id="calculation" class="calc-card"></div>
+            <div class="stack-sm" id="log-controls">
+              <button id="log-bet" type="button" class="primary full-width" disabled>Log bet</button>
+            </div>
+            <p class="notice" id="calculator-status" role="status"></p>
+            <div class="actions mt" id="calculator-after" hidden>
+              <a class="inline-link" href="#history">Open Bet log</a>
+              <a class="inline-link" href="#tasks">Back to To-dos</a>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section id="calculators" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Calculators</h1>
+            <p class="subtitle">Full matched betting calculator suite — backed by exact integer-pence maths.</p>
+          </div>
+        </header>
+        <div class="actions" id="calc-tabs" role="group" aria-label="Calculator type"></div>
+        <div class="columns">
+          <section class="panel" aria-labelledby="calc-active-title">
+            <h2 id="calc-active-title">Standard (Underlay/Overlay)</h2>
+            <p class="muted small" id="calc-active-desc"></p>
+            <div id="calc-forms">
+              <div data-calc-panel="standard">
+                <div class="fields">
+                  <label>Bet type
+                    <select id="cs-std-kind">
+                      <option value="qualifying">Qualifying (Normal)</option>
+                      <option value="freebet_snr">Free bet (SNR)</option>
+                      <option value="freebet_sr">Free bet (Stake returned)</option>
+                    </select>
+                  </label>
+                  <label>Lay mode
+                    <select id="cs-std-mode">
+                      <option value="standard">Standard (equal profit)</option>
+                      <option value="underlay">Underlay</option>
+                      <option value="overlay">Overlay</option>
+                      <option value="custom">Custom lay stake</option>
+                    </select>
+                  </label>
+                  <label>Back stake (£) <input id="cs-std-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Commission (%) <input id="cs-std-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Back odds <input id="cs-std-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
+                  <label>Lay odds <input id="cs-std-lay" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
+                </div>
+                <div id="cs-std-custom-wrap" hidden>
+                  <label>Custom lay stake (£) <input id="cs-std-custom" type="number" min="0" max="100000" step="0.01" placeholder="e.g. 9.50"></label>
+                </div>
+              </div>
+
+              <div data-calc-panel="money_back" hidden>
+                <div class="fields">
+                  <label>Back stake (£) <input id="cs-mb-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Commission (%) <input id="cs-mb-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Back odds <input id="cs-mb-back" type="number" min="1.0001" max="10000" step="any" value="5.0"></label>
+                  <label>Lay odds <input id="cs-mb-lay" type="number" min="1.0001" max="10000" step="any" value="5.1"></label>
+                  <label>Max refund (£) <input id="cs-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Refund retention (%) <input id="cs-mb-retention" type="number" min="0" max="100" step="0.1" value="75"></label>
+                  <label>Trigger chance (%) <input id="cs-mb-trigger" type="number" min="1" max="100" step="0.5" value="100"></label>
+                </div>
+                <div class="presets" id="cs-mb-presets" role="group" aria-label="Money back presets">
+                  <span class="presets-label">Refund</span>
+                  <button type="button" class="chip" data-ret="75">Free bet 75%</button>
+                  <button type="button" class="chip" data-ret="80">Free bet 80%</button>
+                  <button type="button" class="chip" data-ret="100">Cash 100%</button>
+                  <span class="presets-label">Trigger</span>
+                  <button type="button" class="chip" data-trig="100">100% If loses</button>
+                  <button type="button" class="chip" data-trig="25">25% (2nd / 0-0)</button>
+                </div>
+                <label class="check"><input id="cs-mb-underlay" type="checkbox"> Underlay (break even if bookmaker wins)</label>
+              </div>
+
+              <div data-calc-panel="acca" hidden>
+                <div class="fields">
+                  <label>Acca stake (£) <input id="cs-acca-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Commission (%) <input id="cs-acca-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Refund if 1 leg loses (£) <input id="cs-acca-refund" type="number" min="0" max="10000" step="0.01" value="10"></label>
+                  <label>Refund retention (%) <input id="cs-acca-retention" type="number" min="0" max="100" step="0.1" value="75"></label>
+                </div>
+                <div id="cs-acca-legs" class="stack-sm"></div>
+                <div class="actions">
+                  <button type="button" class="small" id="cs-acca-add-leg">+ Add leg</button>
+                </div>
+              </div>
+
+              <div data-calc-panel="early_payout" hidden>
+                <div class="fields">
+                  <label>Back stake (£) <input id="cs-ep-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
+                  <label>Exchange commission (%) <input id="cs-ep-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Initial back odds <input id="cs-ep-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
+                  <label>Initial lay odds <input id="cs-ep-lay" type="number" min="1.0001" max="10000" step="any" value="3.05"></label>
+                  <label>2UP cash-out BACK odds <input id="cs-ep-co-back" type="number" min="1.0001" max="10000" step="any" value="1.2"></label>
+                  <label>Cash-out commission (%) <input id="cs-ep-co-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Actual lay stake placed (optional) <input id="cs-ep-custom-lay" type="number" min="0.01" max="100000" step="0.01" placeholder="Auto"></label>
+                </div>
+              </div>
+
+              <div data-calc-panel="each_way" hidden>
+                <div class="fields">
+                  <label>Stake per side (£) <input id="cs-ew-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Place terms
+                    <select id="cs-ew-fraction">
+                      <option value="5" selected>1/5 odds</option>
+                      <option value="4">1/4 odds</option>
+                      <option value="3">1/3 odds</option>
+                      <option value="2">1/2 odds</option>
+                    </select>
+                  </label>
+                  <label>Win back odds <input id="cs-ew-win-back" type="number" min="1.0001" max="10000" step="any" value="11.0"></label>
+                  <label>Win lay odds <input id="cs-ew-win-lay" type="number" min="1.0001" max="10000" step="any" value="11.5"></label>
+                  <label>Place lay odds <input id="cs-ew-place-lay" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
+                  <label>Commission (%) <input id="cs-ew-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                </div>
+              </div>
+
+              <div data-calc-panel="dutching" hidden>
+                <div class="fields">
+                  <label>Stake (£) <input id="cs-dutch-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
+                  <label>Stake mode
+                    <select id="cs-dutch-mode">
+                      <option value="total_stake">Total stake across all outcomes</option>
+                      <option value="first_stake">Fix Outcome 1 stake</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="check"><input id="cs-dutch-snr" type="checkbox"> Outcome 1 is a Free Bet (SNR) — convert without an exchange</label>
+                <div id="cs-dutch-outcomes" class="stack-sm"></div>
+                <div class="actions">
+                  <button type="button" class="small" id="cs-dutch-add">+ Add outcome</button>
+                </div>
+              </div>
+
+              <div data-calc-panel="partial_lay" hidden>
+                <div class="fields">
+                  <label>Bet type
+                    <select id="cs-pl-kind">
+                      <option value="qualifying">Qualifying</option>
+                      <option value="freebet_snr">Free bet (SNR)</option>
+                      <option value="freebet_sr">Free bet (SR)</option>
+                    </select>
+                  </label>
+                  <label>Back stake (£) <input id="cs-pl-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Back odds <input id="cs-pl-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
+                  <label>Matched lay stake (£) <input id="cs-pl-matched-stake" type="number" min="0" max="100000" step="0.01" value="5"></label>
+                  <label>Matched lay odds <input id="cs-pl-matched-odds" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
+                  <label>New lay odds <input id="cs-pl-new-odds" type="number" min="1.0001" max="10000" step="any" value="3.2"></label>
+                  <label>Commission (%) <input id="cs-pl-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                </div>
+              </div>
+
+              <div data-calc-panel="rule4" hidden>
+                <div class="fields">
+                  <label>Bet type
+                    <select id="cs-r4-kind">
+                      <option value="qualifying">Qualifying</option>
+                      <option value="freebet_snr">Free bet (SNR)</option>
+                      <option value="freebet_sr">Free bet (SR)</option>
+                    </select>
+                  </label>
+                  <label>Back stake (£) <input id="cs-r4-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Original back odds <input id="cs-r4-back" type="number" min="1.0001" max="10000" step="any" value="5.0"></label>
+                  <label>Rule 4 deduction (p in £) <input id="cs-r4-deduction" type="number" min="0" max="90" step="1" value="15"></label>
+                  <label>New lay odds <input id="cs-r4-lay" type="number" min="1.0001" max="10000" step="any" value="4.4"></label>
+                  <label>Commission (%) <input id="cs-r4-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                  <label>Already-laid stake (optional) <input id="cs-r4-existing-lay" type="number" min="0" max="100000" step="0.01" placeholder="Optional"></label>
+                </div>
+                <div class="presets" id="cs-r4-presets" role="group" aria-label="Rule 4 presets">
+                  <span class="presets-label">Deduction</span>
+                  <button type="button" class="chip" data-r4="5">5p</button>
+                  <button type="button" class="chip" data-r4="10">10p</button>
+                  <button type="button" class="chip" data-r4="15">15p</button>
+                  <button type="button" class="chip" data-r4="20">20p</button>
+                  <button type="button" class="chip" data-r4="25">25p</button>
+                  <button type="button" class="chip" data-r4="30">30p</button>
+                  <button type="button" class="chip" data-r4="40">40p</button>
+                </div>
+              </div>
+
+              <div data-calc-panel="odds_boost" hidden>
+                <div class="fields">
+                  <label>Boosted back odds <input id="cs-ob-boost" type="number" min="1.0001" max="10000" step="any" value="4.0"></label>
+                  <label>Normal back odds (optional) <input id="cs-ob-normal" type="number" min="1.0001" max="10000" step="any" value="3.0" placeholder="Optional"></label>
+                  <label>Lay odds <input id="cs-ob-lay" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
+                  <label>Max stake (£) <input id="cs-ob-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label>Commission (%) <input id="cs-ob-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
+                </div>
+              </div>
+
+              <div data-calc-panel="rollover" hidden>
+                <div class="fields">
+                  <label>Deposit (£) <input id="cs-roll-deposit" type="number" min="0" max="100000" step="0.01" value="50"></label>
+                  <label>Bonus (£) <input id="cs-roll-bonus" type="number" min="0.01" max="100000" step="0.01" value="50"></label>
+                  <label>Wagering multiple (x) <input id="cs-roll-mult" type="number" min="0.1" max="200" step="0.5" value="5"></label>
+                  <label>Qualifying loss (%) <input id="cs-roll-ql" type="number" min="0" max="100" step="0.1" value="4"></label>
+                  <label>Average odds <input id="cs-roll-odds" type="number" min="1.01" max="10000" step="0.1" value="3.0"></label>
+                </div>
+                <label class="check"><input id="cs-roll-both" type="checkbox"> Wagering applies to Deposit + Bonus (not bonus only)</label>
+              </div>
+            </div>
+            <p class="notice" id="calc-suite-status" role="status"></p>
+          </section>
+          <section class="panel calculator-panel" aria-labelledby="calc-results-title">
+            <div class="panel-head">
+              <h2 id="calc-results-title">Results</h2>
+            </div>
+            <div id="calc-suite-output" class="calc-card"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="tasks" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>To-dos</h1>
+            <p class="subtitle">Track offers and jump straight into matching odds.</p>
+          </div>
+        </header>
+        <div class="columns">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Open to-dos</h2>
+              <div class="actions">
+                <button type="button" class="small" id="tasks-validate-ev">Validate EV</button>
+                <span class="count-pill" id="task-count" hidden></span>
+              </div>
+            </div>
+            <p class="muted small" id="tasks-ev-rates"></p>
+            <p class="notice" id="task-ev-status" role="status"></p>
+            <ul class="rows" id="task-list"></ul>
+          </section>
+          <section class="panel">
+            <h2>Add a to-do</h2>
+            <form id="task-form" method="post">
+              <label>Title <input id="task-title" maxlength="200" placeholder="e.g. Bet £10 get £30 free bets" required></label>
+              <label>Bookmaker <select id="task-book" required></select></label>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Qualifying bets
+                    <select id="task-qual-count">
+                      <option value="0">0</option>
+                      <option value="1" selected>1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Qualifying stake (£) <input id="task-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                </div>
+                <div class="fields">
+                  <label>Qualifying format
+                    <select id="task-qual-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="presets" id="task-qual-presets" role="group" aria-label="Quick qualifying stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+              </div>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Free bets
+                    <select id="task-free-count">
+                      <option value="0">0</option>
+                      <option value="1" selected>1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Free bet stake (£) <input id="task-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                </div>
+                <div class="fields">
+                  <label>Free bet format
+                    <select id="task-free-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="presets" id="task-free-presets" role="group" aria-label="Quick free bet stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+                <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
+              </div>
+              <div class="fields">
+                <label>League <select id="task-league"></select></label>
+                <label>Deadline (UK date) <input id="task-due" type="date"></label>
+              </div>
+              <details>
+                <summary>Offer requirements</summary>
+                <small id="task-acca-terms" hidden>These limits apply to all singles and each individual acca leg.</small>
+                <div class="fields">
+                  <label>Minimum back odds <input id="min-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum back odds <input id="max-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum liability (£) <input id="max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label>Minimum lay liquidity (£) <input id="min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
+                </div>
+              </details>
+              <label>Offer terms or notes <textarea id="task-note" maxlength="4000" rows="3" placeholder="Qualifying terms, minimum odds, expiry details…"></textarea></label>
+              <button id="task-submit" class="primary full-width">Add to-do</button>
+            </form>
+            <p class="notice" id="task-status" role="status"></p>
+          </section>
+        </div>
+      </section>
+
+      <section id="daily" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Daily offers</h1>
+            <p class="subtitle" id="daily-summary">Daily spinners, free-to-play games, and recurring offers across your active bookmakers.</p>
+          </div>
+          <div class="actions">
+            <span class="count-pill" id="daily-remaining-count" hidden></span>
+            <a class="inline-link" href="#tasks">Open To-dos</a>
+          </div>
+        </header>
+        <div class="actions" id="daily-toolbar">
+          <div class="tabs" id="daily-status-filter" role="group" aria-label="Filter daily offers by status">
+            <button type="button" data-daily-status="pending" aria-pressed="true">To do today</button>
+            <button type="button" data-daily-status="all" aria-pressed="false">All</button>
+            <button type="button" data-daily-status="done" aria-pressed="false">Done today</button>
+          </div>
+          <div class="tabs" id="daily-kind-filter" role="group" aria-label="Filter daily offers by type">
+            <button type="button" data-daily-kind="all" aria-pressed="true">All types</button>
+            <button type="button" data-daily-kind="spinner" aria-pressed="false">Spinners</button>
+            <button type="button" data-daily-kind="free_game" aria-pressed="false">Free games</button>
+            <button type="button" data-daily-kind="daily_offer" aria-pressed="false">Daily offers</button>
+          </div>
+        </div>
+        <p class="notice" id="daily-status" role="status"></p>
+        <div class="daily-grid" id="daily-grid"></div>
+      </section>
+
+      <section id="clubs" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Weekly bet clubs</h1>
+            <p class="subtitle" id="club-week-meta">Track weekly bet clubs. Added to To-dos automatically every Monday at 01:00 UK.</p>
+          </div>
+          <a class="inline-link" href="#tasks">Open To-dos</a>
+        </header>
+        <div class="columns">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>This week's progress</h2>
+              <span class="count-pill" id="club-count" hidden></span>
+            </div>
+            <ul class="rows" id="club-list"></ul>
+            <p class="notice" id="club-list-status" role="status"></p>
+          </section>
+          <section class="panel">
+            <h2>Add a bet club</h2>
+            <form id="club-form" method="post">
+              <label>Title <input id="club-title" maxlength="200" placeholder="e.g. Sky Bet Club" required></label>
+              <label>Bookmaker <select id="club-book" required></select></label>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Qualifying bets
+                    <select id="club-qual-count">
+                      <option value="0">0</option>
+                      <option value="1" selected>1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Qualifying stake (£) <input id="club-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                </div>
+                <div class="presets" id="club-qual-presets" role="group" aria-label="Quick qualifying stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+              </div>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Free bets
+                    <select id="club-free-count">
+                      <option value="0">0</option>
+                      <option value="1" selected>1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Free bet stake (£) <input id="club-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
+                </div>
+                <div class="presets" id="club-free-presets" role="group" aria-label="Quick free bet stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+                <label class="check" id="club-returned-label" hidden><input id="club-returned" type="checkbox"> Free bet stake returned</label>
+              </div>
+              <label>League <select id="club-league"></select></label>
+              <small>Added to To-dos every Monday at 01:00 UK with Sunday's deadline.</small>
+              <details>
+                <summary>Offer requirements</summary>
+                <div class="fields">
+                  <label>Minimum back odds <input id="club-min-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum back odds <input id="club-max-back" type="number" min="1.01" max="10000" step="any"></label>
+                  <label>Maximum liability (£) <input id="club-max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label>Minimum lay liquidity (£) <input id="club-min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
+                </div>
+              </details>
+              <label>Offer terms or notes <textarea id="club-note" maxlength="4000" rows="3" placeholder="Qualifying terms, minimum odds, weekly cut-off…"></textarea></label>
+              <button id="club-submit" class="primary full-width">Add bet club</button>
+            </form>
+            <p class="notice" id="club-status" role="status"></p>
+          </section>
+        </div>
+      </section>
+
+      <section id="gmail" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Email reload offers</h1>
+            <p class="subtitle">Filter inbox emails for singles &amp; accas (no bet builders), extract qualifying conditions + rewards, and add them to To-dos.</p>
+          </div>
+          <a class="inline-link" href="#tasks">Open To-dos</a>
+        </header>
+        <p class="notice" id="gmail-status" role="status"></p>
+        <div class="columns">
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Inbox scanner</h2>
+                <span id="gmail-connection-badge"></span>
+              </div>
+              <p class="muted" id="gmail-account">Configure your email and IMAP App Password in Settings to start scanning.</p>
+              <div class="actions">
+                <button id="gmail-scan" type="button" class="primary">Scan inbox for offers</button>
+                <button id="gmail-open-settings" type="button">Email settings</button>
+              </div>
+              <small id="gmail-last-scan" class="muted"></small>
+            </section>
+
+            <section class="panel">
+              <h2>Reload filters &amp; auto-ingest</h2>
+              <form id="gmail-config-form" method="post">
+                <div class="stack">
+                  <label class="check"><input id="gmail-allow-singles" type="checkbox" checked> Include Singles</label>
+                  <label class="check"><input id="gmail-allow-accas" type="checkbox" checked> Include Accas (2–6 legs)</label>
+                  <label class="check"><input id="gmail-exclude-bet-builders" type="checkbox" checked> Exclude Bet Builders (Bet Builder, Same Game Multi, #YourOdds…)</label>
+                  <label class="check"><input id="gmail-exclude-non-sports" type="checkbox" checked> Exclude Casino, Free Spins &amp; racing-only promos</label>
+                  <label class="check"><input id="gmail-auto-add" type="checkbox"> Automatically add qualifying conditions &amp; rewards to To-dos when scanning</label>
+                  <label class="check"><input id="gmail-delete-after-add" type="checkbox"> Move email to Trash/Bin automatically after adding to To-dos</label>
+                </div>
+                <label>Reload offer keywords (one per line or comma-separated)
+                  <textarea id="gmail-keywords" rows="5" maxlength="2000" required></textarea>
+                </label>
+                <div class="fields">
+                  <label>Lookback window (days) <input id="gmail-lookback-days" type="number" min="1" max="90" step="1" required></label>
+                  <label>Max emails per scan <input id="gmail-max-messages" type="number" min="5" max="100" step="1" required></label>
+                </div>
+                <button class="primary small" type="submit">Save filter rules</button>
+              </form>
+              <p class="notice" id="gmail-config-status" role="status"></p>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Detected reload offers</h2>
+              <span class="count-pill" id="gmail-offer-count" hidden></span>
+            </div>
+            <div class="tabs" id="gmail-format-filter" role="tablist" aria-label="Filter detected offers by format">
+              <button type="button" role="tab" data-offer-filter="all" aria-pressed="true" aria-selected="true">All</button>
+              <button type="button" role="tab" data-offer-filter="single" aria-pressed="false" aria-selected="false">Singles</button>
+              <button type="button" role="tab" data-offer-filter="accumulator" aria-pressed="false" aria-selected="false">Accas</button>
+            </div>
+            <ul class="rows" id="gmail-offer-list"></ul>
+          </section>
+        </div>
+      </section>
+
+      <section id="history" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Bet log</h1>
+            <p class="subtitle">Settle finished bets and track withdrawals back to your bank.</p>
+          </div>
+        </header>
+        <p class="notice" id="history-status" role="status"></p>
+        <dl class="ledger-totals" id="ledger-totals"></dl>
+        <p class="notice" id="ledger-older"></p>
+        <div class="columns">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Open bets</h2>
+              <span class="count-pill" id="open-bet-count" hidden></span>
+            </div>
+            <ul class="rows" id="open-bet-list"></ul>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>To withdraw</h2>
+              <span class="count-pill" id="withdrawal-count" hidden></span>
+            </div>
+            <ul class="rows" id="withdrawal-list"></ul>
+            <details class="mt">
+              <summary>Withdrawal log</summary>
+              <ul class="rows" id="withdrawn-list"></ul>
+            </details>
+          </section>
+        </div>
+        <section class="panel mt">
+          <h2>Recent settlements</h2>
+          <ul id="bet-list" class="rows"></ul>
+        </section>
+      </section>
+
+      <section id="summaries" data-page>
+        <header class="page-title">
+          <div>
+            <h1>Summaries</h1>
+            <p class="subtitle">Monthly performance, funded bookie balances, pending venues, and manual entries.</p>
+          </div>
+          <a class="inline-link" href="#history">Open Bet log</a>
+        </header>
+        <div class="tabs" id="summary-tabs" role="tablist" aria-label="Summary sub-pages">
+          <button type="button" role="tab" data-summary-tab="overview" aria-pressed="true" aria-selected="true">Overview</button>
+          <button type="button" role="tab" data-summary-tab="balances" aria-pressed="false" aria-selected="false">Bookie balances <span class="count-pill" id="summary-funded-count" hidden></span></button>
+        </div>
+        <p class="notice" id="summary-status" role="status"></p>
+        <div id="summary-panel-overview" data-summary-panel="overview">
+        <dl class="ledger-totals summary-totals" id="summary-totals"></dl>
+        <section class="panel mt">
+          <div class="panel-head">
+            <h2>Betting activity &amp; cadence</h2>
+            <a class="inline-link" href="#history">Open Bet log</a>
+          </div>
+          <dl class="ledger-totals summary-totals" id="summary-activity"></dl>
+        </section>
+        <section class="panel mt">
+          <div class="panel-head">
+            <h2>Profit per offer</h2>
+            <a class="inline-link" href="#tasks">Open To-dos</a>
+          </div>
+          <p class="muted small">Linked qualifying and free bets grouped by offer (auto-linked from batch to-dos, email offers, bet clubs, and the Agent API).</p>
+          <p class="muted small" id="summary-ev-rates"></p>
+          <dl class="ledger-totals summary-totals" id="summary-offer-totals"></dl>
+          <ul class="rows" id="summary-offers"></ul>
+        </section>
+        <div class="columns mt">
+          <section class="panel">
+            <h2>Monthly profit and loss</h2>
+            <ul class="summary-months" id="summary-months"></ul>
+            <p class="notice" id="summary-older"></p>
+          </section>
+          <section class="panel">
+            <h2>Withdrawals by venue</h2>
+            <ul class="rows" id="summary-venues"></ul>
+            <a class="inline-link mt" href="#history">Open Bet log</a>
+          </section>
+        </div>
+        <section class="panel mt">
+          <h2>Manually logged items</h2>
+          <p class="muted">Manual P&amp;L entries and bets logged without a saved fixture.</p>
+          <dl class="ledger-totals summary-totals" id="summary-manual-totals"></dl>
+          <details>
+            <summary>Recent manually logged items</summary>
+            <ul class="rows" id="summary-manual-items"></ul>
+          </details>
+        </section>
+        </div>
+        <div id="summary-panel-balances" data-summary-panel="balances" hidden>
+          <dl class="ledger-totals summary-totals" id="summary-funded-totals"></dl>
+          <section class="panel mt">
+            <div class="panel-head">
+              <h2>Bookies &amp; exchanges with funds</h2>
+              <a class="inline-link" href="#bookies">Manage balances</a>
+            </div>
+            <p class="muted small">Shows only bookmakers and exchanges where you currently hold cash or free bets (above £0.00).</p>
+            <ul class="rows" id="summary-funded-bookies"></ul>
+          </section>
+        </div>
+      </section>
+
+      <section id="settings" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Settings</h1>
+            <p class="subtitle">Matching rules, API keys &amp; quotas, sports, bet log, and appearance.</p>
+          </div>
+        </header>
+        <div class="tabs" id="settings-tabs" role="tablist" aria-label="Settings categories">
+          <button type="button" role="tab" data-settings-tab="matching" aria-pressed="true" aria-selected="true">Matching</button>
+          <button type="button" role="tab" data-settings-tab="apis" aria-pressed="false" aria-selected="false">APIs &amp; Quota</button>
+          <button type="button" role="tab" data-settings-tab="email" aria-pressed="false" aria-selected="false">Email (IMAP)</button>
+          <button type="button" role="tab" data-settings-tab="sports" aria-pressed="false" aria-selected="false">Sports</button>
+          <button type="button" role="tab" data-settings-tab="ledger" aria-pressed="false" aria-selected="false">Bet Log &amp; Data</button>
+          <button type="button" role="tab" data-settings-tab="appearance" aria-pressed="false" aria-selected="false">Appearance</button>
+        </div>
+
+        <div data-settings-panel="matching">
+          <section class="panel settings-narrow">
+            <h2>Odds &amp; matching</h2>
+            <form id="settings-form" method="post">
+              <div class="fields">
+                <label>Odds provider
+                  <select id="provider">
+                    <option value="the_odds_api">The Odds API</option>
+                    <option value="oddspapi">OddsPapi (Premier League)</option>
+                    <option value="propline">PropLine</option>
+                    <option value="manual">Manual entry</option>
+                  </select>
+                </label>
+                <label>Currency
+                  <select id="currency">
+                    <option value="GBP">GBP (£)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="AUD">AUD (A$)</option>
+                    <option value="CAD">CAD (C$)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="fields">
+                <label>Lay exchange
+                  <select id="exchange">
+                    <option value="smarkets">Smarkets</option>
+                    <option value="betfair_ex_uk">Betfair Exchange</option>
+                    <option value="matchbook">Matchbook</option>
+                  </select>
+                </label>
+                <label>Commission (%) <input id="commission" type="number" min="0" max="99.99" step="any" required></label>
+              </div>
+              <div class="fields">
+                <label>Default calculator &amp; matcher stake
+                  <input id="calculator-default-stake" type="number" min="0.01" max="10000" step="0.01" value="10" required>
+                </label>
+                <label>Default deposit amount
+                  <input id="default-deposit-amount" type="number" min="1" max="10000" step="1" value="25" required>
+                </label>
+              </div>
+              <div class="fields">
+                <label>Match window (days ahead)
+                  <input id="match-days" type="number" min="1" max="14" step="1" required>
+                </label>
+                <label>Max matches shown
+                  <input id="max-matches" type="number" min="5" max="100" step="1" required>
+                </label>
+              </div>
+              <small>Match window controls how many days ahead "All sport" searches and API pulls look (default 7 days).</small>
+              <div class="fields">
+                <label>Qualifying min odds
+                  <input id="qualifying-min-odds" type="number" min="1.01" max="10000" step="0.01" placeholder="Any (e.g. 1.50)">
+                </label>
+                <label>Qualifying max odds
+                  <input id="qualifying-max-odds" type="number" min="1.01" max="10000" step="0.01" placeholder="Any (e.g. 5.00)">
+                </label>
+              </div>
+              <div class="fields">
+                <label>Free bet min odds
+                  <input id="freebet-min-odds" type="number" min="1.01" max="10000" step="0.01" placeholder="Any (e.g. 4.00)">
+                </label>
+                <label>Free bet max odds
+                  <input id="freebet-max-odds" type="number" min="1.01" max="10000" step="0.01" placeholder="Any (e.g. 10.00)">
+                </label>
+              </div>
+              <small>Leave blank for no limit. Applied in Odds Search by bet type unless a to-do specifies its own odds range.</small>
+              <div class="fields">
+                <label>EV fallback qualifying loss (%)
+                  <input id="ev-qualifying-loss-pct" type="number" min="0" max="50" step="0.1" value="5" required>
+                </label>
+                <label>EV fallback free-bet SNR (%)
+                  <input id="ev-freebet-snr-pct" type="number" min="10" max="100" step="0.5" value="75" required>
+                </label>
+              </div>
+              <div class="fields">
+                <label>Minimum True EV threshold
+                  <input id="ev-min-threshold" type="number" min="-100" max="1000" step="0.1" value="0" required>
+                </label>
+                <label class="check">
+                  <input id="ev-auto-prune" type="checkbox" checked>
+                  Auto-skip negative-EV offers on ingest
+                </label>
+              </div>
+              <small>Fallback EV rates apply until you have 3+ logged bets in that bet type; offers below your True EV threshold are skipped when auto-skip is enabled.</small>
+              <label class="check"><input id="linked-blocks" type="checkbox"> Apply bookmaker blocks to linked firms</label>
+              <label class="check"><input id="daily-offers-enabled" type="checkbox" checked> Show Daily Offers tab when daily spinners/offers are configured</label>
+              <label class="check"><input id="confirm-refresh-popup" type="checkbox"> Show confirmation popup with cost estimate before refreshing provider odds</label>
+              <label class="check"><input id="auto-refresh-enabled" type="checkbox"> Auto-refresh Odds Search cache every 1 minute while actively viewing (pauses when hidden or idle to save API quota)</label>
+              <div class="actions">
+                <button class="primary">Save settings</button>
+              </div>
+            </form>
+            <p class="notice" id="settings-status" role="status"></p>
+          </section>
+        </div>
+
+        <div data-settings-panel="apis" hidden>
+          <div class="columns columns-flip">
+            <div class="stack">
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>Provider keys</h2>
+                  <span id="key-badge"></span>
+                </div>
+                <form id="key-form" method="post">
+                  <label>Provider <select id="key-provider"><option value="the_odds_api">The Odds API</option><option value="oddspapi">OddsPapi</option><option value="propline">PropLine</option></select></label>
+                  <label>API key <input id="api-key" type="password" maxlength="4096" autocomplete="off" required></label>
+                  <small>New to PropLine? <a href="https://prop-line.com/?ref=2hejaxow" target="_blank" rel="noopener noreferrer">Sign up free with email only (1,000 req/day)</a>.</small>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save key</button>
+                    <button type="button" id="remove-key" class="danger-ghost">Remove key</button>
+                  </div>
+                </form>
+                <p class="notice" id="key-status" role="status"></p>
+              </section>
+              <section class="panel">
+                <h2>API usage caps</h2>
+                <form id="api-limits-form" method="post">
+                  <div class="fields">
+                    <label>The Odds API monthly cap <input id="limit-odds-api" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>OddsPapi monthly cap <input id="limit-oddspapi" type="number" min="0" max="1000000" step="1" required></label>
+                    <label>PropLine daily cap <input id="limit-propline" type="number" min="0" max="1000000" step="1" required></label>
+                  </div>
+                  <small>Hard safety limits enforced before any paid refresh (monthly for The Odds API &amp; OddsPapi; daily UTC for PropLine).</small>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save caps</button>
+                  </div>
+                </form>
+                <p class="notice" id="api-limits-status" role="status"></p>
+              </section>
+            </div>
+            <div class="stack">
+              <section class="panel">
+                <h2>API usage &amp; refresh dates</h2>
+                <p class="muted small">Monthly limits reset on the 1st of each month (UTC); PropLine daily limits reset at 00:00 UTC. Balances update automatically on each confirmed fetch.</p>
+                <ul class="rows stack-sm" id="settings-api-usage"></ul>
+              </section>
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>Agent &amp; External REST API</h2>
+                  <span id="external-api-badge"></span>
+                </div>
+                <p class="muted small">Allow agents, scripts, or webhooks to manage To-dos (<code>/api/v1/todos</code>), daily offers (<code>/api/v1/daily-offers</code>), log bets (<code>/api/v1/bets</code>), and update bookie balances (<code>/api/v1/balances</code>).</p>
+                <form id="external-api-form" method="post">
+                  <label class="check">
+                    <input id="external-api-enabled" type="checkbox">
+                    Enable Agent &amp; External REST API
+                  </label>
+                  <small>Disabled by default. Requests require a Bearer token whose SHA-256 hash is stored privately in <code>secrets.sqlite</code>.</small>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save API settings</button>
+                    <button type="button" id="generate-external-token">Generate token</button>
+                    <button type="button" id="revoke-external-token" class="danger-ghost" hidden>Revoke token</button>
+                  </div>
+                </form>
+                <div id="external-token-box" class="box mt" hidden>
+                  <div class="panel-head">
+                    <strong>New Bearer token (shown once)</strong>
+                    <button type="button" id="copy-external-token" class="small">Copy token</button>
+                  </div>
+                  <code id="external-token-value" class="token-code"></code>
+                  <small>Store this safely now — it will not be shown again. See <code>docs/rest-api.md</code> for full endpoint documentation and examples.</small>
+                </div>
+                <p class="notice" id="external-api-status" role="status"></p>
+              </section>
+            </div>
+          </div>
+        </div>
+
+        <div data-settings-panel="email" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Email inbox (IMAP)</h2>
+              <span id="imap-badge"></span>
+            </div>
+            <label class="check">
+              <input id="imap-enabled" type="checkbox">
+              Enable Email offer scanner (optional — shows the Email page in the top navigation)
+            </label>
+            <small>Off by default. Leave unchecked to hide the Email page; everything else in DockOdds works without it.</small>
+            <div id="imap-config-body" hidden>
+              <p class="muted small">
+                For Gmail, create a 16-character App Password at
+                <a class="inline-link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
+                (requires 2-Step Verification). Scans stay read-only (never marking emails as read); deleting an item moves it to your mailbox Trash/Bin over TLS.
+              </p>
+              <form id="imap-form" method="post">
+                <label>Email address
+                  <input id="imap-email" type="email" maxlength="254" autocomplete="username" placeholder="you@gmail.com" required>
+                </label>
+                <label>IMAP App Password
+                  <input id="imap-password" type="password" maxlength="256" autocomplete="new-password" placeholder="16-character App Password (leave blank to keep existing)">
+                </label>
+                <div class="fields">
+                  <label>IMAP server
+                    <input id="imap-host" maxlength="253" autocapitalize="off" spellcheck="false" value="imap.gmail.com" required>
+                  </label>
+                  <label>Port (TLS)
+                    <input id="imap-port" type="number" min="1" max="65535" step="1" value="993" required>
+                  </label>
+                </div>
+                <label>Mailbox folder
+                  <input id="imap-mailbox" maxlength="64" autocapitalize="off" spellcheck="false" value="INBOX" required>
+                </label>
+                <small>Stored privately in your local <code>secrets.sqlite</code> vault — never committed or logged.</small>
+                <div class="actions">
+                  <button type="submit" class="primary">Save email settings</button>
+                  <button type="button" id="imap-test">Test connection</button>
+                  <button type="button" id="imap-remove" class="danger-ghost" hidden>Remove credentials</button>
+                </div>
+              </form>
+              <form id="imap-rules-form" method="post" class="subpanel">
+                <h3>Scanner filters &amp; automation</h3>
+                <div class="fields">
+                  <label>Lookback window (days)
+                    <input id="imap-lookback-days" type="number" min="1" max="90" step="1" value="7" required>
+                  </label>
+                  <label>Max emails per scan
+                    <input id="imap-max-messages" type="number" min="5" max="100" step="1" value="50" required>
+                  </label>
+                </div>
+                <label>Offer keywords (comma-separated)
+                  <input id="imap-keywords" maxlength="1000" placeholder="free bet, reload, bet &amp; get, acca, money back">
+                </label>
+                <label class="check">
+                  <input id="imap-allow-singles" type="checkbox" checked>
+                  Include single-bet reload offers
+                </label>
+                <label class="check">
+                  <input id="imap-allow-accas" type="checkbox" checked>
+                  Include accumulator (acca) reload offers
+                </label>
+                <label class="check">
+                  <input id="imap-exclude-bet-builders" type="checkbox" checked>
+                  Exclude Bet Builders
+                </label>
+                <label class="check">
+                  <input id="imap-exclude-non-sports" type="checkbox" checked>
+                  Exclude casino / slots / non-sports promos
+                </label>
+                <label class="check">
+                  <input id="imap-auto-add" type="checkbox">
+                  Automatically add matched offers to To-dos
+                </label>
+                <label class="check">
+                  <input id="imap-delete-after-add" type="checkbox">
+                  Move processed offer emails to Trash/Bin after adding
+                </label>
+                <div class="actions">
+                  <button type="submit">Save scanner rules</button>
+                </div>
+              </form>
+            </div>
+            <p class="notice" id="imap-status" role="status"></p>
+          </section>
+        </div>
+
+        <div data-settings-panel="sports" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Sports &amp; leagues</h2>
+              <button type="button" id="reset-sports" class="small">Reset defaults</button>
+            </div>
+            <p class="muted small">Choose which sports appear in Odds Search and manage their provider league keys.</p>
+            <ul class="rows sports-list" id="sports-list"></ul>
+            <form id="sport-add-form" method="post" class="subpanel">
+              <h3>Add sport or league</h3>
+              <label>Sport name
+                <input id="sport-name" list="sport-names" maxlength="80" placeholder="e.g. Football or Darts" required>
+                <datalist id="sport-names"></datalist>
+              </label>
+              <div class="fields">
+                <label>League label <input id="sport-league-name" maxlength="100" placeholder="e.g. Serie A" required></label>
+                <label>Provider key <input id="sport-league-key" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="e.g. soccer_italy_serie_a" required></label>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary small">Add to sports list</button>
+              </div>
+            </form>
+            <p class="notice" id="sports-status" role="status"></p>
+          </section>
+        </div>
+
+        <div data-settings-panel="ledger" hidden>
+          <div class="stack settings-narrow">
+            <section class="panel">
+              <h2>Bet history &amp; auto-log</h2>
+              <form id="maintenance-form" method="post">
+                <label>Keep bet history (days)
+                  <input id="bet-retention" type="number" min="1" max="3650" step="1" required>
+                </label>
+                <small>Settled bets older than this are rolled into carried-forward totals automatically.</small>
+                <label class="check">
+                  <input id="auto-log-profit" type="checkbox">
+                  Auto-log profit using strategy
+                </label>
+                <label>Auto-log profit strategy
+                  <select id="profit-strategy">
+                    <option value="lesser">Lesser (lower of Back / Lay wins)</option>
+                    <option value="greater">Greater (higher of Back / Lay wins)</option>
+                    <option value="fifty_fifty">50-50 (midpoint of Back &amp; Lay wins)</option>
+                  </select>
+                </label>
+                <small>When ticked, logging a bet settles its profit automatically using this strategy instead of leaving it open.</small>
+                <div class="actions">
+                  <button type="submit" class="primary">Save preferences</button>
+                </div>
+              </form>
+              <p class="notice" id="maintenance-status" role="status"></p>
+            </section>
+            <section class="panel">
+              <h2>Export &amp; import data</h2>
+              <p class="muted small">Back up your full DockOdds workspace as JSON, export your bet log as CSV, or import a DockOdds backup or converted bet log.</p>
+              <div class="actions">
+                <button type="button" id="export-json" class="primary">Export full workspace (.json)</button>
+                <button type="button" id="export-csv">Export bet log (.csv)</button>
+              </div>
+              <small>Exports never include passwords, API keys, IMAP credentials, or External API tokens.</small>
+              <p class="notice" id="export-status" role="status"></p>
+              <form id="import-form" method="post" class="subpanel">
+                <h3>Import from file</h3>
+                <label>Backup or bet log file (.json or .csv)
+                  <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv" required>
+                </label>
+                <label id="import-mode-label">JSON import mode
+                  <select id="import-mode">
+                    <option value="merge" selected>Merge with existing data (recommended)</option>
+                    <option value="replace">Replace workspace data (full restore)</option>
+                  </select>
+                </label>
+                <small>CSV imports always merge safely and deduplicate identical rows. See <code>docs/data-import-export.md</code> for converting OddsMonkey, Outplayed, Profit Squad, or spreadsheet exports into DockOdds format.</small>
+                <div class="actions">
+                  <button type="submit" id="import-submit" class="primary">Import file</button>
+                </div>
+              </form>
+              <p class="notice" id="import-status" role="status"></p>
+            </section>
+          </div>
+        </div>
+
+        <div data-settings-panel="appearance" hidden>
+          <section class="panel settings-narrow">
+            <div class="panel-head">
+              <h2>Appearance &amp; colour gradients</h2>
+              <button type="button" id="reset-theme" class="small">Reset defaults</button>
+            </div>
+            <div class="presets" id="theme-presets" role="group" aria-label="Theme presets">
+              <span class="presets-label">Presets</span>
+              <button type="button" class="chip" data-preset="forest">Forest</button>
+              <button type="button" class="chip" data-preset="ocean">Ocean</button>
+              <button type="button" class="chip" data-preset="slate">Slate</button>
+              <button type="button" class="chip" data-preset="plum">Plum</button>
+              <button type="button" class="chip" data-preset="sunset">Sunset</button>
+            </div>
+            <form id="theme-form" method="post">
+              <div class="color-grid">
+                <label class="color-field">Banner start <input id="theme-banner-start" type="color"></label>
+                <label class="color-field">Banner end <input id="theme-banner-end" type="color"></label>
+                <label class="color-field">Accent <input id="theme-accent" type="color"></label>
+                <label class="color-field">Background <input id="theme-background" type="color"></label>
+              </div>
+              <div class="fields">
+                <label>Banner gradient angle (°) <input id="theme-banner-angle" type="number" min="0" max="360" step="1" required></label>
+                <label>Usage warning threshold (%) <input id="theme-usage-warn-pct" type="number" min="1" max="99" step="1" required></label>
+              </div>
+              <div class="color-grid color-grid-3">
+                <label class="color-field">Usage normal <input id="theme-usage-high" type="color"></label>
+                <label class="color-field">Usage warning <input id="theme-usage-mid" type="color"></label>
+                <label class="color-field">Usage limit <input id="theme-usage-low" type="color"></label>
+              </div>
+              <label class="check"><input id="theme-usage-smooth" type="checkbox"> Smooth colour gradient on usage rings</label>
+              <div class="actions">
+                <button type="submit" class="primary">Save colours</button>
+              </div>
+            </form>
+            <p class="notice" id="theme-status" role="status"></p>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="sg-footer" id="safer-gambling-footer" aria-label="Safer gambling and legal notice">
+    <div>
+      <div class="actions">
+        <span class="sg-badge-18" aria-label="18 plus only">18+</span>
+        <strong>Take time to think — please gamble responsibly. Underage gambling is an offence.</strong>
+        <span class="actions">
+          <a href="https://www.gambleaware.org" target="_blank" rel="noopener noreferrer">GambleAware.org</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.taketimetothink.co.uk" target="_blank" rel="noopener noreferrer">Take Time To Think</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.gamcare.org.uk" target="_blank" rel="noopener noreferrer">GamCare</a>
+          <span aria-hidden="true">·</span>
+          <a href="tel:08088020133">National Gambling Helpline: 0808 8020 133 (Free, 24/7)</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://www.gamstop.co.uk" target="_blank" rel="noopener noreferrer">GAMSTOP (UK Self-Exclusion)</a>
+        </span>
+      </div>
+      <p>
+        Strictly 18+ (Great Britain / UK). Only bet what you can afford to lose. DockOdds is personal odds-comparison, lay-calculation, and record-keeping software.
+        It is not a bookmaker or UKGC-licensed gambling operator, does not accept or place bets, and does not provide gambling advice or guarantee profit.
+        Always verify live odds, exchange liquidity, and bookmaker terms yourself. DockOdds is independent software and is not affiliated with or endorsed by any bookmaker, exchange, or odds provider; all third-party names and trademarks belong to their respective owners.
+      </p>
+    </div>
+  </footer>
+
+  <dialog id="settlement-dialog" aria-labelledby="settlement-title">
+    <h2 id="settlement-title">Settle bet</h2>
+    <p id="settlement-event"></p>
+    <p class="box" id="settlement-summary" hidden></p>
+    <div class="quick-settle" id="settlement-quick" hidden>
+      <span class="presets-label">Quick fill</span>
+      <div class="actions">
+        <button type="button" class="small" id="settle-back-won">Back won</button>
+        <button type="button" class="small" id="settle-lay-won">Lay won</button>
+      </div>
+    </div>
+    <form id="settlement-form" method="post">
+      <label>Actual net profit or loss (£)
+        <input id="settlement-net" type="number" min="-10000000" max="10000000" step="0.01" required>
+      </label>
+      <small>Enter the combined result across both bets. Use a minus sign for a loss.</small>
+      <label id="settlement-book-label"><span id="settlement-book-caption"></span>
+        <input id="settlement-book" type="number" min="0" max="10000000" step="0.01">
+      </label>
+      <label id="settlement-exchange-label"><span id="settlement-exchange-caption"></span>
+        <input id="settlement-exchange" type="number" min="0" max="10000000" step="0.01">
+      </label>
+      <small>Leave the withdrawal amounts blank if there’s nothing to collect.</small>
+      <div class="actions">
+        <button id="cancel-settlement" type="button">Cancel</button>
+        <button class="primary" type="submit">Save settlement</button>
+      </div>
+    </form>
+    <p class="notice" id="settlement-status" role="status"></p>
+  </dialog>
+
+  <dialog id="bookie-status-dialog" class="dialog-sm" aria-labelledby="bookie-dialog-name">
+    <div class="panel-head">
+      <div class="actions">
+        <h2 id="bookie-dialog-name"></h2>
+        <span id="bookie-dialog-badge"></span>
+      </div>
+      <button type="button" class="small" id="bookie-dialog-x" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small" id="bookie-dialog-summary"></p>
+    <div class="stack-sm" id="bookie-dialog-choices" role="group" aria-label="Choose bookmaker status">
+      <button type="button" class="bookie-status-option tone-good" data-label="good" aria-pressed="false">
+        <strong>Good</strong>
+        <span>Active bookmaker — available in To-dos &amp; Odds Search</span>
+      </button>
+      <button type="button" class="bookie-status-option tone-warn" data-label="prospective" aria-pressed="false">
+        <strong>Prospective</strong>
+        <span>Not signed up yet, paused, or saved for welcome offer</span>
+      </button>
+      <button type="button" class="bookie-status-option tone-bad" data-label="gubbed" aria-pressed="false">
+        <strong>Gubbed</strong>
+        <span>Restricted / excluded from active matching</span>
+      </button>
+    </div>
+    <p class="notice" id="bookie-dialog-status" role="status"></p>
+    <div class="actions">
+      <button type="button" class="primary small" id="bookie-dialog-welcome" hidden>Add welcome offer</button>
+      <button type="button" class="primary small" id="bookie-dialog-matcher" hidden>Open matcher</button>
+      <button type="button" class="small" id="bookie-dialog-close">View details</button>
+    </div>
+  </dialog>
+
+  <dialog id="daily-bet-dialog" class="dialog-sm" aria-labelledby="daily-bet-heading">
+    <div class="panel-head">
+      <h2 id="daily-bet-heading">Add daily offer bets</h2>
+      <button type="button" class="small" id="daily-bet-x" aria-label="Close">✕</button>
+    </div>
+    <form id="daily-bet-form" method="post">
+      <label>Title <input id="daily-bet-title" maxlength="200" placeholder="e.g. Coral — Rewards Grabber" required></label>
+      <div class="fields">
+        <label>Free bets
+          <select id="daily-bet-free-count">
+            <option value="0">0</option>
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label>Free bet stake (£) <input id="daily-bet-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
+      </div>
+      <div class="presets" id="daily-bet-free-presets" role="group" aria-label="Quick free bet stakes">
+        <span class="presets-label">Quick free bet</span>
+        <button type="button" class="chip" data-stake="1">£1</button>
+        <button type="button" class="chip" data-stake="2">£2</button>
+        <button type="button" class="chip" data-stake="5">£5</button>
+        <button type="button" class="chip" data-stake="10">£10</button>
+      </div>
+      <label class="check" id="daily-bet-returned-label"><input id="daily-bet-returned" type="checkbox"> Free bet stake returned</label>
+      <div class="fields">
+        <label>Qualifying bets
+          <select id="daily-bet-qual-count">
+            <option value="0" selected>0</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label>Qualifying stake (£) <input id="daily-bet-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="Optional"></label>
+      </div>
+      <div class="fields">
+        <label>Min back odds <input id="daily-bet-min-odds" type="number" min="1.01" max="10000" step="any" placeholder="Optional"></label>
+        <label>Note <input id="daily-bet-note" maxlength="500" placeholder="Optional note"></label>
+      </div>
+      <label class="check"><input id="daily-bet-mark-done" type="checkbox" checked> Mark today's daily offer as done</label>
+      <div class="actions">
+        <button type="button" class="small" id="daily-bet-open-full">Open in Add a to-do</button>
+        <button type="button" id="daily-bet-cancel">Cancel</button>
+        <button type="submit" class="primary">Add to To-dos</button>
+      </div>
+    </form>
+    <p class="notice" id="daily-bet-status" role="status"></p>
+  </dialog>
+
+  <dialog id="refresh-dialog" aria-labelledby="refresh-title">
+    <h2 id="refresh-title">Refresh provider odds?</h2>
+    <p id="refresh-estimate"></p>
+    <div class="actions">
+      <form method="dialog"><button>Cancel</button></form>
+      <button type="button" class="primary" id="confirm-refresh">Confirm refresh</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::{Mode, pence},
+    calculator::{Mode, pence, valid_boost_pct},
     server::{Error, Result, Shared},
     settings::valid_stake,
     store::{self, Row},
@@ -133,6 +133,13 @@ impl Details {
         if self.task.format != format || self.task.mode == Mode::Manual {
             return Err(Error::bad("This to-do requires a different bet format."));
         }
+        if self.task.mode == Mode::Boost
+            && !self.task.plan.boost_pct.is_some_and(valid_boost_pct)
+        {
+            return Err(Error::bad(
+                "Enter a profit boost percentage above 0% and up to 1,000%.",
+            ));
+        }
         if let Some(rules) = self.task.acca {
             if format != Format::Accumulator {
                 return Err(Error::bad("Choose Acca to set accumulator requirements."));
@@ -203,7 +210,8 @@ pub async fn list(State(app): State<Shared>) -> Result<Json<Vec<Row<Details>>>> 
             let mode_rank = match row.value.task.mode {
                 Mode::Qualifying => 0u8,
                 Mode::Freebet => 1u8,
-                Mode::Manual => 2u8,
+                Mode::Boost => 2u8,
+                Mode::Manual => 3u8,
             };
             (
                 row.value.deadline().unwrap_or(NaiveDate::MAX),
@@ -318,6 +326,11 @@ pub struct BatchInput {
     free_stake: Option<f64>,
     free_acca: Option<AccaRules>,
     #[serde(default)]
+    boost_count: u8,
+    boost_stake: Option<f64>,
+    boost_pct: Option<f64>,
+    boost_acca: Option<AccaRules>,
+    #[serde(default)]
     note: String,
     #[serde(default)]
     plan: Plan,
@@ -334,6 +347,7 @@ pub(crate) fn batch_title(base: &str, mode: Mode, index: u8, mode_count: u8, tot
     let kind = match mode {
         Mode::Qualifying => "Qualifying",
         Mode::Freebet => "Free bet",
+        Mode::Boost => "Boosted bet",
         Mode::Manual => "Bet",
     };
     let suffix = if mode_count == 1 {
@@ -361,10 +375,12 @@ pub async fn add_batch(
             "Enter a title and keep the notes within 4,000 bytes.",
         ));
     }
-    let total = u16::from(input.qualifying_count) + u16::from(input.free_count);
+    let total = u16::from(input.qualifying_count)
+        + u16::from(input.free_count)
+        + u16::from(input.boost_count);
     if total == 0 {
         return Err(Error::bad(
-            "Choose at least 1 qualifying bet or free bet.",
+            "Choose at least 1 qualifying, free, or boosted bet.",
         ));
     }
     if total > 20 {
@@ -376,6 +392,15 @@ pub async fn add_batch(
     if input.free_count > 0 && input.free_stake.is_some_and(|stake| !valid_stake(stake)) {
         return Err(Error::bad("Enter a positive free bet stake up to £10,000."));
     }
+    if input.boost_count > 0 && input.boost_stake.is_some_and(|stake| !valid_stake(stake)) {
+        return Err(Error::bad("Enter a positive boosted bet stake up to £10,000."));
+    }
+    let resolved_boost_pct = input.boost_pct.or(input.plan.boost_pct);
+    if input.boost_count > 0 && !resolved_boost_pct.is_some_and(valid_boost_pct) {
+        return Err(Error::bad(
+            "Enter a profit boost percentage above 0% and up to 1,000%.",
+        ));
+    }
 
     let offer_group = match normalise_offer_group(input.offer_group.as_deref())? {
         Some(custom) => Some(custom),
@@ -384,13 +409,18 @@ pub async fn add_batch(
     };
     let offer_label = offer_group.as_ref().map(|_| title.to_owned());
 
-    let mixed_formats = input.qualifying_count > 0
-        && input.free_count > 0
-        && input.qualifying_acca.is_some() != input.free_acca.is_some();
+    let has_single = (input.qualifying_count > 0 && input.qualifying_acca.is_none())
+        || (input.free_count > 0 && input.free_acca.is_none())
+        || (input.boost_count > 0 && input.boost_acca.is_none());
+    let has_acca = (input.qualifying_count > 0 && input.qualifying_acca.is_some())
+        || (input.free_count > 0 && input.free_acca.is_some())
+        || (input.boost_count > 0 && input.boost_acca.is_some());
+    let mixed_formats = has_single && has_acca;
     let mut planned = Vec::with_capacity(usize::from(total));
     for i in 1..=input.qualifying_count {
         let mut plan = input.plan.clone();
         plan.free_stake_returned = false;
+        plan.boost_pct = None;
         planned.push(Task {
             book: input.book.clone(),
             title: batch_title(title, Mode::Qualifying, i, input.qualifying_count, total),
@@ -407,15 +437,36 @@ pub async fn add_batch(
         });
     }
     for i in 1..=input.free_count {
+        let mut plan = input.plan.clone();
+        plan.boost_pct = None;
         planned.push(Task {
             book: input.book.clone(),
             title: batch_title(title, Mode::Freebet, i, input.free_count, total),
             mode: Mode::Freebet,
             stake: input.free_stake,
-            plan: input.plan.clone(),
+            plan,
             note: input.note.clone(),
             format: Format::for_rules(input.free_acca),
             acca: input.free_acca,
+            mixed_formats,
+            club_id: None,
+            offer_group: offer_group.clone(),
+            offer_label: offer_label.clone(),
+        });
+    }
+    for i in 1..=input.boost_count {
+        let mut plan = input.plan.clone();
+        plan.free_stake_returned = false;
+        plan.boost_pct = resolved_boost_pct;
+        planned.push(Task {
+            book: input.book.clone(),
+            title: batch_title(title, Mode::Boost, i, input.boost_count, total),
+            mode: Mode::Boost,
+            stake: input.boost_stake,
+            plan,
+            note: input.note.clone(),
+            format: Format::for_rules(input.boost_acca),
+            acca: input.boost_acca,
             mixed_formats,
             club_id: None,
             offer_group: offer_group.clone(),

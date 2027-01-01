@@ -9,8 +9,12 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use crate::calculators::{
-    AccaCalcInput, AccaLegInput, AccaLegPlan, MoneyBackScope, calculate_acca, score_acca_money_back,
+use crate::{
+    calculator::{Mode, Prices, boosted_odds, calculate, pence},
+    calculators::{
+        AccaCalcInput, AccaLegInput, AccaLegPlan, MoneyBackScope, calculate_acca,
+        score_acca_money_back,
+    },
 };
 
 use super::{AccaRules, Leg, gap};
@@ -33,6 +37,16 @@ pub(super) struct AccaMoneyBack {
 }
 
 #[derive(Serialize)]
+pub(super) struct AccaBoost {
+    pub boost_pct: f64,
+    pub boosted_back: f64,
+    pub sequential_profit_pence: i64,
+    pub combined_profit_pence: i64,
+    pub sequential_ok: bool,
+    pub legs_plan: Vec<AccaLegPlan>,
+}
+
+#[derive(Serialize)]
 pub(super) struct Acca {
     legs: Vec<Leg>,
     back: f64,
@@ -41,8 +55,17 @@ pub(super) struct Acca {
     mapped_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     money_back: Option<AccaMoneyBack>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boost: Option<AccaBoost>,
     #[serde(skip)]
     unchecked: usize,
+}
+
+impl Acca {
+    /// Returns the unboosted combined decimal back odds of this accumulator.
+    pub(super) fn back(&self) -> f64 {
+        self.back
+    }
 }
 
 struct Finder<'a> {
@@ -168,6 +191,7 @@ impl Finder<'_> {
                 lay_product,
                 gap: difference,
                 money_back: None,
+                boost: None,
                 unchecked,
             },
         );
@@ -346,6 +370,200 @@ impl MoneyBackFinder<'_> {
                     sequential_ok,
                     legs_plan: calc.legs,
                 }),
+                boost: None,
+                unchecked,
+            },
+        );
+    }
+}
+
+struct BoostedFinder<'a> {
+    input: &'a AccaRules,
+    limit: usize,
+    visits_left: usize,
+    stake: f64,
+    commission: f64,
+    rate: f64,
+    boost_pct: f64,
+    best: Vec<Acca>,
+}
+
+/// Rounds a non-negative pound stake to nearest whole penny.
+fn round2_money(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0.0;
+    }
+    (value * 100.0 + 0.5).floor() / 100.0
+}
+
+/// Rank distinct-fixture accumulators to maximise guaranteed profit under a percentage profit boost.
+///
+/// Sorts candidate legs by highest per-leg exchange efficiency `(back * (1 - rate)) / (lay - rate)`
+/// and higher decimal back odds first, then evaluates exact backwards-induction sequential profit
+/// `stake * boosted_back * prod((1 - rate) / (lay_k - rate)) - stake` for every valid combination.
+pub(super) fn best_boosted(
+    mut quotes: Vec<Leg>,
+    input: &AccaRules,
+    limit: usize,
+    stake: f64,
+    commission: f64,
+    boost_pct: f64,
+) -> (Vec<Acca>, bool) {
+    let rate = commission / 100.0;
+    quotes.sort_by(|a, b| {
+        let eff_a = (a.back * (1.0 - rate)) / (a.lay - rate);
+        let eff_b = (b.back * (1.0 - rate)) / (b.lay - rate);
+        eff_b
+            .total_cmp(&eff_a)
+            .then_with(|| b.back.total_cmp(&a.back))
+            .then_with(|| a.available.is_none().cmp(&b.available.is_none()))
+            .then_with(|| a.fixture.starts_at.cmp(&b.fixture.starts_at))
+            .then_with(|| a.fixture.id.cmp(&b.fixture.id))
+            .then_with(|| a.selection.cmp(&b.selection))
+    });
+    let mut finder = BoostedFinder {
+        input,
+        limit,
+        visits_left: MAX_VISITS,
+        stake,
+        commission,
+        rate,
+        boost_pct,
+        best: Vec::with_capacity(limit),
+    };
+    let mut picked = Vec::with_capacity(input.legs);
+    let complete = finder.extend(&quotes, &mut picked, 1.0, 1.0, 1.0);
+    (finder.best, !complete)
+}
+
+impl BoostedFinder<'_> {
+    fn extend<'a>(
+        &mut self,
+        pool: &'a [Leg],
+        picked: &mut Vec<&'a Leg>,
+        back: f64,
+        lay: f64,
+        seq_factor: f64,
+    ) -> bool {
+        let needed = self.input.legs.saturating_sub(picked.len());
+        for (index, leg) in pool.iter().enumerate().skip(needed.saturating_sub(1)) {
+            if self.visits_left == 0 {
+                return false;
+            }
+            self.visits_left -= 1;
+            if picked
+                .iter()
+                .any(|other| other.feed != leg.feed || other.fixture.id == leg.fixture.id)
+            {
+                continue;
+            }
+            let next_back = back * leg.back;
+            let next_lay = lay * leg.lay;
+            let next_seq_factor = seq_factor * ((1.0 - self.rate) / (leg.lay - self.rate));
+            picked.push(leg);
+            if needed == 1 {
+                self.consider(picked, next_back, next_lay, next_seq_factor);
+            } else if let Some(earlier) = pool.get(..index)
+                && !self.extend(earlier, picked, next_back, next_lay, next_seq_factor)
+            {
+                return false;
+            }
+            picked.pop();
+        }
+        true
+    }
+
+    fn consider(&mut self, picked: &[&Leg], back: f64, lay_product: f64, seq_factor: f64) {
+        let difference = gap(back, lay_product);
+        if self.input.max_gap.is_some_and(|max| difference > max)
+            || (back < self.input.min_combined && gap(back, self.input.min_combined) > 0.0)
+        {
+            return;
+        }
+        let eff_back = boosted_odds(back, self.boost_pct);
+        let seq_profit_pence = pence(self.stake * eff_back * seq_factor - self.stake);
+        let combined_profit_pence = calculate(Prices {
+            back,
+            lay: lay_product,
+            stake: self.stake,
+            commission: self.commission,
+            mode: Mode::Boost,
+            stake_returned: false,
+            boost_pct: self.boost_pct,
+        })
+        .map_or(seq_profit_pence, |calc| calc.expected_pence);
+        let unchecked = picked.iter().filter(|leg| leg.available.is_none()).count();
+
+        let position = self.best.partition_point(|row| {
+            let row_seq = row
+                .boost
+                .as_ref()
+                .map_or(i64::MIN, |b| b.sequential_profit_pence);
+            let row_comb = row
+                .boost
+                .as_ref()
+                .map_or(i64::MIN, |b| b.combined_profit_pence);
+            seq_profit_pence
+                .cmp(&row_seq)
+                .then_with(|| combined_profit_pence.cmp(&row_comb))
+                .then_with(|| row.unchecked.cmp(&unchecked))
+                .then_with(|| row.gap.total_cmp(&difference))
+                != Ordering::Greater
+        });
+        if position >= self.limit {
+            return;
+        }
+
+        let mut legs: Vec<Leg> = picked.iter().copied().cloned().collect();
+        legs.sort_by_key(|leg| leg.fixture.starts_at);
+        let sequential_ok = is_sequential(&legs);
+
+        // Build backwards-induction sequential lay plan for the boosted payout.
+        let n = legs.len();
+        let mut lay_stakes = vec![0.0_f64; n];
+        let mut target = self.stake * eff_back;
+        for idx in (0..n).rev() {
+            let raw_lay = (target / (legs[idx].lay - self.rate)).max(0.0);
+            lay_stakes[idx] = round2_money(raw_lay);
+            target = raw_lay * (1.0 - self.rate);
+        }
+        let legs_plan = legs
+            .iter()
+            .enumerate()
+            .map(|(idx, leg)| {
+                let lay0 = lay_stakes[idx];
+                AccaLegPlan {
+                    label: leg.selection.clone(),
+                    back: leg.back,
+                    lay: leg.lay,
+                    lay_if_0_losses: lay0,
+                    liability_if_0_losses: round2_money(lay0 * (leg.lay - 1.0)),
+                    lay_if_1_loss: 0.0,
+                    liability_if_1_loss: 0.0,
+                }
+            })
+            .collect();
+
+        if self.best.len() == self.limit {
+            self.best.pop();
+        }
+        self.best.insert(
+            position,
+            Acca {
+                mapped_from: legs.first().and_then(|leg| leg.mapped_from.clone()),
+                legs,
+                back,
+                lay_product,
+                gap: difference,
+                money_back: None,
+                boost: Some(AccaBoost {
+                    boost_pct: self.boost_pct,
+                    boosted_back: (eff_back * 10_000.0).round() / 10_000.0,
+                    sequential_profit_pence: seq_profit_pence,
+                    combined_profit_pence,
+                    sequential_ok,
+                    legs_plan,
+                }),
                 unchecked,
             },
         );
@@ -455,6 +673,52 @@ mod tests {
         assert!(
             best[0].money_back.as_ref().unwrap().lock_in_profit_pence
                 >= best[1].money_back.as_ref().unwrap().lock_in_profit_pence
+        );
+    }
+
+    #[test]
+    fn boosted_acca_finder_maximises_profit_and_builds_sequential_plan() {
+        let request = serde_json::from_value(json!({"legs": 3})).unwrap();
+        let now = Utc::now();
+        let mk = |id: &str, h: i64, b: f64, l: f64| {
+            let mut item = leg(id, b, l);
+            item.fixture.starts_at = now + chrono::Duration::hours(h);
+            item
+        };
+        let quotes = vec![
+            mk("low1", 2, 1.2, 1.21),
+            mk("low2", 5, 1.2, 1.21),
+            mk("low3", 8, 1.2, 1.21),
+            mk("hi1", 11, 2.1, 2.14),
+            mk("hi2", 14, 2.1, 2.14),
+            mk("hi3", 17, 2.1, 2.14),
+            mk("bad1", 20, 3.0, 3.8),
+        ];
+        let (closest_accas, _) = closest(quotes.clone(), &request, 1);
+        let (best, _) = best_boosted(quotes, &request, 5, 10.0, 2.0, 25.0);
+        assert!(!best.is_empty());
+        assert!(!closest_accas.is_empty());
+        let top_ids: Vec<&str> = best[0].legs.iter().map(|l| l.fixture.id.as_str()).collect();
+        // Never picks the wide-spread leg or the tiny-profit low-odds-only treble.
+        assert!(!top_ids.contains(&"bad1"));
+        assert_ne!(top_ids, vec!["low1", "low2", "low3"]);
+        let boost = best[0].boost.as_ref().unwrap();
+        assert!(boost.sequential_ok);
+        assert!(boost.sequential_profit_pence > 100);
+        // Strictly beats the closest-gap treble's boosted profit.
+        let closest_back = boosted_odds(closest_accas[0].back, 25.0);
+        let closest_seq_factor: f64 = closest_accas[0]
+            .legs
+            .iter()
+            .map(|l| (1.0 - 0.02) / (l.lay - 0.02))
+            .product();
+        let closest_profit = pence(10.0 * closest_back * closest_seq_factor - 10.0);
+        assert!(boost.sequential_profit_pence > closest_profit);
+        assert_eq!(boost.legs_plan.len(), 3);
+        assert!(boost.legs_plan.iter().all(|plan| plan.lay_if_0_losses > 0.0));
+        assert!(
+            boost.sequential_profit_pence
+                >= best[1].boost.as_ref().unwrap().sequential_profit_pence
         );
     }
 }

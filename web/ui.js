@@ -36,7 +36,9 @@ export const providerName = value => ({
 export const exchangeName = value => ({
   smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook",
 })[value] ?? "Betfair Exchange";
-export const modeName = value => ({ qualifying: "Qualifying", freebet: "Free bet", manual: "Manual" })[value];
+export const modeName = value => ({
+  qualifying: "Qualifying", freebet: "Free bet", boost: "Boosted", manual: "Manual",
+})[value];
 
 export function element(tag, text, className) {
   const item = document.createElement(tag);

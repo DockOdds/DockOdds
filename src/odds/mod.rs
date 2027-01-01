@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::Mode,
+    calculator::{Mode, valid_boost_pct},
     calculators::MoneyBackScope,
     football,
     server::{App, Error, Result, Shared},
@@ -50,6 +50,8 @@ pub struct Scope {
     mode: Option<Mode>,
     #[serde(default)]
     stake_returned: bool,
+    #[serde(default)]
+    boost_pct: Option<f64>,
     #[serde(default)]
     money_back: Option<MoneyBackScope>,
 }
@@ -80,6 +82,7 @@ struct Search {
     mode: Mode,
     stake: f64,
     stake_returned: bool,
+    boost_pct: Option<f64>,
     money_back: Option<MoneyBackScope>,
     deadline: Option<NaiveDate>,
     filters: Filters,
@@ -249,6 +252,16 @@ fn search_for_format(
             "Choose a matched bet type and a positive stake.",
         ));
     }
+    let boost_pct = if mode == Mode::Boost {
+        task_info.and_then(|task| task.plan.boost_pct).or(input.boost_pct)
+    } else {
+        None
+    };
+    if mode == Mode::Boost && !boost_pct.is_some_and(valid_boost_pct) {
+        return Err(Error::bad(
+            "Enter a profit boost percentage above 0% and up to 1,000%.",
+        ));
+    }
     if let Some(mb) = input.money_back {
         mb.validate()?;
     }
@@ -256,8 +269,8 @@ fn search_for_format(
         task_info.map_or(input.stake_returned, |task| task.plan.free_stake_returned);
     let placement = store::get::<Placement>(db, "settings", "placement")?.unwrap_or_default();
     let (settings_min_odds, settings_max_odds) = settings.odds_bounds(mode);
-    let mut preferred = if input.money_back.is_some() && task_info.is_none() {
-        // Standalone money-back search spans all odds so optimal risk-free or EV returns rank first.
+    let mut preferred = if (input.money_back.is_some() || mode == Mode::Boost) && task_info.is_none() {
+        // Standalone money-back and boosted searches span all odds so highest-profit matches rank first.
         Filters {
             min_back: None,
             max_back: None,
@@ -269,7 +282,7 @@ fn search_for_format(
     } else {
         placement.qualifying
     };
-    if input.money_back.is_none() || task_info.is_some() {
+    if (input.money_back.is_none() && mode != Mode::Boost) || task_info.is_some() {
         if settings_min_odds.is_some() {
             preferred.min_back = settings_min_odds;
         }
@@ -331,6 +344,7 @@ fn search_for_format(
         has_task_filters,
         stake,
         stake_returned: mode == Mode::Freebet && stake_returned,
+        boost_pct,
         money_back: input.money_back,
         deadline: task.as_ref().and_then(tasks::Details::deadline),
         filters: task_info.map_or(preferred, |task| {

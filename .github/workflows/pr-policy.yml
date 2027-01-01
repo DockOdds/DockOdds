@@ -45,3 +45,60 @@ jobs:
               return;
             }
             core.info("Found linked ticket reference in pull request.");
+
+  auto-assign-owner:
+    name: Auto-Assign @DockOdds
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+
+      - name: Assign @DockOdds and request review when allowed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const ownerLogin = "DockOdds";
+            const pr = context.payload.pull_request;
+            const author = (pr.user?.login || "").toLowerCase();
+            const assigned = (pr.assignees || []).some(
+              (u) => (u.login || "").toLowerCase() === ownerLogin.toLowerCase()
+            );
+
+            if (!assigned) {
+              await github.rest.issues.addAssignees({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                assignees: [ownerLogin],
+              });
+              core.info(`Assigned @${ownerLogin} to PR #${pr.number}.`);
+            } else {
+              core.info(`@${ownerLogin} is already assigned to PR #${pr.number}.`);
+            }
+
+            // GitHub forbids requesting a review from the PR author.
+            if (author !== ownerLogin.toLowerCase()) {
+              const requested = (pr.requested_reviewers || []).some(
+                (u) => (u.login || "").toLowerCase() === ownerLogin.toLowerCase()
+              );
+              if (!requested) {
+                await github.rest.pulls.requestReviewers({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: pr.number,
+                  reviewers: [ownerLogin],
+                });
+                core.info(`Requested review from @${ownerLogin} on PR #${pr.number}.`);
+              }
+            } else {
+              core.info(`Skipping review request because @${ownerLogin} authored PR #${pr.number} (GitHub blocks self-review requests).`);
+            }

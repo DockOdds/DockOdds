@@ -48,9 +48,7 @@ jobs:
 
   auto-assign-owner:
     name: Auto-Assign @DockOdds
-    if: >-
-      (github.event.action == 'opened' || github.event.action == 'reopened') &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -65,7 +63,7 @@ jobs:
             api.github.com:443
 
       - name: Assign @DockOdds and request review when allowed
-        uses: actions/github-script@3a2844b7e9c422d3c10d8da1b3 # v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const ownerLogin = "DockOdds";

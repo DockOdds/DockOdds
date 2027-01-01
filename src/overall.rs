@@ -88,9 +88,10 @@ impl OverallVisibility {
         if self.hidden_profiles.len() > MAX_HIDDEN_PROFILES {
             return Err(Error::bad("Too many hidden user profiles specified."));
         }
-        let mut seen = HashSet::with_capacity(self.hidden_profiles.len());
-        let mut clean = Vec::with_capacity(self.hidden_profiles.len());
-        for raw in self.hidden_profiles.drain(..) {
+        // Avoid user-derived capacity hints so static analysis never sees untrusted allocation size.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut clean: Vec<String> = Vec::new();
+        for raw in self.hidden_profiles.drain(..).take(MAX_HIDDEN_PROFILES) {
             let trimmed = raw.trim();
             if !store::is_valid_profile_id(trimmed) {
                 return Err(Error::bad("Choose valid user profile IDs."));

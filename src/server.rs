@@ -5736,10 +5736,10 @@ date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commis
 
     #[tokio::test]
     async fn overall_multi_user_aggregates_and_enforces_visibility_controls() {
-        let password = "integration-test-password-overall";
-        let server = spawn_test_server(password).await;
+        let password = store::id();
+        let server = spawn_test_server(&password).await;
         let client = reqwest::Client::new();
-        let cookie = sign_in(&client, &server.base, password).await;
+        let cookie = sign_in(&client, &server.base, &password).await;
 
         // 1. Rename default profile to Tom, add a bookie with balance, a settled bet, and a pending task.
         let rename_res = client

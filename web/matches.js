@@ -1,7 +1,7 @@
 import { accaRequest, clearAccas, setAccaRules, showAccas } from "./accas.js";
 import { setupCalculator } from "./calculator.js";
 import {
-  $, amountClass, api, badge, bookName, button, dateTime, element, exchangeName,
+  $, amountClass, api, badge, bookName, button, currencySymbol, dateTime, element, exchangeName,
   goodBookOptions, modeName, money, notice, number, options, providerName, run, setCountBadge,
   signedMoney, submit, todoTitleWithBook,
 } from "./ui.js";
@@ -453,7 +453,9 @@ export function setupMatcher({ onLogged, onBookUpdated, onRefreshed, switchExcha
       $("match-mode").value = "qualifying";
     }
     $("acca-legs-label").hidden = !accas;
-    $("match-stake-label").textContent = accas ? "Acca stake (£)" : "Stake (£)";
+    const stakeTemplate = accas ? "Acca stake ({sym})" : "Stake ({sym})";
+    $("match-stake-label").dataset.currencyLabel = stakeTemplate;
+    $("match-stake-label").textContent = stakeTemplate.replace("{sym}", currencySymbol());
     $("acca-filters").hidden = !accas;
     $("acca-filters").disabled = !accas;
     $("compare").textContent = accas ? "Find accas" : "Search matches";

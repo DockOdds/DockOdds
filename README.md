@@ -1,18 +1,34 @@
 <div align="center">
-  <img src="web/dockodds.png" width="96" height="96" alt="DockOdds logo">
+  <img src="web/dockodds.png" width="88" height="88" alt="DockOdds logo">
   <h1>DockOdds</h1>
-  <p><strong>Simple matched-betting odds maths and a personal bet tracker — without a monthly fee.</strong></p>
-  <p>Nothing fancy and nothing outwith straightforward maths applied to bookmaker and exchange odds (pulled with your own free-tier API key, or typed in manually) — hosted cheaply in the cloud or run free on your own computer.</p>
+  <p><strong>Self-hosted matched-betting oddsmatcher, 10-calculator suite, and private SQLite P&amp;L tracker — built in Rust &amp; Docker with zero monthly fees.</strong></p>
+  <p>Straightforward qualifying &amp; free-bet odds maths for <strong>Smarkets</strong>, <strong>Betfair Exchange</strong>, and <strong>Matchbook</strong> — using your own free-tier API key or manual entry, hosted cheaply in the cloud or run free on your own machine.</p>
   <p>
-    <a href="https://dockodds.co.uk/#demo"><strong>Try Interactive Demo (Zero Install)</strong></a> ·
-    <a href="https://railway.com/deploy/kMG_79"><strong>Deploy on Railway (1-Click)</strong></a> ·
-    <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Setup Guides</strong></a> ·
-    <a href="docs/agents.md"><strong>External AI Agents Guide</strong></a> ·
-    <a href="docs/rest-api.md"><strong>Agent REST API</strong></a> ·
-    <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor on GitHub</strong></a> ·
-    <a href="LICENSE"><strong>Licence</strong></a>
+    <img src="https://img.shields.io/badge/Rust-zero%20unsafe-dea584?style=flat-square&logo=rust&logoColor=black" alt="Safe Rust">
+    <img src="https://img.shields.io/badge/SQLite-private%20local%20ledger-003b57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite">
+    <img src="https://img.shields.io/badge/Docker-self--hosted-2496ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Self-Hosted">
+    <a href="https://github.com/DockOdds/DockOdds/discussions"><img src="https://img.shields.io/badge/GitHub-Discussions-169c72?style=flat-square&logo=github" alt="GitHub Discussions"></a>
+    <a href="https://github.com/DockOdds/DockOdds/labels/good%20first%20issue"><img src="https://img.shields.io/github/issues/DockOdds/DockOdds/good%20first%20issue?style=flat-square&color=7057ff&label=good%20first%20issues" alt="Good First Issues"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-PolyForm%20Noncommercial-475569?style=flat-square" alt="PolyForm Noncommercial License 1.0.0"></a>
   </p>
+  <p>
+    <a href="https://dockodds.co.uk/#demo"><strong>Try Interactive Demo</strong></a> ·
+    <a href="https://railway.com/deploy/kMG_79"><strong>Deploy on Railway (1-Click)</strong></a> ·
+    <a href="#setting-up-your-free-odds-api-key-2-minutes"><strong>Free Odds API Setup</strong></a> ·
+    <a href="#public-roadmap--contributing"><strong>Public Roadmap</strong></a> ·
+    <a href="https://github.com/DockOdds/DockOdds/discussions"><strong>Discussions</strong></a> ·
+    <a href="docs/agents.md"><strong>AI Agents Guide</strong></a> ·
+    <a href="docs/rest-api.md"><strong>REST API</strong></a> ·
+    <a href="https://github.com/sponsors/DockOdds"><strong>Sponsor</strong></a>
+  </p>
+  <br>
+  <img src="docs/screenshots/dockodds-demo.gif" width="100%" alt="DockOdds 10-second screen recording: dark-mode OddsMatcher, live Smarkets lay calculator, free-bet mode, and P&L dashboard">
+  <p><sub><em>10-second walkthrough: 0-credit cached OddsMatcher → live Smarkets lay calculator (Qualifying &amp; Free Bet SNR) → one-click lay-stake copy → private SQLite P&amp;L dashboard.</em></sub></p>
 </div>
+
+| OddsMatcher &amp; Live Lay Calculator (Dark Preview) | P&amp;L Dashboard &amp; Empirical True EV (Dark Preview) |
+| :---: | :---: |
+| [![DockOdds OddsMatcher and Live Lay Calculator](docs/screenshots/odds-search-dark.png)](docs/screenshots/odds-search-dark.png) | [![DockOdds P&L Dashboard and Monthly Profit Summary](docs/screenshots/summaries-dark.png)](docs/screenshots/summaries-dark.png) |
 
 ---
 
@@ -123,9 +139,7 @@ If DockOdds is useful to you, please consider supporting the project through **[
 
 ## What DockOdds helps you do
 
-DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, an **Odds Search**, a **To-do list**, and a **personal bet log**:
-
-![DockOdds Odds Search and Live Calculator](docs/screenshots/odds-search.png)
+DockOdds keeps matched betting simple and transparent—just straightforward qualifying and free-bet maths, an **Odds Search**, a **10-calculator suite**, a **To-do list**, and a **personal SQLite P&amp;L log**:
 
 | Offer To-dos | Monthly Summaries &amp; P&amp;L | Categorised Settings |
 | :---: | :---: | :---: |
@@ -152,17 +166,26 @@ DockOdds keeps matched betting simple and transparent—just straightforward qua
 
 ---
 
-## Project goals &amp; roadmap
+## Public roadmap &amp; contributing
 
-Development is focused on making DockOdds easier to deploy, more accurate, and more capable while keeping it lightweight and straightforward:
+DockOdds is developed in the open. Vote on features, propose bookmakers or exchange adapters, or claim a starter task:
 
+- **Public Roadmap &amp; Status:** [Roadmap Issue #73](https://github.com/DockOdds/DockOdds/issues/73) · [GitHub Discussions](https://github.com/DockOdds/DockOdds/discussions)
+- **Starter Issues for Contributors:** Browse open [`good first issue`](https://github.com/DockOdds/DockOdds/labels/good%20first%20issue) and [`help wanted`](https://github.com/DockOdds/DockOdds/labels/help%20wanted) tickets
+
+### Shipped
 - [x] **1-Click cloud deployment (Railway):** Launch your own private DockOdds workspace in one click on [Railway](https://railway.com/deploy/kMG_79) with persistent storage and guided setup.
 - [x] **10-calculator suite &amp; True EV engine:** Standard (Underlay/Overlay), Money Back, Acca Catcher, Early Payout (2UP), Each Way / Extra Place, Dutching, Partial Lay, Rule 4, Odds Boost, and Bonus Rollover calculators plus personal True EV validation.
 - [x] **AI-Agent REST API (`/api/v1/*`) &amp; External Agents Guide:** Bearer-authenticated endpoints for to-dos, free bets, multi-bet offers, atomic bet logging, daily offers, balances, deposits, EV pruning, and calculators — see [docs/agents.md](docs/agents.md) and [docs/rest-api.md](docs/rest-api.md).
+
+### Up Next (Help Wanted!)
+- [ ] **UI &amp; Dark Mode polish:** Native dark-mode theme preset &amp; dark surface tokens ([#68](https://github.com/DockOdds/DockOdds/issues/68)) and keyboard shortcuts for Odds Search / Copy Lay Stake ([#72](https://github.com/DockOdds/DockOdds/issues/72)) — `good first issue`.
+- [ ] **Extra exchange adapters &amp; deep links:** Direct event/market deep-links for Betfair Exchange &amp; Matchbook ([#69](https://github.com/DockOdds/DockOdds/issues/69)) and extra exchange adapters for Betdaq &amp; Betfair AU ([#70](https://github.com/DockOdds/DockOdds/issues/70)).
+- [ ] **Additional currency formats &amp; locales:** Support for NZD, CHF, SEK, NOK, ZAR and locale-aware number formatting ([#71](https://github.com/DockOdds/DockOdds/issues/71)) — `good first issue`.
 - [ ] **Improved bookmaker deep links:** Make direct bookmaker event and market links work reliably across supported sites so verified selections open cleanly with minimal friction.
 - [ ] **Optional email offer filter:** Expand automated email offer parsing to add incoming promotional offers straight to your **To-dos** list *(advisable only when using a dedicated email account for matched betting)*.
 
-> Want to help prioritise or fund these goals? Consider supporting development via [GitHub Sponsors](https://github.com/sponsors/DockOdds) or opening an issue on GitHub.
+> Want to contribute? Check [`CODING_STANDARDS.md`](CODING_STANDARDS.md) (`#![forbid(unsafe_code)]`, zero `.unwrap()` in production paths, integer-pence ledger maths) and comment on any [`good first issue`](https://github.com/DockOdds/DockOdds/labels/good%20first%20issue), join [GitHub Discussions](https://github.com/DockOdds/DockOdds/discussions), or support ongoing maintenance via [GitHub Sponsors](https://github.com/sponsors/DockOdds).
 
 ---
 

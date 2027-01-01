@@ -98,7 +98,7 @@ pub(super) fn closest(mut quotes: Vec<Leg>, input: &AccaRules, limit: usize) -> 
         monotone,
         best: Vec::with_capacity(limit),
     };
-    let mut picked = Vec::with_capacity(input.legs);
+    let mut picked = Vec::new();
     let complete = finder.extend(&quotes, &mut picked, 1.0, 1.0);
     (finder.best, !complete)
 }
@@ -248,7 +248,7 @@ pub(super) fn best_money_back(
         refund_value_exact: mb.refund_amount * (mb.retention_pct / 100.0),
         best: Vec::with_capacity(limit),
     };
-    let mut picked = Vec::with_capacity(input.legs);
+    let mut picked = Vec::new();
     let complete = finder.extend(&quotes, &mut picked, 1.0, 1.0);
     (finder.best, !complete)
 }
@@ -431,7 +431,7 @@ pub(super) fn best_boosted(
         boost_pct,
         best: Vec::with_capacity(limit),
     };
-    let mut picked = Vec::with_capacity(input.legs);
+    let mut picked = Vec::new();
     let complete = finder.extend(&quotes, &mut picked, 1.0, 1.0, 1.0);
     (finder.best, !complete)
 }
@@ -519,28 +519,25 @@ impl BoostedFinder<'_> {
         let sequential_ok = is_sequential(&legs);
 
         // Build backwards-induction sequential lay plan for the boosted payout.
-        let n = legs.len();
-        let mut lay_stakes = vec![0.0_f64; n];
+        let mut lay_stakes = Vec::new();
         let mut target = self.stake * eff_back;
-        for idx in (0..n).rev() {
-            let raw_lay = (target / (legs[idx].lay - self.rate)).max(0.0);
-            lay_stakes[idx] = round2_money(raw_lay);
+        for leg in legs.iter().rev() {
+            let raw_lay = (target / (leg.lay - self.rate)).max(0.0);
+            lay_stakes.push(round2_money(raw_lay));
             target = raw_lay * (1.0 - self.rate);
         }
+        lay_stakes.reverse();
         let legs_plan = legs
             .iter()
-            .enumerate()
-            .map(|(idx, leg)| {
-                let lay0 = lay_stakes[idx];
-                AccaLegPlan {
-                    label: leg.selection.clone(),
-                    back: leg.back,
-                    lay: leg.lay,
-                    lay_if_0_losses: lay0,
-                    liability_if_0_losses: round2_money(lay0 * (leg.lay - 1.0)),
-                    lay_if_1_loss: 0.0,
-                    liability_if_1_loss: 0.0,
-                }
+            .zip(lay_stakes)
+            .map(|(leg, lay0)| AccaLegPlan {
+                label: leg.selection.clone(),
+                back: leg.back,
+                lay: leg.lay,
+                lay_if_0_losses: lay0,
+                liability_if_0_losses: round2_money(lay0 * (leg.lay - 1.0)),
+                lay_if_1_loss: 0.0,
+                liability_if_1_loss: 0.0,
             })
             .collect();
 

@@ -66,6 +66,8 @@ pub struct Bet {
     pub(crate) task_title: Option<String>,
     #[serde(default)]
     pub(crate) settlement: Option<review::Settlement>,
+    #[serde(default)]
+    pub(crate) hidden_from_overall: bool,
     #[serde(flatten)]
     pub(crate) details: BTreeMap<String, serde_json::Value>,
 }
@@ -217,6 +219,7 @@ pub(crate) fn record(store: &store::Store, input: Log) -> Result<Logged> {
         offer_label,
         task_title: task.map(|task| task.title),
         settlement,
+        hidden_from_overall: false,
         details: BTreeMap::new(),
     };
     store::put(&tx, "bet", &input.id, &bet)?;
@@ -271,6 +274,11 @@ fn check_task(
             .stake
             .is_some_and(|stake| pence(stake) != pence(prices.stake))
         || (prices.mode == Mode::Freebet && task.plan.free_stake_returned != prices.stake_returned)
+        || (prices.mode == Mode::Boost
+            && task
+                .plan
+                .boost_pct
+                .is_some_and(|pct| (pct - prices.boost_pct).abs() > 1e-6))
     {
         return Err(Error::bad(
             "The bet must use the to-do's bookmaker, bet type and stake.",
@@ -301,6 +309,7 @@ mod tests {
             commission: 2.0,
             mode,
             stake_returned: false,
+            boost_pct: if mode == Mode::Boost { 25.0 } else { 0.0 },
         }
     }
 
@@ -340,6 +349,7 @@ mod tests {
                     min_liquidity: None,
                 },
                 free_stake_returned: false,
+                boost_pct: None,
             },
             club_id: None,
             offer_group: None,
@@ -484,6 +494,7 @@ mod tests {
             commission: 0.0,
             mode: Mode::Qualifying,
             stake_returned: false,
+            boost_pct: 0.0,
         };
         let calc = calculate(prices).unwrap();
         assert_eq!(pence(calc.win), -46);

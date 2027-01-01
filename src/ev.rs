@@ -151,7 +151,7 @@ impl HistoricalRates {
                 (Mode::Freebet, false, false) => fs_snr.push(stake_p, net_p),
                 (Mode::Freebet, false, true) => fs_sr.push(stake_p, net_p),
                 (Mode::Freebet, true, _) => fa.push(stake_p, net_p),
-                (Mode::Manual, _, _) => {}
+                (Mode::Boost | Mode::Manual, _, _) => {}
             }
         }
 
@@ -225,7 +225,7 @@ impl HistoricalRates {
             (Mode::Freebet, Format::Single, false) => self.freebet_single_snr,
             (Mode::Freebet, Format::Single, true) => self.freebet_single_sr,
             (Mode::Freebet, Format::Accumulator, _) => self.freebet_acca,
-            (Mode::Manual, _, _) => BucketRate::from_totals(0, 0, 0, 0.0, 0.0, 0.0),
+            (Mode::Boost | Mode::Manual, _, _) => BucketRate::from_totals(0, 0, 0, 0.0, 0.0, 0.0),
         }
     }
 }
@@ -286,7 +286,7 @@ pub fn evaluate_offer(rates: &HistoricalRates, legs: &[BetLegSpec]) -> OfferEv {
                 free_rate_pct = Some(bucket.rate_pct);
                 expected_free_pence = expected_free_pence.saturating_add(expected);
             }
-            Mode::Manual => {}
+            Mode::Boost | Mode::Manual => {}
         }
     }
 
@@ -498,6 +498,7 @@ mod tests {
                     lay: 2.05,
                     commission: 2.0,
                     stake_returned: sr,
+                    boost_pct: 0.0,
                 }).unwrap()
             },
             "exchange": "smarkets",

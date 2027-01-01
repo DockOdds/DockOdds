@@ -34,6 +34,7 @@ mod gmail;
 mod ledger;
 mod maintenance;
 mod odds;
+mod overall;
 mod profiles;
 mod secret_cli;
 mod secrets;

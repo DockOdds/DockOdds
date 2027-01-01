@@ -33,7 +33,7 @@ pub(crate) struct Settlement {
     pub(crate) net_pence: i64,
     pub(crate) date: NaiveDate,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    withdrawals: Vec<Withdrawal>,
+    pub(crate) withdrawals: Vec<Withdrawal>,
 }
 
 impl Settlement {
@@ -54,10 +54,10 @@ pub enum Venue {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-struct Withdrawal {
-    venue: Venue,
-    amount_pence: i64,
-    withdrawn_at: Option<DateTime<Utc>>,
+pub(crate) struct Withdrawal {
+    pub(crate) venue: Venue,
+    pub(crate) amount_pence: i64,
+    pub(crate) withdrawn_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -205,16 +205,16 @@ fn find(db: &Connection, id: &str) -> Result<Bet> {
 
 #[derive(Deserialize, Default, Serialize)]
 #[serde(default)]
-struct Rollup {
-    net_pence: i64,
-    count: usize,
+pub(crate) struct Rollup {
+    pub(crate) net_pence: i64,
+    pub(crate) count: usize,
 }
 
 #[derive(Deserialize, Default, Serialize)]
 #[serde(default)]
-struct CompactHistory {
-    native: Rollup,
-    legacy: Rollup,
+pub(crate) struct CompactHistory {
+    pub(crate) native: Rollup,
+    pub(crate) legacy: Rollup,
 }
 
 pub fn compact_settled_before(db: &Connection, cutoff: NaiveDate) -> Result<usize> {
@@ -390,7 +390,7 @@ pub fn summarize_offers(bets: &[Row<Bet>], pending_tasks: &[Row<Task>]) -> Vec<O
                 entry.qualifying_pence = entry.qualifying_pence.saturating_add(amount);
                 entry.qualifying_bets += 1;
             }
-            Mode::Freebet => {
+            Mode::Freebet | Mode::Boost => {
                 entry.freebet_pence = entry.freebet_pence.saturating_add(amount);
                 entry.freebet_bets += 1;
             }

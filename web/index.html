@@ -20,6 +20,7 @@
         <span>DockOdds</span>
       </a>
       <nav id="nav" aria-label="Workspace" hidden>
+        <a href="#overall" id="nav-overall" hidden>Overall</a>
         <a href="#summaries">Summaries</a>
         <a href="#bookies">Bookies</a>
         <a href="#matches">Odds Search</a>
@@ -62,6 +63,7 @@
       <button id="user-pane-close" class="small" type="button" aria-label="Hide users menu">Hide</button>
     </div>
     <p class="muted user-pane-hint">Each user has their own bookies list, balances, to-dos, and bet log on this shared database and odds cache.</p>
+    <button id="user-pane-overall" class="small full-width user-overall-btn" type="button">Overall (All users &amp; visibility) →</button>
     <div class="stack-sm" id="user-pane-list"></div>
     <form class="stack-sm user-pane-form" id="user-add-form">
       <label>Add user
@@ -186,6 +188,106 @@
     <div id="workspace" hidden>
       <p class="notice" id="app-status" role="status"></p>
 
+      <section id="overall" data-page hidden>
+        <header class="page-title">
+          <div>
+            <h1>Overall</h1>
+            <p class="subtitle" id="overall-subtitle">Combined view across named user accounts</p>
+          </div>
+        </header>
+        <p class="notice" id="overall-status" role="status"></p>
+
+        <section class="panel">
+          <details id="overall-vis-details" open>
+            <summary class="overall-vis-summary"><strong>Manager visibility controls</strong> <span class="muted">Choose which users, sections, and bets appear in Overall</span></summary>
+            <form id="overall-visibility-form" class="stack-sm mt">
+              <div class="box stack-sm">
+                <h3>Users included in Overall</h3>
+                <div class="actions" id="overall-vis-users"></div>
+              </div>
+              <div class="box stack-sm">
+                <h3>Visible sections &amp; bet controls</h3>
+                <div class="actions">
+                  <label class="check"><input id="overall-vis-profit" type="checkbox" checked> Profit &amp; monthly P&amp;L</label>
+                  <label class="check"><input id="overall-vis-bets" type="checkbox" checked> Bets taken</label>
+                  <label class="check"><input id="overall-vis-todos" type="checkbox" checked> Pending to-dos</label>
+                  <label class="check"><input id="overall-vis-balances" type="checkbox" checked> Funded balances</label>
+                  <label class="check"><input id="overall-vis-withdrawals" type="checkbox" checked> Pending withdrawals</label>
+                  <label class="check"><input id="overall-vis-hidden-bets" type="checkbox"> Show individually hidden bets (for review/unhide)</label>
+                </div>
+              </div>
+              <div class="actions">
+                <button id="overall-vis-save" class="primary small" type="submit">Save visibility</button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <dl class="ledger-totals summary-totals mt" id="overall-totals"></dl>
+
+        <div class="columns mt">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Users breakdown</h2>
+            </div>
+            <ul class="rows" id="overall-users-list"></ul>
+          </section>
+
+          <section class="panel" id="overall-months-panel">
+            <div class="panel-head">
+              <h2>Combined monthly P&amp;L</h2>
+            </div>
+            <ul class="summary-months" id="overall-months-list"></ul>
+          </section>
+        </div>
+
+        <section class="panel mt" id="overall-bets-panel">
+          <div class="panel-head">
+            <h2>Bets taken <span class="count-pill" id="overall-bets-count" hidden></span></h2>
+            <button id="overall-unhide-all" class="small" type="button" hidden>Unhide all bets</button>
+          </div>
+          <div class="fields">
+            <label>Filter by user
+              <select id="overall-bets-user"></select>
+            </label>
+            <label>Visibility
+              <select id="overall-bets-state">
+                <option value="all" selected>All shown</option>
+                <option value="visible">Visible only</option>
+                <option value="hidden">Hidden only</option>
+              </select>
+            </label>
+            <label>Search
+              <input id="overall-bets-search" type="search" placeholder="Event, selection, bookie, or user">
+            </label>
+          </div>
+          <ul class="rows mt" id="overall-bets-list"></ul>
+        </section>
+
+        <div class="columns mt">
+          <section class="panel" id="overall-todos-panel">
+            <div class="panel-head">
+              <h2>Pending to-dos <span class="count-pill" id="overall-todos-count" hidden></span></h2>
+            </div>
+            <ul class="rows" id="overall-todos-list"></ul>
+          </section>
+
+          <section class="panel" id="overall-balances-panel">
+            <div class="panel-head">
+              <h2>Funded balances <span class="count-pill" id="overall-balances-count" hidden></span></h2>
+            </div>
+            <ul class="rows" id="overall-balances-list"></ul>
+          </section>
+        </div>
+
+        <section class="panel mt" id="overall-withdrawals-panel">
+          <div class="panel-head">
+            <h2>Pending withdrawals <span class="count-pill" id="overall-withdrawals-count" hidden></span></h2>
+          </div>
+          <ul class="rows" id="overall-withdrawals-list"></ul>
+        </section>
+      </section>
+
       <section id="bookies" data-page hidden>
         <header class="page-title">
           <div>
@@ -309,8 +411,8 @@
                 <summary>Account balance &amp; deposits <span id="bookie-account-summary" class="muted small"></span></summary>
                 <form id="book-balance-form" method="post">
                   <div class="fields">
-                    <label>Cash balance (£) <input id="book-balance" type="number" min="0" max="10000000" step="0.01" placeholder="0.00" required></label>
-                    <label>Free bet balance (£) <input id="book-free-balance" type="number" min="0" max="10000000" step="0.01" placeholder="Optional"></label>
+                    <label><span data-currency-label="Cash balance ({sym})">Cash balance (£)</span><input id="book-balance" type="number" min="0" max="10000000" step="0.01" placeholder="0.00" required></label>
+                    <label><span data-currency-label="Free bet balance ({sym})">Free bet balance (£)</span><input id="book-free-balance" type="number" min="0" max="10000000" step="0.01" placeholder="Optional"></label>
                   </div>
                   <label>Balance note <input id="book-balance-note" maxlength="500" placeholder="Optional note"></label>
                   <div class="actions">
@@ -320,7 +422,7 @@
                 <p class="notice" id="book-balance-status" role="status"></p>
                 <form id="book-deposit-form" method="post">
                   <div class="fields">
-                    <label>Deposit / withdrawal (£) <input id="book-deposit-amount" type="number" min="0.01" max="10000000" step="0.01" placeholder="e.g. 25" required></label>
+                    <label><span data-currency-label="Deposit / withdrawal ({sym})">Deposit / withdrawal (£)</span><input id="book-deposit-amount" type="number" min="0.01" max="10000000" step="0.01" placeholder="e.g. 25" required></label>
                     <label>Type
                       <select id="book-deposit-direction">
                         <option value="deposit">Deposit (+)</option>
@@ -377,7 +479,7 @@
                       <option value="set_balance">Set balance (=)</option>
                     </select>
                   </label>
-                  <label>Amount (£) <input id="exchange-deposit-amount" type="number" min="0" max="10000000" step="0.01" placeholder="e.g. 50" required></label>
+                  <label><span data-currency-label="Amount ({sym})">Amount (£)</span><input id="exchange-deposit-amount" type="number" min="0" max="10000000" step="0.01" placeholder="e.g. 50" required></label>
                 </div>
                 <label>Note <input id="exchange-deposit-note" maxlength="500" placeholder="Optional note (e.g. Lay float top-up)"></label>
                 <div class="actions">
@@ -439,6 +541,7 @@
                   <select id="match-mode">
                     <option value="qualifying">Qualifying</option>
                     <option value="freebet">Free bet</option>
+                    <option value="boost">Boosted bet</option>
                     <option value="money_back">Money back</option>
                   </select>
                 </label>
@@ -451,7 +554,7 @@
                     <option value="6">6</option>
                   </select>
                 </label>
-                <label><span id="match-stake-label">Stake (£)</span><input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
+                <label><span id="match-stake-label" data-currency-label="Stake ({sym})">Stake (£)</span><input id="match-stake" type="number" min="0.01" max="10000" step="0.01" required></label>
               </div>
               <div class="presets" id="match-stake-presets" role="group" aria-label="Quick stake amounts">
                 <span class="presets-label">Quick stake</span>
@@ -465,7 +568,7 @@
               <fieldset id="match-money-back" class="acca-filters" hidden disabled>
                 <legend>Money back / refund terms</legend>
                 <div class="fields">
-                  <label>Max refund (£)
+                  <label><span data-currency-label="Max refund ({sym})">Max refund (£)</span>
                     <input id="match-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10" required>
                   </label>
                   <label>Refund retention (%)
@@ -485,6 +588,23 @@
                   <button type="button" class="chip" data-trig="15">15%</button>
                 </div>
                 <small>Ranks matches by highest guaranteed risk-free profit (at 100%) or expected value (conditional refund).</small>
+              </fieldset>
+              <fieldset id="match-boost" class="acca-filters" hidden disabled>
+                <legend>Profit boost terms</legend>
+                <div class="fields">
+                  <label>Profit boost (%)
+                    <input id="match-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" required>
+                  </label>
+                </div>
+                <div class="presets" id="match-boost-presets" role="group" aria-label="Quick profit boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
+                <small>Boosts profit by this % (effective odds = 1 + (back − 1) × (1 + boost%)) and ranks singles &amp; accas to maximise guaranteed profit.</small>
               </fieldset>
               <fieldset id="acca-filters" class="acca-filters" hidden disabled>
                 <legend>Odds filters</legend>
@@ -506,7 +626,7 @@
                 <label class="check"><input type="checkbox" id="acca-money-back"> Money back (Acca Insurance — refund if 1 leg loses)</label>
                 <div id="acca-mb-fields" class="acca-mb-fields" hidden>
                   <div class="fields">
-                    <label>Max refund (£)
+                    <label><span data-currency-label="Max refund ({sym})">Max refund (£)</span>
                       <input id="acca-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10">
                     </label>
                     <label>Refund retention (%)
@@ -634,23 +754,23 @@
                       <option value="custom">Custom lay stake</option>
                     </select>
                   </label>
-                  <label>Back stake (£) <input id="cs-std-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Back stake ({sym})">Back stake (£)</span><input id="cs-std-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Commission (%) <input id="cs-std-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
                   <label>Back odds <input id="cs-std-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
                   <label>Lay odds <input id="cs-std-lay" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
                 </div>
                 <div id="cs-std-custom-wrap" hidden>
-                  <label>Custom lay stake (£) <input id="cs-std-custom" type="number" min="0" max="100000" step="0.01" placeholder="e.g. 9.50"></label>
+                  <label><span data-currency-label="Custom lay stake ({sym})">Custom lay stake (£)</span><input id="cs-std-custom" type="number" min="0" max="100000" step="0.01" placeholder="e.g. 9.50"></label>
                 </div>
               </div>
 
               <div data-calc-panel="money_back" hidden>
                 <div class="fields">
-                  <label>Back stake (£) <input id="cs-mb-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Back stake ({sym})">Back stake (£)</span><input id="cs-mb-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Commission (%) <input id="cs-mb-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
                   <label>Back odds <input id="cs-mb-back" type="number" min="1.0001" max="10000" step="any" value="5.0"></label>
                   <label>Lay odds <input id="cs-mb-lay" type="number" min="1.0001" max="10000" step="any" value="5.1"></label>
-                  <label>Max refund (£) <input id="cs-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Max refund ({sym})">Max refund (£)</span><input id="cs-mb-refund" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Refund retention (%) <input id="cs-mb-retention" type="number" min="0" max="100" step="0.1" value="75"></label>
                   <label>Trigger chance (%) <input id="cs-mb-trigger" type="number" min="1" max="100" step="0.5" value="100"></label>
                 </div>
@@ -668,9 +788,9 @@
 
               <div data-calc-panel="acca" hidden>
                 <div class="fields">
-                  <label>Acca stake (£) <input id="cs-acca-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Acca stake ({sym})">Acca stake (£)</span><input id="cs-acca-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Commission (%) <input id="cs-acca-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
-                  <label>Refund if 1 leg loses (£) <input id="cs-acca-refund" type="number" min="0" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Refund if 1 leg loses ({sym})">Refund if 1 leg loses (£)</span><input id="cs-acca-refund" type="number" min="0" max="10000" step="0.01" value="10"></label>
                   <label>Refund retention (%) <input id="cs-acca-retention" type="number" min="0" max="100" step="0.1" value="75"></label>
                 </div>
                 <div id="cs-acca-legs" class="stack-sm"></div>
@@ -681,7 +801,7 @@
 
               <div data-calc-panel="early_payout" hidden>
                 <div class="fields">
-                  <label>Back stake (£) <input id="cs-ep-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
+                  <label><span data-currency-label="Back stake ({sym})">Back stake (£)</span><input id="cs-ep-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
                   <label>Exchange commission (%) <input id="cs-ep-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
                   <label>Initial back odds <input id="cs-ep-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
                   <label>Initial lay odds <input id="cs-ep-lay" type="number" min="1.0001" max="10000" step="any" value="3.05"></label>
@@ -693,7 +813,7 @@
 
               <div data-calc-panel="each_way" hidden>
                 <div class="fields">
-                  <label>Stake per side (£) <input id="cs-ew-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Stake per side ({sym})">Stake per side (£)</span><input id="cs-ew-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Place terms
                     <select id="cs-ew-fraction">
                       <option value="5" selected>1/5 odds</option>
@@ -711,7 +831,7 @@
 
               <div data-calc-panel="dutching" hidden>
                 <div class="fields">
-                  <label>Stake (£) <input id="cs-dutch-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
+                  <label><span data-currency-label="Stake ({sym})">Stake (£)</span><input id="cs-dutch-stake" type="number" min="0.01" max="10000" step="0.01" value="20"></label>
                   <label>Stake mode
                     <select id="cs-dutch-mode">
                       <option value="total_stake">Total stake across all outcomes</option>
@@ -735,9 +855,9 @@
                       <option value="freebet_sr">Free bet (SR)</option>
                     </select>
                   </label>
-                  <label>Back stake (£) <input id="cs-pl-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Back stake ({sym})">Back stake (£)</span><input id="cs-pl-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Back odds <input id="cs-pl-back" type="number" min="1.0001" max="10000" step="any" value="3.0"></label>
-                  <label>Matched lay stake (£) <input id="cs-pl-matched-stake" type="number" min="0" max="100000" step="0.01" value="5"></label>
+                  <label><span data-currency-label="Matched lay stake ({sym})">Matched lay stake (£)</span><input id="cs-pl-matched-stake" type="number" min="0" max="100000" step="0.01" value="5"></label>
                   <label>Matched lay odds <input id="cs-pl-matched-odds" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
                   <label>New lay odds <input id="cs-pl-new-odds" type="number" min="1.0001" max="10000" step="any" value="3.2"></label>
                   <label>Commission (%) <input id="cs-pl-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
@@ -753,7 +873,7 @@
                       <option value="freebet_sr">Free bet (SR)</option>
                     </select>
                   </label>
-                  <label>Back stake (£) <input id="cs-r4-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Back stake ({sym})">Back stake (£)</span><input id="cs-r4-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Original back odds <input id="cs-r4-back" type="number" min="1.0001" max="10000" step="any" value="5.0"></label>
                   <label>Rule 4 deduction (p in £) <input id="cs-r4-deduction" type="number" min="0" max="90" step="1" value="15"></label>
                   <label>New lay odds <input id="cs-r4-lay" type="number" min="1.0001" max="10000" step="any" value="4.4"></label>
@@ -777,15 +897,15 @@
                   <label>Boosted back odds <input id="cs-ob-boost" type="number" min="1.0001" max="10000" step="any" value="4.0"></label>
                   <label>Normal back odds (optional) <input id="cs-ob-normal" type="number" min="1.0001" max="10000" step="any" value="3.0" placeholder="Optional"></label>
                   <label>Lay odds <input id="cs-ob-lay" type="number" min="1.0001" max="10000" step="any" value="3.1"></label>
-                  <label>Max stake (£) <input id="cs-ob-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
+                  <label><span data-currency-label="Max stake ({sym})">Max stake (£)</span><input id="cs-ob-stake" type="number" min="0.01" max="10000" step="0.01" value="10"></label>
                   <label>Commission (%) <input id="cs-ob-comm" type="number" min="0" max="99.99" step="any" value="2"></label>
                 </div>
               </div>
 
               <div data-calc-panel="rollover" hidden>
                 <div class="fields">
-                  <label>Deposit (£) <input id="cs-roll-deposit" type="number" min="0" max="100000" step="0.01" value="50"></label>
-                  <label>Bonus (£) <input id="cs-roll-bonus" type="number" min="0.01" max="100000" step="0.01" value="50"></label>
+                  <label><span data-currency-label="Deposit ({sym})">Deposit (£)</span><input id="cs-roll-deposit" type="number" min="0" max="100000" step="0.01" value="50"></label>
+                  <label><span data-currency-label="Bonus ({sym})">Bonus (£)</span><input id="cs-roll-bonus" type="number" min="0.01" max="100000" step="0.01" value="50"></label>
                   <label>Wagering multiple (x) <input id="cs-roll-mult" type="number" min="0.1" max="200" step="0.5" value="5"></label>
                   <label>Qualifying loss (%) <input id="cs-roll-ql" type="number" min="0" max="100" step="0.1" value="4"></label>
                   <label>Average odds <input id="cs-roll-odds" type="number" min="1.01" max="10000" step="0.1" value="3.0"></label>
@@ -827,7 +947,7 @@
           <section class="panel">
             <h2>Add a to-do</h2>
             <form id="task-form" method="post">
-              <label>Title <input id="task-title" maxlength="200" placeholder="e.g. Bet £10 get £30 free bets" required></label>
+              <label>Title <input id="task-title" maxlength="200" placeholder="e.g. Bet £10 get £30 free bets" data-currency-placeholder="e.g. Bet {sym}10 get {sym}30 free bets" required></label>
               <label>Bookmaker <select id="task-book" required></select></label>
               <div class="box stack-sm">
                 <div class="fields">
@@ -846,7 +966,7 @@
                       <option value="10">10</option>
                     </select>
                   </label>
-                  <label>Qualifying stake (£) <input id="task-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label><span data-currency-label="Qualifying stake ({sym})">Qualifying stake (£)</span><input id="task-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
                 </div>
                 <div class="fields">
                   <label>Qualifying format
@@ -882,7 +1002,7 @@
                       <option value="10">10</option>
                     </select>
                   </label>
-                  <label>Free bet stake (£) <input id="task-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label><span data-currency-label="Free bet stake ({sym})">Free bet stake (£)</span><input id="task-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
                 </div>
                 <div class="fields">
                   <label>Free bet format
@@ -902,6 +1022,51 @@
                 </div>
                 <label class="check" id="task-returned-label" hidden><input id="task-returned" type="checkbox"> Free bet stake returned</label>
               </div>
+              <div class="box stack-sm">
+                <div class="fields">
+                  <label>Boosted bets
+                    <select id="task-boost-count">
+                      <option value="0" selected>0</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="7">7</option>
+                      <option value="8">8</option>
+                      <option value="9">9</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <label>Boosted stake (£) <input id="task-boost-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label>Profit boost (%) <input id="task-boost-pct" type="number" min="0.1" max="1000" step="0.5" value="25" placeholder="e.g. 25"></label>
+                </div>
+                <div class="fields">
+                  <label>Boosted format
+                    <select id="task-boost-format">
+                      <option value="single">Single</option>
+                      <option value="accumulator">Acca</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="presets" id="task-boost-presets" role="group" aria-label="Quick boosted stake amounts">
+                  <span class="presets-label">Quick stake</span>
+                  <button type="button" class="chip" data-stake="5">£5</button>
+                  <button type="button" class="chip" data-stake="10">£10</button>
+                  <button type="button" class="chip" data-stake="20">£20</button>
+                  <button type="button" class="chip" data-stake="25">£25</button>
+                  <button type="button" class="chip" data-stake="50">£50</button>
+                </div>
+                <div class="presets" id="task-boost-pct-presets" role="group" aria-label="Quick boost percentages">
+                  <span class="presets-label">Boost</span>
+                  <button type="button" class="chip" data-boost="10">+10%</button>
+                  <button type="button" class="chip" data-boost="20">+20%</button>
+                  <button type="button" class="chip" data-boost="25">+25%</button>
+                  <button type="button" class="chip" data-boost="50">+50%</button>
+                  <button type="button" class="chip" data-boost="100">+100%</button>
+                </div>
+              </div>
               <div class="fields">
                 <label>League <select id="task-league"></select></label>
                 <label>Deadline (UK date) <input id="task-due" type="date"></label>
@@ -912,8 +1077,8 @@
                 <div class="fields">
                   <label>Minimum back odds <input id="min-back" type="number" min="1.01" max="10000" step="any"></label>
                   <label>Maximum back odds <input id="max-back" type="number" min="1.01" max="10000" step="any"></label>
-                  <label>Maximum liability (£) <input id="max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
-                  <label>Minimum lay liquidity (£) <input id="min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label><span data-currency-label="Maximum liability ({sym})">Maximum liability (£)</span><input id="max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label><span data-currency-label="Minimum lay liquidity ({sym})">Minimum lay liquidity (£)</span><input id="min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
                 </div>
               </details>
               <label>Offer terms or notes <textarea id="task-note" maxlength="4000" rows="3" placeholder="Qualifying terms, minimum odds, expiry details…"></textarea></label>
@@ -991,7 +1156,7 @@
                       <option value="10">10</option>
                     </select>
                   </label>
-                  <label>Qualifying stake (£) <input id="club-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
+                  <label><span data-currency-label="Qualifying stake ({sym})">Qualifying stake (£)</span><input id="club-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 10"></label>
                 </div>
                 <div class="presets" id="club-qual-presets" role="group" aria-label="Quick qualifying stake amounts">
                   <span class="presets-label">Quick stake</span>
@@ -1019,7 +1184,7 @@
                       <option value="10">10</option>
                     </select>
                   </label>
-                  <label>Free bet stake (£) <input id="club-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
+                  <label><span data-currency-label="Free bet stake ({sym})">Free bet stake (£)</span><input id="club-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
                 </div>
                 <div class="presets" id="club-free-presets" role="group" aria-label="Quick free bet stake amounts">
                   <span class="presets-label">Quick stake</span>
@@ -1038,8 +1203,8 @@
                 <div class="fields">
                   <label>Minimum back odds <input id="club-min-back" type="number" min="1.01" max="10000" step="any"></label>
                   <label>Maximum back odds <input id="club-max-back" type="number" min="1.01" max="10000" step="any"></label>
-                  <label>Maximum liability (£) <input id="club-max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
-                  <label>Minimum lay liquidity (£) <input id="club-min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label><span data-currency-label="Maximum liability ({sym})">Maximum liability (£)</span><input id="club-max-liability" type="number" min="0.01" max="10000000" step="0.01"></label>
+                  <label><span data-currency-label="Minimum lay liquidity ({sym})">Minimum lay liquidity (£)</span><input id="club-min-liquidity" type="number" min="0.01" max="10000000" step="0.01"></label>
                 </div>
               </details>
               <label>Offer terms or notes <textarea id="club-note" maxlength="4000" rows="3" placeholder="Qualifying terms, minimum odds, weekly cut-off…"></textarea></label>
@@ -1210,7 +1375,7 @@
               <h2>Bookies &amp; exchanges with funds</h2>
               <a class="inline-link" href="#bookies">Manage balances</a>
             </div>
-            <p class="muted small">Shows only bookmakers and exchanges where you currently hold cash or free bets (above £0.00).</p>
+            <p class="muted small">Shows only bookmakers and exchanges where you currently hold cash or free bets (above <span data-currency-zero>£0.00</span>).</p>
             <ul class="rows" id="summary-funded-bookies"></ul>
           </section>
         </div>
@@ -1652,7 +1817,7 @@
       </div>
     </div>
     <form id="settlement-form" method="post">
-      <label>Actual net profit or loss (£)
+      <label><span data-currency-label="Actual net profit or loss ({sym})">Actual net profit or loss (£)</span>
         <input id="settlement-net" type="number" min="-10000000" max="10000000" step="0.01" required>
       </label>
       <small>Enter the combined result across both bets. Use a minus sign for a loss.</small>
@@ -1720,7 +1885,7 @@
             <option value="5">5</option>
           </select>
         </label>
-        <label>Free bet stake (£) <input id="daily-bet-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
+        <label><span data-currency-label="Free bet stake ({sym})">Free bet stake (£)</span><input id="daily-bet-free-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="e.g. 5"></label>
       </div>
       <div class="presets" id="daily-bet-free-presets" role="group" aria-label="Quick free bet stakes">
         <span class="presets-label">Quick free bet</span>
@@ -1741,7 +1906,7 @@
             <option value="5">5</option>
           </select>
         </label>
-        <label>Qualifying stake (£) <input id="daily-bet-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="Optional"></label>
+        <label><span data-currency-label="Qualifying stake ({sym})">Qualifying stake (£)</span><input id="daily-bet-qual-stake" type="number" min="0.01" max="10000" step="0.01" placeholder="Optional"></label>
       </div>
       <div class="fields">
         <label>Min back odds <input id="daily-bet-min-odds" type="number" min="1.01" max="10000" step="any" placeholder="Optional"></label>

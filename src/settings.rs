@@ -257,6 +257,7 @@ impl Settings {
     pub fn odds_bounds(self, mode: crate::calculator::Mode) -> (Option<f64>, Option<f64>) {
         match mode {
             crate::calculator::Mode::Freebet => (self.freebet_min_odds, self.freebet_max_odds),
+            crate::calculator::Mode::Boost => (None, None),
             crate::calculator::Mode::Qualifying | crate::calculator::Mode::Manual => {
                 (self.qualifying_min_odds, self.qualifying_max_odds)
             }

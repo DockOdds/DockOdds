@@ -3,17 +3,59 @@
  *
  * Intercepts `/api/*` requests made by the unmodified DockOdds `web/*.js`
  * frontend modules so the exact Rust container UI runs statically on GitHub
- * Pages with sample odds, all 10 integer-pence calculators, bookies, to-dos,
- * weekly bet clubs, daily offers, two-click settlements, theme customiser,
- * and multi-user profiles persisted in localStorage.
+ * Pages with sample odds, all 10 integer-pence calculators, boosted bets
+ * (singles & accas), bookies + linked-gubbed cascade, to-dos + empirical
+ * True EV, weekly bet clubs, daily offers, email offer scanner, two-click
+ * settlements, JSON/CSV export & import, live theme customiser, and
+ * multi-user profiles persisted in localStorage.
  */
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "dockodds_container_demo_v1";
+  const STORAGE_KEY = "dockodds_container_demo_v2";
   const MAX_ODDS = 10000;
   const MAX_STAKE = 10000;
   const MAX_ROLLOVER = 100000;
+  const MIN_BUCKET_SAMPLES = 3;
+
+  const BOOK_HOME = {
+    "10bet": "https://www.10bet.co.uk/sports/",
+    "888sport": "https://www.888sport.com/",
+    bet365: "https://www.bet365.com/",
+    betano: "https://www.betano.co.uk/",
+    betfair: "https://www.betfair.com/sport/",
+    betfred: "https://www.betfred.com/",
+    betmgm: "https://www.betmgm.co.uk/",
+    betuk: "https://www.betuk.com/",
+    betvictor: "https://www.betvictor.com/",
+    betway: "https://betway.com/",
+    boylesports: "https://www.boylesports.com/",
+    coral: "https://sports.coral.co.uk/",
+    ladbrokes: "https://sports.ladbrokes.com/",
+    livescorebet: "https://www.livescorebet.com/",
+    midnite: "https://www.midnite.com/",
+    paddypower: "https://www.paddypower.com/",
+    quinnbet: "https://www.quinnbet.com/",
+    skybet: "https://m.skybet.com/",
+    unibet: "https://www.unibet.co.uk/",
+    virginbet: "https://www.virginbet.com/",
+    williamhill: "https://sports.williamhill.com/",
+  };
+
+  const EXCHANGE_META = {
+    smarkets: { id: "smarkets", name: "Smarkets", deposit_url: "https://smarkets.com/" },
+    betfair_ex_uk: { id: "betfair_ex_uk", name: "Betfair Exchange", deposit_url: "https://www.betfair.com/exchange/plus/" },
+    matchbook: { id: "matchbook", name: "Matchbook", deposit_url: "https://www.matchbook.com/" },
+  };
+
+  const PROVIDER_NAMES = {
+    propline: "PropLine",
+    the_odds_api: "The Odds API",
+    oddspapi: "OddsPapi",
+    manual: "Manual entry",
+  };
+
+  const API_PROVIDERS = ["the_odds_api", "oddspapi", "propline"];
 
   /* -------------------------------------------------------------------------
    * Exact integer-pence calculator maths (mirrors src/calculator.rs & src/calculators.rs)
@@ -57,9 +99,36 @@
     return Number.isFinite(v) && v >= 0 && v <= 100;
   }
 
+  function validBoostPct(v) {
+    return Number.isFinite(v) && v > 0 && v <= 1000;
+  }
+
+  function boostedOdds(back, boostPct) {
+    return 1 + (back - 1) * (1 + boostPct / 100);
+  }
+
   function cleanLabel(raw, fallback) {
     const s = String(raw ?? "").trim();
     return s ? s.slice(0, 120) : fallback;
+  }
+
+  function slugify(raw) {
+    return String(raw ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  }
+
+  function bookIdentity(name) {
+    let lower = String(name ?? "").trim().toLowerCase();
+    for (const suffix of [" united kingdom", " great britain", " uk", "_uk", " (uk)", " sportsbook"]) {
+      if (lower.endsWith(suffix)) {
+        lower = lower.slice(0, -suffix.length);
+        break;
+      }
+    }
+    return lower.replace(/[^a-z0-9]/g, "");
+  }
+
+  function validFeedKey(feed) {
+    return typeof feed === "string" && feed.length <= 64 && /^[a-z0-9_-]*$/i.test(feed);
   }
 
   function cashStakeFor(kind, stake) {
@@ -88,13 +157,17 @@
   }
 
   function calculateCore(prices) {
-    const { back, lay, stake, commission, mode, stake_returned } = prices || {};
+    const { back, lay, stake, commission, mode, stake_returned, boost_pct = 0 } = prices || {};
     if (mode === "manual" || !validOdds(back) || !validOdds(lay) || !validStake(stake) || !validCommission(commission)) {
       throw new ApiError(400, "Enter decimal odds above 1, a positive stake and commission below 100%.");
     }
+    if (mode === "boost" && !validBoostPct(boost_pct)) {
+      throw new ApiError(400, "Enter a profit boost percentage above 0% and up to 1,000%.");
+    }
     const rate = commission / 100;
-    const cashStake = mode === "qualifying" ? stake : 0;
-    const backWin = mode === "freebet" && stake_returned ? stake * back : stake * (back - 1);
+    const cashStake = (mode === "qualifying" || mode === "boost") ? stake : 0;
+    const effectiveBack = mode === "boost" ? boostedOdds(back, boost_pct) : back;
+    const backWin = mode === "freebet" && stake_returned ? stake * effectiveBack : stake * (effectiveBack - 1);
     const layStake = round2((backWin + cashStake) / (lay - rate));
     const liability = layStake * (lay - 1);
     const winP = pence(backWin - liability);
@@ -534,7 +607,7 @@
   }
 
   /* -------------------------------------------------------------------------
-   * Sample Demo Workspace Data (mirrors DockOdds SQLite seed + rich sample activity)
+   * Sample Demo Workspace Data (mirrors DockOdds SQLite seed + rich activity)
    * ------------------------------------------------------------------------- */
 
   function isoOffset(daysOffset, hourUtc = 15, minuteUtc = 0) {
@@ -554,6 +627,13 @@
     const now = new Date();
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsAgo, 1, 0, 0, 0));
     return d.toISOString();
+  }
+
+  function nextQuotaResetDate() {
+    const now = new Date();
+    const y = now.getUTCMonth() === 11 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
+    const m = now.getUTCMonth() === 11 ? 1 : now.getUTCMonth() + 2;
+    return String(y).padStart(4, "0") + "-" + String(m).padStart(2, "0") + "-01";
   }
 
   function defaultSports() {
@@ -600,7 +680,7 @@
         id: "fx_ars_che",
         league: "soccer_epl",
         event: "Arsenal v Chelsea",
-        starts_at: isoOffset(1, 15, 0),
+        starts_at: isoOffset(1, 12, 30),
         outcomes: [
           { selection: "Arsenal", lay: 2.14, avail: 240, backs: { coral: 2.1, bet365: 2.12, skybet: 2.08, paddypower: 2.1, ladbrokes: 2.1, williamhill: 2.1, betfred: 2.08 } },
           { selection: "Draw", lay: 3.6, avail: 118, backs: { coral: 3.5, bet365: 3.55, skybet: 3.5, paddypower: 3.5, ladbrokes: 3.5, williamhill: 3.45 } },
@@ -611,11 +691,22 @@
         id: "fx_liv_avl",
         league: "soccer_epl",
         event: "Liverpool v Aston Villa",
-        starts_at: isoOffset(1, 17, 30),
+        starts_at: isoOffset(1, 15, 0),
         outcomes: [
           { selection: "Liverpool", lay: 1.64, avail: 520, backs: { bet365: 1.62, coral: 1.61, skybet: 1.62, paddypower: 1.62, ladbrokes: 1.61, williamhill: 1.6 } },
           { selection: "Draw", lay: 4.5, avail: 94, backs: { bet365: 4.4, coral: 4.33, skybet: 4.33, paddypower: 4.4, ladbrokes: 4.33, williamhill: 4.33 } },
           { selection: "Aston Villa", lay: 5.8, avail: 78, backs: { bet365: 5.6, coral: 5.5, skybet: 5.5, paddypower: 5.6, ladbrokes: 5.5, williamhill: 5.5 } },
+        ],
+      },
+      {
+        id: "fx_mci_bou",
+        league: "soccer_epl",
+        event: "Man City v Bournemouth",
+        starts_at: isoOffset(1, 17, 30),
+        outcomes: [
+          { selection: "Man City", lay: 1.42, avail: 610, backs: { coral: 1.4, bet365: 1.41, skybet: 1.4, paddypower: 1.4, ladbrokes: 1.4, williamhill: 1.38 } },
+          { selection: "Draw", lay: 5.2, avail: 82, backs: { coral: 5.0, bet365: 5.1, skybet: 5.0, paddypower: 5.0, ladbrokes: 5.0, williamhill: 5.0 } },
+          { selection: "Bournemouth", lay: 8.2, avail: 44, backs: { coral: 7.5, bet365: 7.8, skybet: 7.5, paddypower: 7.5, ladbrokes: 7.5, williamhill: 7.5 } },
         ],
       },
       {
@@ -653,10 +744,20 @@
         id: "fx_lee_sun",
         league: "soccer_efl_champ",
         event: "Leeds v Sunderland",
-        starts_at: isoOffset(1, 12, 30),
+        starts_at: isoOffset(1, 19, 45),
         outcomes: [
           { selection: "Leeds", lay: 1.74, avail: 210, backs: { coral: 1.72, bet365: 1.73, skybet: 1.72, paddypower: 1.72, ladbrokes: 1.72, williamhill: 1.7 } },
           { selection: "Draw", lay: 4.6, avail: 76, backs: { coral: 4.5, bet365: 4.5, skybet: 4.4, paddypower: 4.5, ladbrokes: 4.4, williamhill: 4.4 } },
+        ],
+      },
+      {
+        id: "fx_she_bur",
+        league: "soccer_efl_champ",
+        event: "Sheffield Utd v Burnley",
+        starts_at: isoOffset(2, 19, 45),
+        outcomes: [
+          { selection: "Sheffield Utd", lay: 2.36, avail: 165, backs: { coral: 2.32, bet365: 2.35, skybet: 2.3, paddypower: 2.32, ladbrokes: 2.3, williamhill: 2.3 } },
+          { selection: "Burnley", lay: 3.35, avail: 88, backs: { coral: 3.25, bet365: 3.3, skybet: 3.25, paddypower: 3.25, ladbrokes: 3.25, williamhill: 3.2 } },
         ],
       },
       {
@@ -670,14 +771,93 @@
         ],
       },
       {
+        id: "fx_bar_val",
+        league: "soccer_spain_la_liga",
+        event: "Barcelona v Valencia",
+        starts_at: isoOffset(3, 17, 15),
+        outcomes: [
+          { selection: "Barcelona", lay: 1.54, avail: 380, backs: { bet365: 1.52, coral: 1.51, skybet: 1.52, paddypower: 1.52, ladbrokes: 1.51, williamhill: 1.5 } },
+          { selection: "Draw", lay: 4.9, avail: 74, backs: { bet365: 4.75, coral: 4.7, skybet: 4.7, paddypower: 4.75, ladbrokes: 4.7, williamhill: 4.6 } },
+        ],
+      },
+      {
         id: "fx_chelt_1425",
         league: "horse_racing_uk",
         event: "14:25 Cheltenham",
-        starts_at: isoOffset(0, 14, 25),
+        starts_at: isoOffset(1, 14, 25),
         outcomes: [
           { selection: "Emerald Harbor", lay: 6.2, avail: 62, backs: { skybet: 6.0, bet365: 6.0, coral: 5.8, paddypower: 6.0, williamhill: 6.0, ladbrokes: 5.8 } },
           { selection: "Northern Vale", lay: 3.45, avail: 115, backs: { skybet: 3.4, bet365: 3.4, coral: 3.35, paddypower: 3.4, williamhill: 3.35, ladbrokes: 3.35 } },
         ],
+      },
+      {
+        id: "fx_ascot_1605",
+        league: "horse_racing_uk",
+        event: "16:05 Ascot",
+        starts_at: isoOffset(1, 16, 5),
+        outcomes: [
+          { selection: "Silver Crest", lay: 4.4, avail: 95, backs: { skybet: 4.33, bet365: 4.33, coral: 4.2, paddypower: 4.33, williamhill: 4.2, ladbrokes: 4.2 } },
+          { selection: "Copper Crown", lay: 2.84, avail: 140, backs: { skybet: 2.8, bet365: 2.8, coral: 2.75, paddypower: 2.8, williamhill: 2.75, ladbrokes: 2.75 } },
+        ],
+      },
+    ];
+  }
+
+  function buildSampleGmailOffers() {
+    return [
+      {
+        message_id: "demo-mail-101",
+        email_uid: "101",
+        offer_index: 1,
+        email_offer_count: 1,
+        subject: "Weekend £5 Free Bet Reload Offer",
+        from: "Coral Offers <offers@coral.co.uk>",
+        received_at: isoOffset(0, 8, 15),
+        snippet: "Bet £10 on any Premier League single at min odds 1.50 and get a £5 Free Bet.",
+        matched_keywords: ["free bet", "reload"],
+        detected_book: "coral",
+        detected_book_name: "Coral",
+        qualifying_count: 1,
+        qualifying_stake: 10,
+        qualifying_format: "single",
+        qualifying_acca: null,
+        min_odds: 1.5,
+        free_count: 1,
+        free_stake: 5,
+        reward_format: "single",
+        reward_acca: null,
+        reward_min_odds: null,
+        free_stake_returned: false,
+        score: 96,
+        dismissed: false,
+        added_task_id: null,
+      },
+      {
+        message_id: "demo-mail-102",
+        email_uid: "102",
+        offer_index: 1,
+        email_offer_count: 1,
+        subject: "Football 4-Fold Acca — Get a £5 Free Bet",
+        from: "Sky Bet <offers@skybet.com>",
+        received_at: isoOffset(-1, 16, 40),
+        snippet: "Place £10 on a 4-fold football acca (min 1.20/leg, combined 3.00+) and get a £5 Free Bet.",
+        matched_keywords: ["free bet", "acca"],
+        detected_book: "skybet",
+        detected_book_name: "Sky Bet",
+        qualifying_count: 1,
+        qualifying_stake: 10,
+        qualifying_format: "accumulator",
+        qualifying_acca: { legs: 4, min_leg: 1.2, min_combined: 3.0, max_leg_gap: null, max_gap: null, verified_only: false },
+        min_odds: null,
+        free_count: 1,
+        free_stake: 5,
+        reward_format: "single",
+        reward_acca: null,
+        reward_min_odds: null,
+        free_stake_returned: false,
+        score: 91,
+        dismissed: false,
+        added_task_id: null,
       },
     ];
   }
@@ -824,26 +1004,30 @@
 
     if (seed === "fresh_prospective") {
       return {
+        hasHistoricalSeed: false,
         books: books.map(b => ({
           ...b,
-          value: { ...b.value, category: "prospective", saved_category: "prospective", balance: null, free_bet_balance: null },
+          value: { ...b.value, category: "prospective", saved_category: "prospective", balance: null, free_bet_balance: null, balance_updated_at: null, daily_offer: null },
         })),
         tasks: [],
         clubs: [],
         bets: [],
         dailyDone: {},
         deposits: [],
+        gmailOffers: [],
         exchangeBalances: { smarkets: 0, betfair_ex_uk: 0, matchbook: 0 },
       };
     }
     if (seed === "empty") {
       return {
+        hasHistoricalSeed: false,
         books: [],
         tasks: [],
         clubs: [],
         bets: [],
         dailyDone: {},
         deposits: [],
+        gmailOffers: [],
         exchangeBalances: { smarkets: 0, betfair_ex_uk: 0, matchbook: 0 },
       };
     }
@@ -854,46 +1038,65 @@
         id: "task_coral_q",
         value: {
           book: "coral",
-          title: "Weekend Reload — Bet £10 Get £5",
+          title: "Weekend Reload — Bet £10 Get £5 — Qualifying",
           mode: "qualifying",
           format: "single",
           stake: 10,
-          stake_returned: false,
+          note: "Place £10 on any Premier League match at 1.50+.",
           offer_group: offerGroup,
           offer_label: "Weekend Reload — Bet £10 Get £5",
-          plan: { league: "soccer_epl", due: ukDateString(2), filters: { min_back: 1.5, max_back: 5.0, max_liability: null, min_liquidity: 20 } },
-          offer: { expiry: ukDateString(2), note: "Place £10 on any Premier League match at 1.50+." },
+          acca: null,
+          plan: { league: "soccer_epl", due: ukDateString(2), free_stake_returned: false, boost_pct: null, filters: { min_back: 1.5, max_back: 5.0, max_liability: null, min_liquidity: 20 } },
+          offer: { expiry: ukDateString(2), terms: "Place £10 on any Premier League match at 1.50+." },
         },
       },
       {
         id: "task_coral_fb",
         value: {
           book: "coral",
-          title: "Weekend Reload — £5 Free Bet",
+          title: "Weekend Reload — Bet £10 Get £5 — Free bet",
           mode: "freebet",
           format: "single",
           stake: 5,
-          stake_returned: false,
+          note: "Use on high odds (3.0+) for ~75% SNR extraction.",
           offer_group: offerGroup,
           offer_label: "Weekend Reload — Bet £10 Get £5",
-          plan: { league: "soccer_epl", due: ukDateString(4), filters: { min_back: 3.0, max_back: 10.0, max_liability: null, min_liquidity: null } },
-          offer: { expiry: ukDateString(4), note: "Use on high odds (3.0+) for ~75% SNR extraction." },
+          acca: null,
+          plan: { league: "soccer_epl", due: ukDateString(4), free_stake_returned: false, boost_pct: null, filters: { min_back: 3.0, max_back: 10.0, max_liability: null, min_liquidity: null } },
+          offer: { expiry: ukDateString(4), terms: "Use on high odds (3.0+) for ~75% SNR extraction." },
+        },
+      },
+      {
+        id: "task_b365_boost",
+        value: {
+          book: "bet365",
+          title: "Premier League +25% Profit Boost",
+          mode: "boost",
+          format: "single",
+          stake: 10,
+          note: "25% profit boost token — higher back odds maximise guaranteed locked profit.",
+          offer_group: null,
+          offer_label: null,
+          acca: null,
+          plan: { league: "soccer_epl", due: ukDateString(2), free_stake_returned: false, boost_pct: 25, filters: { min_back: null, max_back: null, max_liability: null, min_liquidity: null } },
+          offer: { expiry: ukDateString(2), terms: "Max £10 stake, 25% profit boost on singles." },
         },
       },
       {
         id: "task_sky_club",
         value: {
           book: "skybet",
-          title: "Sky Bet Club — £5 Free Bet",
+          title: "Sky Bet Club — Free bet",
           mode: "freebet",
           format: "single",
           stake: 5,
-          stake_returned: false,
+          note: "Weekly Bet Club reward.",
           club_id: "club_sky",
           offer_group: "club-sky-wk",
           offer_label: "Sky Bet Club",
-          plan: { league: null, due: ukDateString(3), filters: { min_back: 3.0, max_back: null, max_liability: null, min_liquidity: null } },
-          offer: { expiry: ukDateString(3), note: "Weekly Bet Club reward." },
+          acca: null,
+          plan: { league: null, due: ukDateString(3), free_stake_returned: false, boost_pct: null, filters: { min_back: 3.0, max_back: null, max_liability: null, min_liquidity: null } },
+          offer: { expiry: ukDateString(3), terms: "Weekly Bet Club reward." },
         },
       },
       {
@@ -904,11 +1107,12 @@
           mode: "freebet",
           format: "single",
           stake: 10,
-          stake_returned: false,
+          note: "Reward from Wonder Wheel.",
           offer_group: null,
           offer_label: null,
-          plan: { league: "soccer_epl", due: ukDateString(2), filters: { min_back: 3.5, max_back: 9.0, max_liability: null, min_liquidity: null } },
-          offer: { expiry: ukDateString(2), note: "Reward from Wonder Wheel." },
+          acca: null,
+          plan: { league: "soccer_epl", due: ukDateString(2), free_stake_returned: false, boost_pct: null, filters: { min_back: 3.5, max_back: 9.0, max_liability: null, min_liquidity: null } },
+          offer: { expiry: ukDateString(2), terms: "Reward from Wonder Wheel." },
         },
       },
     ];
@@ -962,7 +1166,7 @@
           selection: "Arsenal",
           mode: "freebet",
           logged_at: isoOffset(0, 10, 30),
-          prices: { back: 3.1, lay: 3.15, stake: 10, commission: 2, mode: "freebet", stake_returned: false },
+          prices: { back: 3.1, lay: 3.15, stake: 10, commission: 2, mode: "freebet", stake_returned: false, boost_pct: 0 },
           expected_pence: 657,
           settlement: null,
           withdrawals: [],
@@ -977,7 +1181,7 @@
           selection: "Liverpool",
           mode: "qualifying",
           logged_at: isoOffset(0, 9, 15),
-          prices: { back: 1.62, lay: 1.64, stake: 10, commission: 2, mode: "qualifying", stake_returned: false },
+          prices: { back: 1.62, lay: 1.64, stake: 10, commission: 2, mode: "qualifying", stake_returned: false, boost_pct: 0 },
           expected_pence: -20,
           settlement: null,
           withdrawals: [],
@@ -994,7 +1198,7 @@
           offer_group: "offer-pp-lastwk",
           offer_label: "Paddy Power Reload",
           logged_at: isoOffset(-2, 14, 0),
-          prices: { back: 4.2, lay: 4.3, stake: 10, commission: 2, mode: "freebet", stake_returned: false },
+          prices: { back: 4.2, lay: 4.3, stake: 10, commission: 2, mode: "freebet", stake_returned: false, boost_pct: 0 },
           expected_pence: 722,
           settlement: { date: ukDateString(-1), net_pence: 722 },
           withdrawals: [{ venue: "bookmaker", account: "paddypower", amount_pence: 3200, withdrawn_at: null }],
@@ -1011,7 +1215,7 @@
           offer_group: "club-sky-wk",
           offer_label: "Sky Bet Club",
           logged_at: isoOffset(-3, 18, 20),
-          prices: { back: 1.72, lay: 1.75, stake: 25, commission: 2, mode: "qualifying", stake_returned: false },
+          prices: { back: 1.72, lay: 1.75, stake: 25, commission: 2, mode: "qualifying", stake_returned: false, boost_pct: 0 },
           expected_pence: -85,
           settlement: { date: ukDateString(-2), net_pence: -85 },
           withdrawals: [{ venue: "exchange", account: "smarkets", amount_pence: 4215, withdrawn_at: isoOffset(-2, 21, 0) }],
@@ -1028,7 +1232,7 @@
           offer_group: "offer-wh-racing",
           offer_label: "William Hill Racing Free Bet",
           logged_at: isoOffset(-4, 13, 45),
-          prices: { back: 6.5, lay: 6.8, stake: 20, commission: 2, mode: "freebet", stake_returned: false },
+          prices: { back: 6.5, lay: 6.8, stake: 20, commission: 2, mode: "freebet", stake_returned: false, boost_pct: 0 },
           expected_pence: 1584,
           settlement: { date: ukDateString(-4), net_pence: 1584 },
           withdrawals: [{ venue: "exchange", account: "smarkets", amount_pence: 11068, withdrawn_at: isoOffset(-3, 10, 0) }],
@@ -1045,7 +1249,7 @@
           offer_group: "offer-pp-lastwk",
           offer_label: "Paddy Power Reload",
           logged_at: isoOffset(-6, 11, 10),
-          prices: { back: 1.85, lay: 1.88, stake: 10, commission: 2, mode: "qualifying", stake_returned: false },
+          prices: { back: 1.85, lay: 1.88, stake: 10, commission: 2, mode: "qualifying", stake_returned: false, boost_pct: 0 },
           expected_pence: -36,
           settlement: { date: ukDateString(-5), net_pence: -36 },
           withdrawals: [],
@@ -1064,12 +1268,14 @@
     ];
 
     return {
+      hasHistoricalSeed: true,
       books,
       tasks,
       clubs,
       bets,
       dailyDone,
       deposits,
+      gmailOffers: buildSampleGmailOffers(),
       exchangeBalances: { smarkets: 342.8, betfair_ex_uk: 85.0, matchbook: 0 },
     };
   }
@@ -1091,6 +1297,9 @@
           default_deposit_amount: 25,
           match_days: 7,
           max_matches: 40,
+          odds_monthly_limit: null,
+          oddspapi_monthly_limit: null,
+          propline_daily_limit: null,
           qualifying_min_odds: 1.5,
           qualifying_max_odds: 5.0,
           freebet_min_odds: 3.0,
@@ -1112,7 +1321,24 @@
         sports: defaultSports(),
         theme: defaultTheme(),
         external_api: { enabled: false, token_configured: false },
-        email_scanner: { enabled: false, configured: false, email: "", host: "imap.gmail.com", port: 993, mailbox: "INBOX", has_password: false, config: { lookback_days: 7, max_messages: 50, keywords: ["free bet", "reload"], filters: { allow_singles: true, allow_accas: true, exclude_bet_builders: true, exclude_non_sports: true }, auto_add_todos: false, delete_after_add: false } },
+        email_scanner: {
+          enabled: false,
+          configured: true,
+          email: "demo-inbox@example.com",
+          host: "imap.gmail.com",
+          port: 993,
+          mailbox: "INBOX",
+          has_password: true,
+          config: {
+            lookback_days: 7,
+            max_messages: 50,
+            keywords: ["free bet", "free bets", "reload", "bet & get", "acca", "money back"],
+            filters: { allow_singles: true, allow_accas: true, exclude_bet_builders: true, exclude_non_sports: true },
+            auto_add_todos: false,
+            delete_after_add: false,
+            last_scan_at: isoOffset(0, 8, 20),
+          },
+        },
       },
       maintenance: {
         config: { bet_retention_days: 180, auto_log_profit: false, profit_strategy: "lesser" },
@@ -1174,26 +1400,144 @@
     return out;
   }
 
+  function leagueDisplayName(key) {
+    for (const sport of store.settings.sports) {
+      const lg = (sport.leagues || []).find(item => item.key === key);
+      if (lg) return lg.name;
+    }
+    return key;
+  }
+
+  /* -------------------------------------------------------------------------
+   * Bookmaker helpers: linked gubbed cascade & link cycle detection (src/books.rs)
+   * ------------------------------------------------------------------------- */
+
+  function computeBlockedSet(books, includeLinked) {
+    const blocked = new Set();
+    for (const b of books) {
+      if ((b.value.saved_category ?? b.value.category) === "gubbed") {
+        blocked.add(b.id);
+      }
+    }
+    if (!includeLinked) return blocked;
+    const queue = [...blocked];
+    while (queue.length) {
+      const id = queue.pop();
+      for (const row of books) {
+        const parent = row.value.related_to;
+        if (!parent) continue;
+        let other = null;
+        if (row.id === id) other = parent;
+        else if (parent === id) other = row.id;
+        if (other && !blocked.has(other)) {
+          blocked.add(other);
+          queue.push(other);
+        }
+      }
+    }
+    return blocked;
+  }
+
+  function checkLinkCycle(books, id, relatedTo) {
+    let next = relatedTo || null;
+    const visited = new Set([id]);
+    while (next) {
+      if (visited.has(next)) {
+        throw new ApiError(400, "That link would create a loop.");
+      }
+      visited.add(next);
+      const row = books.find(b => b.id === next);
+      next = row?.value.related_to || null;
+    }
+  }
+
+  function directoryEntries(data = activeData()) {
+    const blocked = computeBlockedSet(data.books, Boolean(store.settings.value.share_linked_blocks));
+    return data.books
+      .map(row => {
+        const saved_category = row.value.saved_category ?? row.value.category ?? "prospective";
+        const category = blocked.has(row.id) ? "gubbed" : saved_category;
+        return {
+          id: row.id,
+          value: {
+            ...row.value,
+            saved_category,
+            category,
+          },
+        };
+      })
+      .sort((a, b) => a.value.name.toLowerCase().localeCompare(b.value.name.toLowerCase()));
+  }
+
+  function visibleBooks(data = activeData()) {
+    return directoryEntries(data)
+      .filter(row => row.value.category !== "gubbed")
+      .map(row => ({
+        id: row.id,
+        value: {
+          name: row.value.name,
+          feed: row.value.feed,
+          related_to: row.value.related_to,
+          saved_category: row.value.saved_category,
+        },
+      }));
+  }
+
+  function pruneBlockedWork(data = activeData()) {
+    const blocked = computeBlockedSet(data.books, Boolean(store.settings.value.share_linked_blocks));
+    if (!blocked.size) return;
+    for (const row of data.books) {
+      if (blocked.has(row.id)) {
+        row.value.daily_offer = null;
+        delete data.dailyDone[row.id];
+      }
+    }
+    data.tasks = data.tasks.filter(t => !blocked.has(t.value.book));
+  }
+
+  function assertBookActive(data, bookId) {
+    const entries = directoryEntries(data);
+    const entry = entries.find(b => b.id === bookId);
+    if (!entry) throw new ApiError(404, "Choose a saved bookmaker.");
+    if (entry.value.category === "gubbed") throw new ApiError(400, "This bookmaker is blocked.");
+    return entry;
+  }
+
+  function bookHomepageUrl(row) {
+    const keys = [
+      row?.value.feed?.toLowerCase(),
+      row?.id?.toLowerCase(),
+      bookIdentity(row?.value.name),
+    ].filter(Boolean);
+    for (const k of keys) {
+      if (BOOK_HOME[k]) return BOOK_HOME[k];
+    }
+    return row?.value.daily_offer?.url || null;
+  }
+
   function buildProfilesPayload() {
     const cur = activeProfile();
     return {
       active_id: cur.id,
       active_name: cur.name,
-      items: store.profiles.map(p => ({
-        id: p.id,
-        name: p.name,
-        is_default: Boolean(p.is_default),
-        active: p.id === cur.id,
-        book_count: p.data.books.length,
-        good_count: p.data.books.filter(b => b.value.category === "good").length,
-      })),
+      items: store.profiles.map(p => {
+        const dir = directoryEntries(p.data);
+        return {
+          id: p.id,
+          name: p.name,
+          is_default: Boolean(p.is_default),
+          active: p.id === cur.id,
+          book_count: dir.length,
+          good_count: dir.filter(b => b.value.category === "good").length,
+        };
+      }),
     };
   }
 
   function buildDailyBoard() {
     const data = activeData();
     const today = ukDateString(0);
-    const items = data.books
+    const items = directoryEntries(data)
       .filter(b => b.value.category !== "gubbed" && b.value.daily_offer && b.value.daily_offer.enabled)
       .map(b => {
         const completion = data.dailyDone[b.id] || null;
@@ -1215,35 +1559,45 @@
     };
   }
 
+  function providerLimit(prov) {
+    const defaults = { the_odds_api: 500, oddspapi: 250, propline: 1000 };
+    return store.settings.api_limits?.[prov] ?? defaults[prov] ?? 500;
+  }
+
+  function providerPeriod(prov) {
+    return prov === "propline" ? "daily" : "monthly";
+  }
+
+  function buildAvailableProviders() {
+    return API_PROVIDERS
+      .filter(id => Boolean(store.settings.keys[id]))
+      .map(id => ({ id, name: PROVIDER_NAMES[id], active: id === store.settings.provider }));
+  }
+
   function buildSettingsPayload() {
     const s = store.settings;
     const daily = buildDailyBoard();
     const tomorrow = ukDateString(1);
-    const nextMonth = monthStartIso(-1).slice(0, 10);
-    const api_usage = [
-      {
-        provider: "propline",
-        active: s.provider === "propline",
-        period: "daily",
-        spent: s.api_spent.propline ?? 14,
-        limit: s.api_limits.propline ?? 1000,
-        remaining: Math.max(0, (s.api_limits.propline ?? 1000) - (s.api_spent.propline ?? 14)),
-        checked_at: store.lastRefreshedAt,
-        resets_on: tomorrow,
-      },
-    ];
-    if (s.keys.the_odds_api) {
+    const nextMonth = nextQuotaResetDate();
+    const api_usage = [];
+    for (const prov of API_PROVIDERS) {
+      if (!s.keys[prov]) continue;
+      const period = providerPeriod(prov);
+      const spent = s.api_spent[prov] ?? 0;
+      const limit = providerLimit(prov);
       api_usage.push({
-        provider: "the_odds_api",
-        active: s.provider === "the_odds_api",
-        period: "monthly",
-        spent: s.api_spent.the_odds_api ?? 0,
-        limit: s.api_limits.the_odds_api ?? 500,
-        remaining: Math.max(0, (s.api_limits.the_odds_api ?? 500) - (s.api_spent.the_odds_api ?? 0)),
+        provider: prov,
+        active: s.provider === prov,
+        period,
+        spent,
+        limit,
+        remaining: Math.max(0, limit - spent),
         checked_at: store.lastRefreshedAt,
-        resets_on: nextMonth,
+        last_refreshed_at: store.lastRefreshedAt,
+        resets_on: period === "daily" ? tomorrow : nextMonth,
       });
     }
+    api_usage.sort((a, b) => Number(b.active) - Number(a.active));
     return {
       provider: s.provider,
       value: s.value,
@@ -1265,7 +1619,7 @@
   function buildClubsPayload() {
     const data = activeData();
     const now = new Date();
-    const day = (now.getUTCDay() + 6) % 7; // Mon=0
+    const day = (now.getUTCDay() + 6) % 7;
     const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - day));
     const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
     const clubs = data.clubs.map(c => {
@@ -1283,16 +1637,107 @@
     };
   }
 
+  /* -------------------------------------------------------------------------
+   * Empirical True EV Model (mirrors src/ev.rs)
+   * ------------------------------------------------------------------------- */
+
+  function bucketRateFromTotals(count, stakeP, netP, defaultRate, minRate, maxRate) {
+    let rate = defaultRate;
+    let from_history = false;
+    if (count >= MIN_BUCKET_SAMPLES && stakeP > 0) {
+      rate = Math.min(maxRate, Math.max(minRate, netP / stakeP));
+      from_history = true;
+    }
+    return {
+      rate,
+      rate_pct: Math.round(rate * 10000) / 100,
+      sample_size: count,
+      total_stake_pence: stakeP,
+      total_net_pence: netP,
+      from_history,
+    };
+  }
+
+  function computeHistoricalRates(data = activeData()) {
+    const s = store.settings.value;
+    const acc = () => ({ count: 0, stake: 0, net: 0 });
+    const qs = acc();
+    const qa = acc();
+    const fsSnr = acc();
+    const fsSr = acc();
+    const fa = acc();
+
+    for (const row of data.bets) {
+      const bet = row.value;
+      if (bet.mode === "manual" || bet.mode === "boost") continue;
+      const isAcca = Boolean(bet.acca?.legs?.length);
+      const stake = bet.prices?.stake ?? (bet.acca?.stake_pence != null ? bet.acca.stake_pence / 100 : null);
+      const netP = bet.settlement?.net_pence ?? bet.expected_pence;
+      if (!Number.isFinite(stake) || stake <= 0 || netP == null) continue;
+      const stakeP = pence(stake);
+      const sr = Boolean(bet.prices?.stake_returned ?? bet.acca?.stake_returned);
+      const target = bet.mode === "qualifying"
+        ? (isAcca ? qa : qs)
+        : (isAcca ? fa : (sr ? fsSr : fsSnr));
+      target.count += 1;
+      target.stake += stakeP;
+      target.net += netP;
+    }
+
+    const fbQual = -Math.min(50, Math.max(0, Number(s.ev_qualifying_loss_pct ?? 5.0))) / 100;
+    const fbFreeSnr = Math.min(100, Math.max(10, Number(s.ev_freebet_snr_pct ?? 75.0))) / 100;
+    return {
+      qualifying_single: bucketRateFromTotals(qs.count, qs.stake, qs.net, fbQual, -0.5, 0.1),
+      qualifying_acca: bucketRateFromTotals(qa.count, qa.stake, qa.net, -0.12, -0.6, 0.1),
+      freebet_single_snr: bucketRateFromTotals(fsSnr.count, fsSnr.stake, fsSnr.net, fbFreeSnr, 0.1, 1.0),
+      freebet_single_sr: bucketRateFromTotals(fsSr.count, fsSr.stake, fsSr.net, 0.95, 0.3, 1.1),
+      freebet_acca: bucketRateFromTotals(fa.count, fa.stake, fa.net, 0.65, 0.1, 1.0),
+      min_ev_threshold: Number(s.ev_min_threshold ?? 0.0),
+      auto_prune: Boolean(s.ev_auto_prune ?? true),
+    };
+  }
+
+  function bucketForLeg(rates, mode, format, stakeReturned) {
+    if (mode === "qualifying") return format === "accumulator" ? rates.qualifying_acca : rates.qualifying_single;
+    if (mode === "freebet") {
+      if (format === "accumulator") return rates.freebet_acca;
+      return stakeReturned ? rates.freebet_single_sr : rates.freebet_single_snr;
+    }
+    return { rate: 0 };
+  }
+
+  function evaluateOfferLegs(rates, legs) {
+    if (!legs.length) return { evaluable: false, expected_qual_pence: 0, expected_free_pence: 0, true_ev: 0, profitable: true };
+    let qualP = 0;
+    let freeP = 0;
+    let hasEvaluable = false;
+    for (const leg of legs) {
+      if (leg.mode === "boost" || leg.mode === "manual") continue;
+      const stake = Number(leg.stake);
+      if (!Number.isFinite(stake) || stake <= 0) {
+        return { evaluable: false, expected_qual_pence: 0, expected_free_pence: 0, true_ev: 0, profitable: true };
+      }
+      hasEvaluable = true;
+      const b = bucketForLeg(rates, leg.mode, leg.format || "single", Boolean(leg.stake_returned));
+      const delta = pence(stake * b.rate);
+      if (leg.mode === "qualifying") qualP += delta;
+      else if (leg.mode === "freebet") freeP += delta;
+    }
+    if (!hasEvaluable) return { evaluable: false, expected_qual_pence: 0, expected_free_pence: 0, true_ev: 0, profitable: true };
+    const totalP = qualP + freeP;
+    const trueEv = pounds(totalP);
+    return {
+      evaluable: true,
+      expected_qual_pence: qualP,
+      expected_free_pence: freeP,
+      true_ev: round2Signed(trueEv),
+      profitable: trueEv >= rates.min_ev_threshold,
+    };
+  }
+
   function buildEvReport() {
     const data = activeData();
-    const s = store.settings.value;
-    const rates = {
-      qualifying_single: { rate_pct: -(s.ev_qualifying_loss_pct ?? 5.0), sample_size: 8, from_history: true },
-      qualifying_acca: { rate_pct: -8.5, sample_size: 0, from_history: false },
-      freebet_single_snr: { rate_pct: s.ev_freebet_snr_pct ?? 75.0, sample_size: 6, from_history: true },
-      freebet_single_sr: { rate_pct: 94.0, sample_size: 0, from_history: false },
-      freebet_acca: { rate_pct: 62.0, sample_size: 0, from_history: false },
-    };
+    const rates = computeHistoricalRates(data);
     const grouped = new Map();
     for (const row of data.tasks) {
       const key = row.value.offer_group || row.id;
@@ -1302,39 +1747,33 @@
     }
     const offers = [];
     for (const [key, rows] of grouped.entries()) {
-      let ev = 0;
-      let evaluable = true;
-      for (const r of rows) {
-        const stake = Number(r.value.stake);
-        if (!Number.isFinite(stake) || stake <= 0) { evaluable = false; break; }
-        if (r.value.mode === "qualifying") ev += stake * (rates.qualifying_single.rate_pct / 100);
-        else if (r.value.mode === "freebet") ev += stake * ((r.value.stake_returned ? rates.freebet_single_sr.rate_pct : rates.freebet_single_snr.rate_pct) / 100);
-      }
+      const ev = evaluateOfferLegs(rates, rows.map(r => ({
+        mode: r.value.mode,
+        format: r.value.format || "single",
+        stake: r.value.stake,
+        stake_returned: Boolean(r.value.plan?.free_stake_returned),
+      })));
       offers.push({
         group: key,
         task_ids: rows.map(r => r.id),
-        ev: {
-          evaluable,
-          true_ev: round2Signed(ev),
-          profitable: ev >= (s.ev_min_threshold ?? 0),
-        },
+        ev,
       });
     }
     return { rates, offers, evaluated_offers: offers.filter(o => o.ev.evaluable).length, removed_tasks: 0, removed_offers: 0 };
   }
 
+  /* -------------------------------------------------------------------------
+   * Deposits & Ledger Reports
+   * ------------------------------------------------------------------------- */
+
   function buildDepositsReport() {
     const data = activeData();
-    const exMeta = [
-      { id: "smarkets", name: "Smarkets", deposit_url: "https://smarkets.com/" },
-      { id: "betfair_ex_uk", name: "Betfair Exchange", deposit_url: "https://www.betfair.com/exchange/plus/" },
-      { id: "matchbook", name: "Matchbook", deposit_url: "https://www.matchbook.com/" },
-    ];
+    const dir = directoryEntries(data);
     const netFor = (kind, id) => data.deposits
       .filter(d => d.venue_kind === kind && d.venue_id === id)
       .reduce((s, d) => s + (d.direction === "withdrawal" ? -d.amount_pence : d.amount_pence), 0);
 
-    const exchanges = exMeta.map(e => {
+    const exchanges = Object.values(EXCHANGE_META).map(e => {
       const bal = data.exchangeBalances[e.id] ?? 0;
       return {
         id: e.id,
@@ -1346,7 +1785,7 @@
         updated_at: store.lastRefreshedAt,
       };
     });
-    const bookmakers = data.books.map(b => {
+    const bookmakers = dir.map(b => {
       const bal = b.value.balance ?? 0;
       return {
         id: b.id,
@@ -1354,7 +1793,7 @@
         balance: b.value.balance,
         balance_pence: pence(bal),
         net_deposited_pence: netFor("bookmaker", b.id),
-        deposit_url: b.value.daily_offer?.url || null,
+        deposit_url: bookHomepageUrl(b),
       };
     });
     const total_balance_pence = exchanges.reduce((s, e) => s + e.balance_pence, 0)
@@ -1386,20 +1825,26 @@
     }
     const pending_withdrawal_pence = withdrawals.reduce((s, w) => s + w.amount_pence, 0);
 
-    // 6-month breakdown (5 historical months + live current month from settled bets)
-    const hist = [
-      { monthsAgo: 5, net: 8420, entries: 11 },
-      { monthsAgo: 4, net: 11260, entries: 14 },
-      { monthsAgo: 3, net: 9640, entries: 12 },
-      { monthsAgo: 2, net: 13480, entries: 16 },
-      { monthsAgo: 1, net: 12150, entries: 15 },
-    ];
+    const hist = data.hasHistoricalSeed
+      ? [
+        { monthsAgo: 5, net: 8420, entries: 11 },
+        { monthsAgo: 4, net: 11260, entries: 14 },
+        { monthsAgo: 3, net: 9640, entries: 12 },
+        { monthsAgo: 2, net: 13480, entries: 16 },
+        { monthsAgo: 1, net: 12150, entries: 15 },
+      ]
+      : [
+        { monthsAgo: 5, net: 0, entries: 0 },
+        { monthsAgo: 4, net: 0, entries: 0 },
+        { monthsAgo: 3, net: 0, entries: 0 },
+        { monthsAgo: 2, net: 0, entries: 0 },
+        { monthsAgo: 1, net: 0, entries: 0 },
+      ];
     const months = [
       ...hist.map(h => ({ start: monthStartIso(h.monthsAgo), net_pence: h.net, entries: h.entries })),
       { start: monthStartIso(0), net_pence: realised_pence, entries: settled.length },
     ];
 
-    // Linked offers rollup
     const offerMap = new Map();
     for (const b of data.bets) {
       const g = b.value.offer_group;
@@ -1425,12 +1870,39 @@
         entry.freebet_pence += val;
       }
       entry.net_pence += val;
+      if (b.value.logged_at > entry.last_activity_at) entry.last_activity_at = b.value.logged_at;
       if (!b.value.settlement || entry.pending_todos > 0) entry.status = "in_progress";
       offerMap.set(g, entry);
     }
 
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const nowDate = new Date();
+    const monOffset = (nowDate.getUTCDay() + 6) % 7;
+    const weekStartMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - monOffset);
+    let thisWeek = 0;
+    let last7 = 0;
+    let last30 = 0;
+    const activeDays = new Set();
+    let lastLoggedAt = null;
+    for (const b of data.bets) {
+      const ts = Date.parse(b.value.logged_at);
+      if (!Number.isFinite(ts)) continue;
+      if (!lastLoggedAt || ts > Date.parse(lastLoggedAt)) lastLoggedAt = b.value.logged_at;
+      if (ts >= weekStartMs) thisWeek += 1;
+      if (nowMs - ts <= 7 * dayMs) last7 += 1;
+      if (nowMs - ts <= 30 * dayMs) {
+        last30 += 1;
+        activeDays.add(b.value.logged_at.slice(0, 10));
+      }
+    }
+    const extra30 = data.hasHistoricalSeed ? 12 : 0;
+    const extraDays = data.hasHistoricalSeed ? 7 : 0;
+    const total30 = last30 + extra30;
+
     const totalHistoricalPence = hist.reduce((s, h) => s + h.net, 0);
     const totalHistoricalCount = hist.reduce((s, h) => s + h.entries, 0);
+    const manualBets = data.bets.filter(b => b.value.mode === "manual");
     return {
       realised_pence: realised_pence + totalHistoricalPence,
       realised_count: settled.length + totalHistoricalCount,
@@ -1447,58 +1919,243 @@
       months,
       offers: [...offerMap.values()],
       activity: {
-        this_week: data.bets.length,
-        last_7_days: data.bets.length,
-        last_30_days: data.bets.length + 14,
-        active_days_30d: 11,
-        bets_per_week: 5.2,
-        last_logged_at: data.bets[0]?.value.logged_at ?? null,
+        this_week: thisWeek,
+        last_7_days: last7,
+        last_30_days: total30,
+        active_days_30d: Math.min(30, activeDays.size + extraDays),
+        bets_per_week: round2Signed((total30 * 7) / 30),
+        last_logged_at: lastLoggedAt,
       },
-      manual: { realised_pence: 0, open_expected_pence: 0, recent: [] },
+      manual: {
+        realised_pence: manualBets.filter(b => b.value.settlement).reduce((s, b) => s + b.value.settlement.net_pence, 0),
+        open_expected_pence: manualBets.filter(b => !b.value.settlement).reduce((s, b) => s + (b.value.expected_pence ?? 0), 0),
+        recent: manualBets.slice(0, 15).map(b => ({
+          event: b.value.event,
+          book: b.value.book,
+          logged_at: b.value.logged_at,
+          realised: Boolean(b.value.settlement),
+          amount_pence: b.value.settlement?.net_pence ?? b.value.expected_pence,
+        })),
+      },
     };
   }
 
-  function resolveBookFeed(bookId) {
+  /* -------------------------------------------------------------------------
+   * Odds Search, Accas & Refresh Engine
+   * ------------------------------------------------------------------------- */
+
+  function hasDirectFeed(feedKey, leagueKey, sportLeagues) {
+    if (!feedKey) return false;
+    return sampleFixtures.some(fx => {
+      if (leagueKey && fx.league !== leagueKey) return false;
+      if (sportLeagues && !sportLeagues.has(fx.league)) return false;
+      return fx.outcomes.some(o => o.backs[feedKey] != null);
+    });
+  }
+
+  function resolveBookFeed(bookId, leagueKey = null, sportLeagues = null) {
     const data = activeData();
-    const row = data.books.find(b => b.id === bookId);
-    if (!row) return { feed: bookId, mappedFrom: null };
-    if (row.value.related_to) {
-      const target = data.books.find(b => b.id === row.value.related_to);
-      if (target) return { feed: target.value.feed || target.id, mappedFrom: target.value.name };
+    const dir = directoryEntries(data);
+    const row = dir.find(b => b.id === bookId);
+    if (!row) return { feed: null, feedLinked: false, mappedFrom: null, bookRow: null };
+
+    const visited = new Set([row.id]);
+    let cur = row;
+    let mappedFrom = null;
+    while (cur) {
+      const feed = cur.value.feed || "";
+      if (feed && hasDirectFeed(feed, leagueKey, sportLeagues)) {
+        return { feed, feedLinked: true, mappedFrom, bookRow: row };
+      }
+      const nextIdVal = cur.value.related_to;
+      if (!nextIdVal || visited.has(nextIdVal)) break;
+      visited.add(nextIdVal);
+      const nextRow = dir.find(b => b.id === nextIdVal);
+      if (!nextRow) break;
+      mappedFrom = nextRow.value.name;
+      cur = nextRow;
     }
-    return { feed: row.value.feed || row.id, mappedFrom: null };
+    return { feed: null, feedLinked: false, mappedFrom, bookRow: row };
+  }
+
+  function buildSimilarBooks(bookId, leagueKey, sportLeagues) {
+    const dir = directoryEntries(activeData());
+    const out = [];
+    for (const b of dir) {
+      if (b.id === bookId || b.value.category === "gubbed") continue;
+      const feed = b.value.feed;
+      if (!feed) continue;
+      const fixtures = sampleFixtures.filter(fx => {
+        if (leagueKey && fx.league !== leagueKey) return false;
+        if (sportLeagues && !sportLeagues.has(fx.league)) return false;
+        return fx.outcomes.some(o => o.backs[feed] != null);
+      }).length;
+      if (fixtures > 0) out.push({ id: b.id, name: b.value.name, fixtures });
+    }
+    out.sort((a, b) => b.fixtures - a.fixtures || a.name.localeCompare(b.name));
+    return out;
+  }
+
+  function resolveExchangeLink(provider) {
+    const s = store.settings.value;
+    if (provider === "oddspapi" && s.exchange === "smarkets") {
+      if (s.matched_exchange && EXCHANGE_META[s.matched_exchange]) {
+        return { exchangeLinked: true, mappedExchange: EXCHANGE_META[s.matched_exchange].name, similarExchanges: [] };
+      }
+      return {
+        exchangeLinked: false,
+        mappedExchange: null,
+        similarExchanges: [{ id: "betfair_ex_uk", name: "Betfair Exchange", fixtures: sampleFixtures.length }],
+      };
+    }
+    return { exchangeLinked: true, mappedExchange: null, similarExchanges: [] };
+  }
+
+  function resolveTaskForScope(scope) {
+    if (!scope?.task_id) return null;
+    const found = activeData().tasks.find(t => t.id === scope.task_id);
+    if (!found) throw new ApiError(404, "To-do not found.");
+    return found;
+  }
+
+  function isTaskDeadlinePassed(task) {
+    if (!task) return false;
+    const today = ukDateString(0);
+    const dates = [task.value.plan?.due, task.value.offer?.expiry].filter(Boolean);
+    return dates.some(d => d < today);
+  }
+
+  function matchLinksFor(bookRow, exchangeId) {
+    const backUrl = bookHomepageUrl(bookRow);
+    const layUrl = EXCHANGE_META[exchangeId]?.deposit_url || null;
+    return {
+      back: backUrl ? { url: backUrl, kind: "homepage" } : null,
+      lay: layUrl ? { url: layUrl, kind: "homepage" } : null,
+    };
+  }
+
+  function fixtureWithinDays(fx, days) {
+    const ts = Date.parse(fx.starts_at);
+    if (!Number.isFinite(ts)) return true;
+    const horizon = Date.now() + Math.max(1, days) * 24 * 60 * 60 * 1000;
+    return ts >= Date.now() - 60 * 60 * 1000 && ts <= horizon;
   }
 
   function scoreMatches(scope) {
     const s = store.settings;
     const provider = s.provider;
-    if (provider === "manual") {
-      return { provider, feed_linked: true, exchange_linked: true, last_refreshed_at: store.lastRefreshedAt, matches: [] };
-    }
-    const { feed, mappedFrom } = resolveBookFeed(scope.book || "coral");
-    const stake = validStake(Number(scope.stake)) ? Number(scope.stake) : (s.value.stake || 10);
-    const mode = scope.mode === "freebet" ? "freebet" : "qualifying";
-    const stakeReturned = Boolean(scope.stake_returned);
-    const commission = s.value.commission ?? 2;
-    const moneyBack = scope.money_back || null;
-    const sportLeagues = scope.sport
-      ? new Set((s.sports.find(sp => sp.id === scope.sport)?.leagues ?? []).map(l => l.key))
+    const task = resolveTaskForScope(scope);
+    const bookId = task?.value.book || scope.book || "coral";
+    const leagueKey = task?.value.plan?.league || scope.league || null;
+    const sportId = scope.sport || null;
+    const sportLeagues = !leagueKey && sportId
+      ? new Set((s.sports.find(sp => sp.id === sportId)?.leagues ?? []).map(l => l.key))
       : null;
 
-    const minBack = scope.filters?.min_back ?? (mode === "qualifying" ? s.value.qualifying_min_odds : s.value.freebet_min_odds);
-    const maxBack = scope.filters?.max_back ?? (mode === "qualifying" ? s.value.qualifying_max_odds : s.value.freebet_max_odds);
+    if (isTaskDeadlinePassed(task)) {
+      return {
+        provider,
+        sport: sportId,
+        next_3_days: !leagueKey,
+        deadline_passed: true,
+        feed_linked: true,
+        exchange_linked: true,
+        similar_books: [],
+        similar_exchanges: [],
+        available_providers: buildAvailableProviders(),
+        last_refreshed_at: store.lastRefreshedAt,
+        matches: [],
+      };
+    }
+
+    if (provider === "manual") {
+      return {
+        provider,
+        sport: sportId,
+        next_3_days: !leagueKey,
+        deadline_passed: false,
+        feed_linked: true,
+        exchange_linked: true,
+        similar_books: [],
+        similar_exchanges: [],
+        available_providers: buildAvailableProviders(),
+        last_refreshed_at: store.lastRefreshedAt,
+        matches: [],
+      };
+    }
+
+    const { exchangeLinked, mappedExchange, similarExchanges } = resolveExchangeLink(provider);
+    if (!exchangeLinked) {
+      return {
+        provider,
+        sport: sportId,
+        next_3_days: !leagueKey,
+        deadline_passed: false,
+        feed_linked: true,
+        exchange_linked: false,
+        mapped_from: null,
+        mapped_exchange: null,
+        similar_books: [],
+        similar_exchanges: similarExchanges,
+        available_providers: buildAvailableProviders(),
+        last_refreshed_at: store.lastRefreshedAt,
+        matches: [],
+      };
+    }
+
+    const { feed, feedLinked, mappedFrom, bookRow } = resolveBookFeed(bookId, leagueKey, sportLeagues);
+    if (!feedLinked) {
+      return {
+        provider,
+        sport: sportId,
+        next_3_days: !leagueKey,
+        deadline_passed: false,
+        feed_linked: false,
+        exchange_linked: true,
+        mapped_from: mappedFrom,
+        mapped_exchange: mappedExchange,
+        similar_books: buildSimilarBooks(bookId, leagueKey, sportLeagues),
+        similar_exchanges: [],
+        available_providers: buildAvailableProviders(),
+        last_refreshed_at: store.lastRefreshedAt,
+        matches: [],
+      };
+    }
+
+    const rawMode = task?.value.mode || scope.mode || "qualifying";
+    const mode = rawMode === "freebet" ? "freebet" : rawMode === "boost" ? "boost" : "qualifying";
+    const stake = validStake(Number(task?.value.stake ?? scope.stake))
+      ? Number(task?.value.stake ?? scope.stake)
+      : (s.value.stake || 10);
+    const stakeReturned = task ? Boolean(task.value.plan?.free_stake_returned) : Boolean(scope.stake_returned);
+    const boostPct = mode === "boost" ? Number(task?.value.plan?.boost_pct ?? scope.boost_pct ?? 25) : 0;
+    if (mode === "boost" && !validBoostPct(boostPct)) {
+      throw new ApiError(400, "Enter a profit boost percentage above 0% and up to 1,000%.");
+    }
+    const commission = s.value.commission ?? 2;
+    const moneyBack = scope.money_back || null;
+    const tf = task?.value.plan?.filters || scope.filters || {};
+    const openStandalone = !task && (mode === "boost" || Boolean(moneyBack));
+    const minBack = tf.min_back ?? (openStandalone ? null : mode === "freebet" ? s.value.freebet_min_odds : s.value.qualifying_min_odds);
+    const maxBack = tf.max_back ?? (openStandalone ? null : mode === "freebet" ? s.value.freebet_max_odds : s.value.qualifying_max_odds);
+    const maxLiab = tf.max_liability ?? null;
+    const minLiq = tf.min_liquidity ?? null;
+    const matchDays = s.value.match_days || 7;
 
     const matches = [];
     for (const fx of sampleFixtures) {
-      if (scope.league && fx.league !== scope.league) continue;
+      if (leagueKey && fx.league !== leagueKey) continue;
       if (sportLeagues && !sportLeagues.has(fx.league)) continue;
+      if (!leagueKey && !fixtureWithinDays(fx, matchDays)) continue;
       for (const out of fx.outcomes) {
-        const back = out.backs[feed] ?? out.backs.coral;
+        const back = out.backs[feed];
         if (!back) continue;
         if (minBack != null && back < minBack) continue;
         if (maxBack != null && back > maxBack) continue;
+        if (minLiq != null && out.avail < minLiq) continue;
         const lay = out.lay;
-        const prices = { back, lay, stake, commission, mode, stake_returned: stakeReturned };
+        const prices = { back, lay, stake, commission, mode, stake_returned: stakeReturned, boost_pct: boostPct };
+        const boosted_back = mode === "boost" ? Math.round(boostedOdds(back, boostPct) * 10000) / 10000 : null;
         let result = calculateCore(prices);
         let mbResult = null;
         if (moneyBack) {
@@ -1518,6 +2175,7 @@
             expected_pence: mbResult.expected_pence,
           };
         }
+        if (maxLiab != null && result.liability > maxLiab) continue;
         const status = out.avail >= result.lay_stake ? "ready" : "check_liquidity";
         matches.push({
           fixture: { id: fx.id, league: fx.league, starts_at: fx.starts_at },
@@ -1526,10 +2184,11 @@
           status,
           prices,
           result,
+          boosted_back,
           money_back: mbResult,
           odds_diff: round2Signed(Math.abs(lay - back)),
           available: out.avail,
-          links: null,
+          links: matchLinksFor(bookRow, s.value.exchange),
         });
       }
     }
@@ -1537,10 +2196,16 @@
     matches.sort((a, b) => (b.result.expected_pence - a.result.expected_pence) || (a.odds_diff - b.odds_diff));
     return {
       provider,
+      sport: sportId,
+      next_3_days: !leagueKey,
+      deadline_passed: false,
       feed_linked: true,
       exchange_linked: true,
       mapped_from: mappedFrom,
-      mapped_exchange: null,
+      mapped_exchange: mappedExchange,
+      similar_books: [],
+      similar_exchanges: [],
+      available_providers: buildAvailableProviders(),
       last_refreshed_at: store.lastRefreshedAt,
       matches: matches.slice(0, s.value.max_matches || 40),
     };
@@ -1548,56 +2213,165 @@
 
   function searchAccas(req) {
     const s = store.settings;
-    const legsNeeded = Math.min(6, Math.max(2, Number(req.legs) || 3));
-    const { feed, mappedFrom } = resolveBookFeed(req.book || "coral");
-    const minLeg = Number(req.min_leg) || 1.0;
-    const maxLegGap = req.max_leg_gap != null ? Number(req.max_leg_gap) : Infinity;
-    const minCombined = Number(req.min_combined) || 1.0;
-    const maxGap = req.max_gap != null ? Number(req.max_gap) : Infinity;
-    const stake = validStake(Number(req.stake)) ? Number(req.stake) : 10;
-    const sportLeagues = req.sport
-      ? new Set((s.sports.find(sp => sp.id === req.sport)?.leagues ?? []).map(l => l.key))
+    const provider = s.provider;
+    const task = resolveTaskForScope(req);
+    const bookId = task?.value.book || req.book || "coral";
+    const leagueKey = task?.value.plan?.league || req.league || null;
+    const sportId = req.sport || null;
+    const sportLeagues = !leagueKey && sportId
+      ? new Set((s.sports.find(sp => sp.id === sportId)?.leagues ?? []).map(l => l.key))
       : null;
 
+    if (isTaskDeadlinePassed(task)) {
+      return {
+        provider, deadline_passed: true, feed_linked: true, exchange_linked: true,
+        similar_books: [], similar_exchanges: [], available_providers: buildAvailableProviders(),
+        fixtures: 0, limited: false, saved_snapshots: 1, fresh_snapshots: 1, expired_fixtures: 0, filtered_fixtures: 0,
+        last_refreshed_at: store.lastRefreshedAt, accas: [],
+      };
+    }
+
+    if (provider === "manual") {
+      return {
+        provider, deadline_passed: false, feed_linked: true, exchange_linked: true,
+        similar_books: [], similar_exchanges: [], available_providers: buildAvailableProviders(),
+        fixtures: 0, limited: false, saved_snapshots: 0, fresh_snapshots: 0, expired_fixtures: 0, filtered_fixtures: 0,
+        last_refreshed_at: store.lastRefreshedAt, accas: [],
+      };
+    }
+
+    const { exchangeLinked, mappedExchange, similarExchanges } = resolveExchangeLink(provider);
+    if (!exchangeLinked) {
+      return {
+        provider, deadline_passed: false, feed_linked: true, exchange_linked: false,
+        mapped_from: null, mapped_exchange: null,
+        similar_books: [], similar_exchanges: similarExchanges, available_providers: buildAvailableProviders(),
+        fixtures: 0, limited: false, saved_snapshots: 0, fresh_snapshots: 0, expired_fixtures: 0, filtered_fixtures: 0,
+        last_refreshed_at: store.lastRefreshedAt, accas: [],
+      };
+    }
+
+    const { feed, feedLinked, mappedFrom } = resolveBookFeed(bookId, leagueKey, sportLeagues);
+    if (!feedLinked) {
+      return {
+        provider, deadline_passed: false, feed_linked: false, exchange_linked: true,
+        mapped_from: mappedFrom, mapped_exchange: mappedExchange,
+        similar_books: buildSimilarBooks(bookId, leagueKey, sportLeagues), similar_exchanges: [],
+        available_providers: buildAvailableProviders(),
+        fixtures: 0, limited: false, saved_snapshots: 0, fresh_snapshots: 0, expired_fixtures: 0, filtered_fixtures: 0,
+        last_refreshed_at: store.lastRefreshedAt, accas: [],
+      };
+    }
+
+    const legsNeeded = Math.min(6, Math.max(2, Number(task?.value.acca?.legs ?? req.legs) || 3));
+    const minLeg = Number(req.min_leg ?? task?.value.acca?.min_leg ?? 1.0);
+    const maxLegGap = req.max_leg_gap != null ? Number(req.max_leg_gap) : Infinity;
+    const minCombined = Number(req.min_combined ?? task?.value.acca?.min_combined ?? 1.0);
+    const maxGap = req.max_gap != null ? Number(req.max_gap) : Infinity;
+    if ((Number.isFinite(maxGap) && maxGap < 0) || (Number.isFinite(maxLegGap) && maxLegGap < 0)) {
+      throw new ApiError(400, "Max gap cannot be negative.");
+    }
+    const verifiedOnly = Boolean(req.verified_only || task?.value.acca?.verified_only);
+    const stake = validStake(Number(task?.value.stake ?? req.stake)) ? Number(task?.value.stake ?? req.stake) : (s.value.stake || 10);
+    const mode = task?.value.mode || req.mode || "qualifying";
+    const isBoost = mode === "boost";
+    const boostPct = isBoost ? Number(task?.value.plan?.boost_pct ?? req.boost_pct ?? 25) : 0;
+    if (isBoost && !validBoostPct(boostPct)) {
+      throw new ApiError(400, "Enter a profit boost percentage above 0% and up to 1,000%.");
+    }
+    const rate = (s.value.commission ?? 2) / 100;
+    const matchDays = s.value.match_days || 7;
+
+    let filteredFixtures = 0;
     const perFixture = [];
     for (const fx of sampleFixtures) {
-      if (req.league && fx.league !== req.league) continue;
+      if (leagueKey && fx.league !== leagueKey) continue;
       if (sportLeagues && !sportLeagues.has(fx.league)) continue;
+      if (!leagueKey && !fixtureWithinDays(fx, matchDays)) continue;
+      let hadAny = false;
       let best = null;
       for (const out of fx.outcomes) {
-        const back = out.backs[feed] ?? out.backs.coral;
-        if (!back || back < minLeg) continue;
+        const back = out.backs[feed];
+        if (!back) continue;
+        hadAny = true;
+        if (verifiedOnly && out.avail == null) continue;
+        if (back < minLeg) continue;
         const gap = Math.abs(out.lay - back);
-        if (gap > maxLegGap) continue;
-        if (!best || gap < best.gap) {
-          best = { fixture: { id: fx.id, league: fx.league, starts_at: fx.starts_at }, event: fx.event, selection: out.selection, back, lay: out.lay, available: out.avail, gap };
+        if (gap > maxLegGap + 1e-9) continue;
+        const eff = (back * (1 - rate)) / (out.lay - rate);
+        const better = isBoost
+          ? (!best || eff > best.eff || (eff === best.eff && back > best.back))
+          : (!best || gap < best.gap);
+        if (better) {
+          best = { fixture: { id: fx.id, league: fx.league, starts_at: fx.starts_at }, event: fx.event, selection: out.selection, back, lay: out.lay, available: out.avail, gap, eff };
         }
       }
       if (best) perFixture.push(best);
+      else if (hadAny) filteredFixtures += 1;
     }
 
     const accas = [];
+    function isSequential(legs) {
+      const sorted = [...legs].sort((a, b) => Date.parse(a.fixture.starts_at) - Date.parse(b.fixture.starts_at));
+      return sorted.every((l, i) => i === 0 || (Date.parse(l.fixture.starts_at) - Date.parse(sorted[i - 1].fixture.starts_at)) >= 120 * 60 * 1000);
+    }
+
     function combine(start, chosen) {
       if (chosen.length === legsNeeded) {
         const back = chosen.reduce((p, l) => p * l.back, 1);
         const lay_product = chosen.reduce((p, l) => p * l.lay, 1);
         const gap = Math.abs(lay_product - back);
-        if (back < minCombined || gap > maxGap) return;
+        if (back + 1e-9 < minCombined || gap > maxGap + 1e-9) return;
+        const ordered = [...chosen].sort((a, b) => Date.parse(a.fixture.starts_at) - Date.parse(b.fixture.starts_at));
+        const seqOk = isSequential(ordered);
+        if (req.money_back?.sequential_only && !seqOk) return;
         let money_back = null;
-        if (req.money_back) {
+        let boost = null;
+        if (req.money_back && !isBoost) {
           const calc = calculateAcca({
             stake,
             commission: s.value.commission ?? 2,
             refund_amount: req.money_back.refund_amount,
             retention_pct: req.money_back.retention_pct,
-            legs: chosen.map(l => ({ label: l.selection, back: l.back, lay: l.lay })),
+            legs: ordered.map(l => ({ label: l.selection, back: l.back, lay: l.lay })),
           });
           money_back = {
             lock_in_profit_pence: calc.lock_in_profit_pence,
             no_lay_ev_pence: calc.no_lay_ev_pence,
             p_one_loss_pct: calc.p_one_loss_pct,
-            sequential_ok: true,
+            sequential_ok: seqOk,
             legs_plan: calc.legs,
+          };
+        } else if (isBoost && validBoostPct(boostPct)) {
+          const effBack = boostedOdds(back, boostPct);
+          const seqFactor = ordered.reduce((p, l) => p * ((1 - rate) / (l.lay - rate)), 1);
+          const sequential_profit_pence = pence(stake * effBack * seqFactor - stake);
+          const combined_profit_pence = calculateCore({
+            back, lay: lay_product, stake, commission: s.value.commission ?? 2,
+            mode: "boost", stake_returned: false, boost_pct: boostPct,
+          }).expected_pence;
+          let target = stake * effBack;
+          const lays = new Array(ordered.length).fill(0);
+          for (let i = ordered.length - 1; i >= 0; i -= 1) {
+            const raw = Math.max(0, target / (ordered[i].lay - rate));
+            lays[i] = round2(raw);
+            target = raw * (1 - rate);
+          }
+          boost = {
+            boost_pct: boostPct,
+            boosted_back: Math.round(effBack * 10000) / 10000,
+            sequential_profit_pence,
+            combined_profit_pence,
+            sequential_ok: seqOk,
+            legs_plan: ordered.map((l, i) => ({
+              label: l.selection,
+              back: l.back,
+              lay: l.lay,
+              lay_if_0_losses: lays[i],
+              liability_if_0_losses: round2(lays[i] * (l.lay - 1)),
+              lay_if_1_loss: 0,
+              liability_if_1_loss: 0,
+            })),
           };
         }
         accas.push({
@@ -1605,36 +2379,162 @@
           lay_product: Math.round(lay_product * 10000) / 10000,
           gap: Math.round(gap * 10000) / 10000,
           mapped_from: mappedFrom,
-          legs: chosen,
+          legs: ordered,
           money_back,
+          boost,
         });
         return;
       }
-      for (let i = start; i < perFixture.length && accas.length < 30; i += 1) {
+      for (let i = start; i < perFixture.length && accas.length < 60; i += 1) {
         combine(i + 1, [...chosen, perFixture[i]]);
       }
     }
     combine(0, []);
-    accas.sort((a, b) => (req.money_back ? (b.money_back.lock_in_profit_pence - a.money_back.lock_in_profit_pence) : (a.gap - b.gap)));
+    accas.sort((a, b) => {
+      if (req.money_back && !isBoost) return b.money_back.lock_in_profit_pence - a.money_back.lock_in_profit_pence;
+      if (isBoost && a.boost && b.boost) return b.boost.sequential_profit_pence - a.boost.sequential_profit_pence;
+      return a.gap - b.gap;
+    });
 
     return {
-      provider: s.provider,
+      provider,
+      deadline_passed: false,
       feed_linked: true,
       exchange_linked: true,
       mapped_from: mappedFrom,
-      mapped_exchange: null,
+      mapped_exchange: mappedExchange,
+      similar_books: [],
+      similar_exchanges: [],
+      available_providers: buildAvailableProviders(),
       fixtures: perFixture.length,
       limited: false,
+      saved_snapshots: 1,
+      fresh_snapshots: 1,
+      expired_fixtures: 0,
+      filtered_fixtures: filteredFixtures,
       last_refreshed_at: store.lastRefreshedAt,
       accas: accas.slice(0, 12),
     };
   }
 
   /* -------------------------------------------------------------------------
+   * RFC-4180 CSV & Export/Import Helpers (mirrors src/transfer.rs)
+   * ------------------------------------------------------------------------- */
+
+  function csvCell(raw) {
+    const text = String(raw ?? "");
+    const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+    if (/[",\r\n]/.test(safe)) return '"' + safe.replace(/"/g, '""') + '"';
+    return safe;
+  }
+
+  function buildBetsCsv(data = activeData()) {
+    const bookNames = new Map(data.books.map(b => [b.id, b.value.name]));
+    const lines = [
+      "id,date,bookmaker,event,selection,bet_type,stake,back_odds,lay_odds,exchange,commission_pct,stake_returned,profit,status,offer_group,offer_label",
+    ];
+    for (const row of data.bets) {
+      const b = row.value;
+      const stake = b.prices?.stake ?? (b.acca?.stake_pence != null ? b.acca.stake_pence / 100 : null);
+      const profitP = b.settlement?.net_pence ?? b.expected_pence;
+      const status = b.settlement ? "settled" : "open";
+      lines.push([
+        csvCell(row.id),
+        b.logged_at,
+        csvCell(bookNames.get(b.book) || b.book),
+        csvCell(b.event),
+        csvCell(b.selection),
+        b.mode || "qualifying",
+        stake != null ? Number(stake).toFixed(2) : "",
+        b.prices?.back != null ? String(b.prices.back) : "",
+        b.prices?.lay != null ? String(b.prices.lay) : "",
+        csvCell(b.exchange || ""),
+        b.prices?.commission != null ? String(b.prices.commission) : "",
+        b.prices?.stake_returned || b.acca?.stake_returned ? "true" : "false",
+        profitP != null ? (profitP / 100).toFixed(2) : "",
+        status,
+        csvCell(b.offer_group || ""),
+        csvCell(b.offer_label || ""),
+      ].join(","));
+    }
+    return lines.join("\r\n") + "\r\n";
+  }
+
+  function parseCsv(text) {
+    const input = String(text ?? "").replace(/^\uFEFF/, "");
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+    for (let i = 0; i < input.length; i += 1) {
+      const ch = input[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (input[i + 1] === '"') { field += '"'; i += 1; }
+          else inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"' && !field) {
+        inQuotes = true;
+      } else if (ch === ",") {
+        row.push(field); field = "";
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && input[i + 1] === "\n") i += 1;
+        row.push(field); field = "";
+        if (row.some(c => c.trim() !== "")) rows.push(row);
+        row = [];
+      } else {
+        field += ch;
+      }
+    }
+    if (inQuotes) throw new ApiError(400, "CSV file has an unclosed quoted field.");
+    if (field || row.length) {
+      row.push(field);
+      if (row.some(c => c.trim() !== "")) rows.push(row);
+    }
+    return rows;
+  }
+
+  function buildExportBundle(data = activeData()) {
+    return {
+      format: "dockodds.export.v1",
+      exported_at: new Date().toISOString(),
+      app_version: "demo",
+      data: {
+        books: data.books,
+        deposits: data.deposits,
+        tasks: data.tasks,
+        clubs: data.clubs,
+        bets: data.bets,
+        exchange_balances: data.exchangeBalances,
+        settings: {
+          default: store.settings.value,
+          maintenance: store.maintenance.config,
+          theme: store.settings.theme,
+          sports: store.settings.sports,
+        },
+      },
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+   * Task batch title helper (mirrors src/tasks/mod.rs::batch_title)
+   * ------------------------------------------------------------------------- */
+
+  function batchTitle(base, mode, index, groupCount, total) {
+    const clean = String(base ?? "").trim() || (mode === "freebet" ? "Free bet" : mode === "boost" ? "Boosted bet" : "Qualifying bet");
+    if (total === 1) return clean;
+    const label = mode === "freebet" ? "Free bet" : mode === "boost" ? "Boosted bet" : "Qualifying";
+    if (groupCount === 1) return clean + " — " + label;
+    return clean + " — " + label + " " + index + "/" + groupCount;
+  }
+
+  /* -------------------------------------------------------------------------
    * Virtual `/api/*` Router
    * ------------------------------------------------------------------------- */
 
-  function handleApi(urlStr, method = "GET", body = null) {
+  function handleApi(urlStr, method = "GET", body = null, rawBody = null) {
     const url = new URL(urlStr, "https://dockodds.demo");
     const path = url.pathname;
     const data = activeData();
@@ -1647,35 +2547,56 @@
       return { setup_required: false, username_required: false, credentials_required: false };
     }
     if (path === "/api/login" || path === "/api/logout" || path === "/api/setup") {
-      return { ok: true };
+      return null;
     }
 
-    // Core workspace bootstrap endpoints
-    if (path === "/api/books" && method === "GET") return data.books;
-    if (path === "/api/books/directory" && method === "GET") return data.books;
+    // Bookmakers
+    if (path === "/api/books" && method === "GET") return visibleBooks(data);
+    if (path === "/api/books/directory" && method === "GET") return directoryEntries(data);
     if (path === "/api/books/availability" && method === "GET") {
       const league = url.searchParams.get("league") || "";
-      const books = data.books.map(b => {
-        const { feed } = resolveBookFeed(b.id);
-        const count = sampleFixtures.filter(fx => (!league || fx.league === league) && fx.outcomes.some(o => o.backs[feed])).length;
-        return { book: b.id, feed, fixtures: count };
+      const books = directoryEntries(data).map(b => {
+        const { feed } = resolveBookFeed(b.id, league || null, null);
+        const count = feed
+          ? sampleFixtures.filter(fx => (!league || fx.league === league) && fx.outcomes.some(o => o.backs[feed] != null)).length
+          : 0;
+        return { book: b.id, feed: feed || b.value.feed || "", fixtures: count };
       });
       return { provider: store.settings.provider, books };
     }
     if (path === "/api/books" && method === "POST") {
       const name = String(body?.name ?? "").trim();
-      if (!name) throw new ApiError(400, "Enter a bookmaker name.");
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "") || nextId("book");
-      const cat = body?.category || "good";
+      const feed = String(body?.feed ?? "").trim().toLowerCase();
+      const id = bookIdentity(name);
+      if (!name || name.length > 100 || !id || !validFeedKey(feed)) {
+        throw new ApiError(400, "Enter a bookmaker name and an optional provider feed key.");
+      }
+      if (data.books.some(b => b.id === id || bookIdentity(b.value.name) === id)) {
+        throw new ApiError(409, "This bookmaker is already saved.");
+      }
+      const relatedTo = body?.related_to ? String(body.related_to).trim() : null;
+      if (relatedTo) {
+        assertBookActive(data, relatedTo);
+        checkLinkCycle(data.books, id, relatedTo);
+      }
+      const cat = body?.category || "prospective";
       const row = {
         id,
         value: {
-          name, feed: body?.feed || id, category: cat, saved_category: cat,
-          related_to: body?.related_to || null, balance: null, free_bet_balance: null,
-          balance_updated_at: null, daily_offer: null, welcome_offer: null,
+          name,
+          feed,
+          category: cat,
+          saved_category: cat,
+          related_to: relatedTo,
+          balance: null,
+          free_bet_balance: null,
+          balance_updated_at: null,
+          daily_offer: null,
+          welcome_offer: null,
         },
       };
       data.books.push(row);
+      pruneBlockedWork(data);
       saveStore(store);
       return row;
     }
@@ -1684,35 +2605,105 @@
       const bookId = decodeURIComponent(bookMatch[1]);
       const sub = bookMatch[2] || "";
       const row = data.books.find(b => b.id === bookId);
-      if (!row) throw new ApiError(404, "Bookmaker not found.");
+      if (!row) throw new ApiError(404, "Choose a saved bookmaker.");
 
       if (!sub && method === "PUT") {
-        row.value.name = body?.name?.trim() || row.value.name;
-        if (body?.feed !== undefined) row.value.feed = body.feed;
-        if (body?.category) {
-          row.value.category = body.category;
-          row.value.saved_category = body.category;
+        const name = String(body?.name ?? row.value.name).trim();
+        const feed = body?.feed !== undefined ? String(body.feed).trim().toLowerCase() : row.value.feed;
+        if (!name || name.length > 100 || !validFeedKey(feed)) {
+          throw new ApiError(400, "Enter a bookmaker name and an optional provider feed key.");
         }
-        if (body?.related_to !== undefined) row.value.related_to = body.related_to || null;
+        const norm = bookIdentity(name);
+        if (data.books.some(b => b.id !== bookId && bookIdentity(b.value.name) === norm)) {
+          throw new ApiError(409, "This bookmaker is already saved.");
+        }
+        if (body?.related_to !== undefined) {
+          const nextLink = body.related_to ? String(body.related_to).trim() : null;
+          if (nextLink) {
+            assertBookActive(data, nextLink);
+            checkLinkCycle(data.books, bookId, nextLink);
+          }
+          row.value.related_to = nextLink;
+        }
+        row.value.name = name;
+        row.value.feed = feed;
+        if (body?.category) {
+          row.value.saved_category = body.category;
+          row.value.category = body.category;
+        }
+        pruneBlockedWork(data);
         saveStore(store);
-        return row;
+        return null;
       }
       if (sub === "link" && method === "PUT") {
-        row.value.related_to = body?.related_to || null;
+        const nextLink = body?.related_to ? String(body.related_to).trim() : null;
+        if (nextLink) {
+          assertBookActive(data, nextLink);
+          checkLinkCycle(data.books, bookId, nextLink);
+        }
+        row.value.related_to = nextLink;
         saveStore(store);
-        return row;
+        return null;
       }
       if (sub === "balance" && method === "PUT") {
-        row.value.balance = body?.balance != null ? Number(body.balance) : null;
-        row.value.free_bet_balance = body?.free_bet_balance != null ? Number(body.free_bet_balance) : null;
-        row.value.balance_updated_at = new Date().toISOString();
+        const bal = Number(body?.balance);
+        if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
+          throw new ApiError(400, "Enter a balance between £0 and £10,000,000.");
+        }
+        const fb = body?.free_bet_balance != null ? Number(body.free_bet_balance) : null;
+        if (fb != null && (!Number.isFinite(fb) || fb < 0 || fb > 10000000)) {
+          throw new ApiError(400, "Enter a free bet balance between £0 and £10,000,000.");
+        }
+        const updatedAt = new Date().toISOString();
+        row.value.balance = round2(bal);
+        row.value.free_bet_balance = fb != null ? round2(fb) : null;
+        row.value.balance_updated_at = updatedAt;
         saveStore(store);
-        return row;
+        return {
+          book: bookId,
+          balance: row.value.balance,
+          balance_pence: pence(row.value.balance),
+          free_bet_balance: row.value.free_bet_balance,
+          note: String(body?.note ?? "").trim(),
+          updated_at: updatedAt,
+        };
       }
       if (sub === "welcome-offer" && method === "PUT") {
         row.value.welcome_offer = body;
         saveStore(store);
-        return row;
+        return row.value.welcome_offer;
+      }
+      if (sub === "welcome-offer" && method === "DELETE") {
+        row.value.welcome_offer = null;
+        saveStore(store);
+        return null;
+      }
+      if (sub === "welcome-offer/start" && method === "POST") {
+        assertBookActive(data, bookId);
+        const w = row.value.welcome_offer;
+        if (!w) throw new ApiError(404, "No welcome offer is saved for this bookmaker.");
+        if (row.value.saved_category === "prospective") {
+          row.value.saved_category = "good";
+          row.value.category = "good";
+        }
+        const grp = "welcome-" + bookId + "-" + nextId("g");
+        const created = handleApi("/api/tasks/batch", "POST", {
+          book: bookId,
+          title: row.value.name + " — " + w.title,
+          note: w.terms || "",
+          qualifying_count: w.qualifying_count || 0,
+          qualifying_stake: w.qualifying_stake,
+          free_count: w.free_count || 0,
+          free_stake: w.free_stake,
+          offer_group: grp,
+          plan: {
+            free_stake_returned: Boolean(w.stake_returned),
+            filters: { min_back: w.qualifying_min_odds ?? null },
+          },
+        });
+        w.completed = true;
+        saveStore(store);
+        return { book: bookId, offer_group: grp, added: created.length };
       }
       if (sub === "daily-offer" && method === "PUT") {
         row.value.daily_offer = {
@@ -1723,7 +2714,7 @@
           notes: String(body?.notes ?? "").trim() || "",
         };
         saveStore(store);
-        return row;
+        return row.value.daily_offer;
       }
       if (sub === "daily-offer" && method === "DELETE") {
         row.value.daily_offer = null;
@@ -1752,51 +2743,121 @@
       saveStore(store);
       return { ...buildEvReport(), removed_tasks, removed_offers };
     }
+    if (path === "/api/tasks" && method === "POST") {
+      assertBookActive(data, body?.book);
+      const mode = body?.mode || "qualifying";
+      const isAcca = body?.format === "accumulator" || Boolean(body?.acca);
+      const row = {
+        id: nextId("task"),
+        value: {
+          book: body.book,
+          title: String(body.title ?? "").trim() || "To-do",
+          mode,
+          format: isAcca ? "accumulator" : "single",
+          stake: body.stake ?? null,
+          note: String(body.note ?? "").trim(),
+          offer_group: body.offer_group || null,
+          offer_label: body.offer_label || null,
+          acca: body.acca || null,
+          plan: {
+            league: body.plan?.league || null,
+            due: body.plan?.due || null,
+            free_stake_returned: Boolean(body.plan?.free_stake_returned),
+            boost_pct: mode === "boost" ? (body.plan?.boost_pct ?? body.boost_pct ?? 25) : null,
+            filters: body.plan?.filters || {},
+          },
+          offer: body.offer || {},
+        },
+      };
+      data.tasks.unshift(row);
+      saveStore(store);
+      return row;
+    }
     if (path === "/api/tasks/batch" && method === "POST") {
-      const created = [];
-      const group = body?.offer_group || ((Number(body?.qualifying_count || 0) + Number(body?.free_count || 0)) > 1 ? nextId("grp") : null);
+      assertBookActive(data, body?.book);
       const qCount = Math.min(10, Math.max(0, Number(body?.qualifying_count || 0)));
       const fCount = Math.min(10, Math.max(0, Number(body?.free_count || 0)));
-      for (let i = 0; i < qCount; i += 1) {
+      const bCount = Math.min(10, Math.max(0, Number(body?.boost_count || 0)));
+      const total = qCount + fCount + bCount;
+      if (total === 0) {
+        throw new ApiError(400, "Choose at least 1 qualifying, free, or boosted bet.");
+      }
+      const boostPctVal = bCount > 0 ? Number(body?.boost_pct ?? body?.plan?.boost_pct ?? 25) : null;
+      if (bCount > 0 && !validBoostPct(boostPctVal)) {
+        throw new ApiError(400, "Enter a profit boost percentage above 0% and up to 1,000%.");
+      }
+      const created = [];
+      const group = body?.offer_group || (total > 1 ? nextId("grp") : null);
+      const baseTitle = String(body?.title ?? "").trim();
+      const note = String(body?.note ?? body?.offer?.note ?? "").trim();
+      const freeSr = Boolean(body?.plan?.free_stake_returned ?? body?.stake_returned);
+      const basePlan = {
+        league: body?.plan?.league || null,
+        due: body?.plan?.due || null,
+        filters: body?.plan?.filters || {},
+      };
+
+      for (let i = 1; i <= qCount; i += 1) {
+        const isAcca = Boolean(body.qualifying_acca) || body.qualifying_format === "accumulator";
         const row = {
           id: nextId("task"),
           value: {
             book: body.book,
-            title: (body.title || "Qualifying bet") + (qCount > 1 ? " (" + (i + 1) + "/" + qCount + ")" : ""),
+            title: batchTitle(baseTitle, "qualifying", i, qCount, total),
             mode: "qualifying",
-            format: body.qualifying_format || "single",
+            format: isAcca ? "accumulator" : "single",
             stake: body.qualifying_stake ?? null,
-            stake_returned: false,
+            note,
             offer_group: group,
-            offer_label: body.title || null,
+            offer_label: baseTitle || null,
             acca: body.qualifying_acca || null,
-            plan: { league: body.plan?.league || null, due: body.plan?.due || null, filters: body.plan?.filters || {} },
+            plan: { ...basePlan, free_stake_returned: false, boost_pct: null },
             offer: body.offer || {},
           },
         };
-        data.tasks.unshift(row);
         created.push(row);
       }
-      for (let i = 0; i < fCount; i += 1) {
+      for (let i = 1; i <= fCount; i += 1) {
+        const isAcca = Boolean(body.free_acca) || body.free_format === "accumulator";
         const row = {
           id: nextId("task"),
           value: {
             book: body.book,
-            title: (body.title || "Free bet") + (fCount > 1 ? " (" + (i + 1) + "/" + fCount + ")" : ""),
+            title: batchTitle(baseTitle, "freebet", i, fCount, total),
             mode: "freebet",
-            format: body.free_format || "single",
+            format: isAcca ? "accumulator" : "single",
             stake: body.free_stake ?? null,
-            stake_returned: Boolean(body.stake_returned),
+            note,
             offer_group: group,
-            offer_label: body.title || null,
+            offer_label: baseTitle || null,
             acca: body.free_acca || null,
-            plan: { league: body.plan?.league || null, due: body.plan?.due || null, filters: body.plan?.filters || {} },
+            plan: { ...basePlan, free_stake_returned: freeSr, boost_pct: null },
             offer: body.offer || {},
           },
         };
-        data.tasks.unshift(row);
         created.push(row);
       }
+      for (let i = 1; i <= bCount; i += 1) {
+        const isAcca = Boolean(body.boost_acca) || body.boost_format === "accumulator";
+        const row = {
+          id: nextId("task"),
+          value: {
+            book: body.book,
+            title: batchTitle(baseTitle, "boost", i, bCount, total),
+            mode: "boost",
+            format: isAcca ? "accumulator" : "single",
+            stake: body.boost_stake ?? null,
+            note,
+            offer_group: group,
+            offer_label: baseTitle || null,
+            acca: body.boost_acca || null,
+            plan: { ...basePlan, free_stake_returned: false, boost_pct: boostPctVal },
+            offer: body.offer || {},
+          },
+        };
+        created.push(row);
+      }
+      data.tasks.unshift(...created);
       saveStore(store);
       return created;
     }
@@ -1807,7 +2868,19 @@
       const idx = data.tasks.findIndex(t => t.id === taskId);
       if (idx === -1) throw new ApiError(404, "To-do not found.");
       if (sub === "stake" && method === "PUT") {
-        data.tasks[idx].value.stake = Number(body?.stake);
+        if (body?.stake == null || body.stake === "") {
+          data.tasks[idx].value.stake = null;
+        } else {
+          const val = Number(body.stake);
+          if (!validStake(val)) throw new ApiError(400, "Enter a positive stake between £0.01 and £10,000, or leave blank.");
+          data.tasks[idx].value.stake = val;
+        }
+        saveStore(store);
+        return data.tasks[idx];
+      }
+      if (sub === "offer" && method === "PUT") {
+        data.tasks[idx].value.offer_group = body?.offer_group || null;
+        data.tasks[idx].value.offer_label = body?.offer_label || null;
         saveStore(store);
         return data.tasks[idx];
       }
@@ -1821,6 +2894,10 @@
     // Clubs
     if (path === "/api/clubs" && method === "GET") return buildClubsPayload();
     if (path === "/api/clubs" && method === "POST") {
+      assertBookActive(data, body?.book);
+      if ((Number(body?.qualifying) || 0) + (Number(body?.free) || 0) === 0) {
+        throw new ApiError(400, "Choose at least 1 qualifying bet or free bet.");
+      }
       const club = {
         id: nextId("club"),
         queued_this_week: false,
@@ -1845,39 +2922,42 @@
         if (club.queued_this_week) return { already_queued: true, added: 0 };
         let added = 0;
         const grp = "club-" + club.id;
-        for (let i = 0; i < (club.value.qualifying || 0); i += 1) {
+        const total = (club.value.qualifying || 0) + (club.value.free || 0);
+        for (let i = 1; i <= (club.value.qualifying || 0); i += 1) {
           data.tasks.unshift({
             id: nextId("task"),
             value: {
               book: club.value.book,
-              title: club.value.title + " — Qualifying " + (i + 1),
+              title: batchTitle(club.value.title, "qualifying", i, club.value.qualifying, total),
               mode: "qualifying",
               format: "single",
               stake: club.value.qualifying_stake ?? 10,
-              stake_returned: false,
+              note: club.value.note || "",
               club_id: club.id,
               offer_group: grp,
               offer_label: club.value.title,
-              plan: { league: club.value.plan?.league || null, due: ukDateString(3), filters: club.value.plan?.filters || {} },
+              acca: null,
+              plan: { league: club.value.plan?.league || null, due: ukDateString(3), free_stake_returned: false, boost_pct: null, filters: club.value.plan?.filters || {} },
               offer: { expiry: ukDateString(3) },
             },
           });
           added += 1;
         }
-        for (let i = 0; i < (club.value.free || 0); i += 1) {
+        for (let i = 1; i <= (club.value.free || 0); i += 1) {
           data.tasks.unshift({
             id: nextId("task"),
             value: {
               book: club.value.book,
-              title: club.value.title + " — Free bet " + (i + 1),
+              title: batchTitle(club.value.title, "freebet", i, club.value.free, total),
               mode: "freebet",
               format: "single",
               stake: club.value.free_stake ?? 5,
-              stake_returned: Boolean(club.value.plan?.free_stake_returned),
+              note: club.value.note || "",
               club_id: club.id,
               offer_group: grp,
               offer_label: club.value.title,
-              plan: { league: club.value.plan?.league || null, due: ukDateString(3), filters: club.value.plan?.filters || {} },
+              acca: null,
+              plan: { league: club.value.plan?.league || null, due: ukDateString(3), free_stake_returned: Boolean(club.value.plan?.free_stake_returned), boost_pct: null, filters: club.value.plan?.filters || {} },
               offer: { expiry: ukDateString(3) },
             },
           });
@@ -1911,24 +2991,32 @@
         return null;
       }
       if (action === "bets" && method === "POST") {
+        const rates = computeHistoricalRates(data);
+        const legs = [];
+        for (let i = 0; i < (body?.qualifying_count || 0); i += 1) legs.push({ mode: "qualifying", format: "single", stake: body.qualifying_stake });
+        for (let i = 0; i < (body?.free_count || 0); i += 1) legs.push({ mode: "freebet", format: "single", stake: body.free_stake, stake_returned: Boolean(body.stake_returned) });
+        const ev = evaluateOfferLegs(rates, legs);
+        if (rates.auto_prune && ev.evaluable && !ev.profitable) {
+          return { added: 0, completion: null, skipped_negative_ev: true, ev };
+        }
         const created = handleApi("/api/tasks/batch", "POST", {
           book: bookId,
           title: body?.title || "Daily offer",
+          note: body?.note || "",
           qualifying_count: body?.qualifying_count || 0,
           qualifying_stake: body?.qualifying_stake,
           free_count: body?.free_count || 0,
           free_stake: body?.free_stake,
-          stake_returned: Boolean(body?.stake_returned),
-          plan: { filters: { min_back: body?.min_odds ?? null } },
-          offer: { note: body?.note || "" },
+          plan: { free_stake_returned: Boolean(body?.stake_returned), filters: { min_back: body?.min_odds ?? null } },
+          offer: { terms: body?.note || "" },
         });
         let completion = null;
         if (body?.mark_done) {
-          completion = { outcome: "won_free_bet", completed_at: new Date().toISOString(), note: body?.title || "" };
+          completion = { outcome: (body?.free_count || 0) > 0 ? "won_free_bet" : "added_offer", completed_at: new Date().toISOString(), note: body?.title || "" };
           data.dailyDone[bookId] = completion;
           saveStore(store);
         }
-        return { added: created.length, completion, skipped_negative_ev: false };
+        return { added: created.length, completion, skipped_negative_ev: false, ev };
       }
     }
 
@@ -1940,16 +3028,24 @@
       const kind = body?.venue_kind || "bookmaker";
       const id = body?.venue_id;
       const dir = body?.direction === "withdrawal" ? "withdrawal" : "deposit";
+      const updateBal = body?.update_balance !== false;
       const delta = (dir === "withdrawal" ? -1 : 1) * (amountP / 100);
       let venueName = id;
+      let balance_after = null;
       if (kind === "exchange") {
-        data.exchangeBalances[id] = round2(Math.max(0, (data.exchangeBalances[id] ?? 0) + delta));
-        venueName = { smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook" }[id] || id;
+        if (updateBal) {
+          data.exchangeBalances[id] = round2(Math.max(0, (data.exchangeBalances[id] ?? 0) + delta));
+        }
+        balance_after = data.exchangeBalances[id] ?? 0;
+        venueName = EXCHANGE_META[id]?.name || id;
       } else {
         const bk = data.books.find(b => b.id === id);
         if (bk) {
-          bk.value.balance = round2(Math.max(0, (bk.value.balance ?? 0) + delta));
-          bk.value.balance_updated_at = new Date().toISOString();
+          if (updateBal) {
+            bk.value.balance = round2(Math.max(0, (bk.value.balance ?? 0) + delta));
+            bk.value.balance_updated_at = new Date().toISOString();
+          }
+          balance_after = bk.value.balance;
           venueName = bk.value.name;
         }
       }
@@ -1962,31 +3058,52 @@
         amount_pence: amountP,
         recorded_at: new Date().toISOString(),
         note: String(body?.note ?? "").trim(),
+        updated_balance: updateBal,
       };
       data.deposits.unshift(entry);
       saveStore(store);
-      return entry;
+      return { ...entry, balance_after };
     }
     const depDel = path.match(/^\/api\/deposits\/([^/]+)$/);
     if (depDel && method === "DELETE") {
       const id = decodeURIComponent(depDel[1]);
       const idx = data.deposits.findIndex(d => d.id === id);
-      if (idx !== -1) data.deposits.splice(idx, 1);
+      if (idx !== -1) {
+        const entry = data.deposits[idx];
+        if (entry.updated_balance !== false) {
+          const reverseDelta = (entry.direction === "withdrawal" ? 1 : -1) * (entry.amount_pence / 100);
+          if (entry.venue_kind === "exchange") {
+            data.exchangeBalances[entry.venue_id] = round2(Math.max(0, (data.exchangeBalances[entry.venue_id] ?? 0) + reverseDelta));
+          } else {
+            const bk = data.books.find(b => b.id === entry.venue_id);
+            if (bk) {
+              bk.value.balance = round2(Math.max(0, (bk.value.balance ?? 0) + reverseDelta));
+              bk.value.balance_updated_at = new Date().toISOString();
+            }
+          }
+        }
+        data.deposits.splice(idx, 1);
+      }
       saveStore(store);
       return null;
     }
     const exBal = path.match(/^\/api\/exchanges\/([^/]+)\/balance$/);
     if (exBal && method === "PUT") {
-      data.exchangeBalances[decodeURIComponent(exBal[1])] = Number(body?.balance || 0);
+      const exId = decodeURIComponent(exBal[1]);
+      const bal = Number(body?.balance ?? 0);
+      if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
+        throw new ApiError(400, "Enter a balance between £0 and £10,000,000.");
+      }
+      data.exchangeBalances[exId] = round2(bal);
       saveStore(store);
-      return { ok: true };
+      return { exchange: exId, balance: data.exchangeBalances[exId], balance_pence: pence(data.exchangeBalances[exId]) };
     }
 
     // Calculators
     if (path === "/api/calculate" && method === "POST") return calculateCore(body);
     if (path === "/api/calculators" && method === "POST") return evaluateCalculator(body);
 
-    // Matches & Accas
+    // Matches, Accas & Refresh
     if (path === "/api/matches" && method === "POST") return scoreMatches(body || {});
     if (path === "/api/matches/select" && method === "POST") {
       const board = scoreMatches(body?.scope || {});
@@ -1995,33 +3112,91 @@
       return found;
     }
     if (path === "/api/matches/refresh" && method === "POST") {
+      const prov = store.settings.provider;
+      if (prov === "manual") throw new ApiError(400, "Switch away from Manual entry in Settings to refresh odds.");
+      if (!store.settings.keys[prov]) throw new ApiError(400, "Add the provider key in Settings before refreshing.");
+      const scope = body || {};
+      const task = resolveTaskForScope(scope);
+      if (isTaskDeadlinePassed(task)) throw new ApiError(400, "The to-do's deadline has passed.");
+      const { exchangeLinked, mappedExchange } = resolveExchangeLink(prov);
+      if (!exchangeLinked) throw new ApiError(400, "The provider has no feed for this lay exchange. Choose a matched exchange first.");
+      const bookId = task?.value.book || scope.book || "coral";
+      const bookRow = directoryEntries(data).find(b => b.id === bookId);
+      const leagueKey = task?.value.plan?.league || scope.league || null;
+      const sportId = scope.sport || "football";
+      const sportObj = store.settings.sports.find(sp => sp.id === sportId);
+      const leagueLabel = leagueKey
+        ? leagueDisplayName(leagueKey)
+        : ((sportObj?.name || "Football") + " (next " + (store.settings.value.match_days || 7) + " days)");
+      const cost = leagueKey ? 1 : Math.max(1, (sportObj?.leagues || []).length);
+      const spent = store.settings.api_spent[prov] ?? 0;
+      const limit = providerLimit(prov);
       const id = nextId("ref");
-      store.pendingRefreshes[id] = body || {};
+      store.pendingRefreshes[id] = { scope, provider: prov, cost };
       return {
         id,
-        provider: store.settings.provider,
-        estimated_cost: 1,
-        remaining: Math.max(0, (store.settings.api_limits.propline ?? 1000) - (store.settings.api_spent.propline ?? 14)),
-        note: "Demo mode: simulates a 1-credit refresh locally with 0 real network requests.",
+        bookmaker: bookRow?.value.name || bookId,
+        league: leagueLabel,
+        exchange: store.settings.value.exchange,
+        mapped_exchange: mappedExchange,
+        provider: prov,
+        period: providerPeriod(prov),
+        cost,
+        units: prov === "the_odds_api" ? "credits" : "requests",
+        remaining: Math.max(0, limit - spent),
+        spent,
+        limit,
       };
     }
     if (path === "/api/matches/refresh/confirm" && method === "POST") {
-      const scope = store.pendingRefreshes[body?.id] || {};
-      delete store.pendingRefreshes[body?.id];
-      store.settings.api_spent.propline = (store.settings.api_spent.propline ?? 14) + 1;
+      const pending = store.pendingRefreshes[body?.id];
+      if (!pending) throw new ApiError(400, "Refresh confirmation expired or already used.");
+      delete store.pendingRefreshes[body.id];
+      const prov = pending.provider || store.settings.provider;
+      const spent = store.settings.api_spent[prov] ?? 0;
+      const limit = providerLimit(prov);
+      if (spent + pending.cost > limit) {
+        throw new ApiError(400, providerPeriod(prov) === "daily"
+          ? "The app's daily limit is too low for this refresh."
+          : "The app's monthly limit is too low for this refresh.");
+      }
+      store.settings.api_spent[prov] = spent + pending.cost;
       store.lastRefreshedAt = new Date().toISOString();
       saveStore(store);
-      return scoreMatches(scope);
+      return scoreMatches(pending.scope);
     }
     if (path === "/api/matches/refresh/live" && method === "POST") {
+      const prov = store.settings.provider;
+      if (prov === "manual" || !store.settings.keys[prov]) {
+        return { refreshed: false, skipped_reason: "provider_error", last_refreshed_at: store.lastRefreshedAt, board: null };
+      }
+      const spent = store.settings.api_spent[prov] ?? 0;
+      const limit = providerLimit(prov);
+      if (spent + 1 > limit) {
+        return { refreshed: false, skipped_reason: "quota_limit", last_refreshed_at: store.lastRefreshedAt, board: null };
+      }
+      store.settings.api_spent[prov] = spent + 1;
       store.lastRefreshedAt = new Date().toISOString();
-      return scoreMatches(body || {});
+      saveStore(store);
+      return { refreshed: true, skipped_reason: null, last_refreshed_at: store.lastRefreshedAt, board: scoreMatches(body || {}) };
     }
     if (path === "/api/accas" && method === "POST") return searchAccas(body || {});
 
     // Ledger & Bets
     if (path === "/api/ledger" && method === "GET") return buildLedgerReport();
+    if (path === "/api/bets" && method === "GET") return data.bets;
     if (path === "/api/bets" && method === "POST") {
+      if (body?.id) {
+        const existing = data.bets.find(b => b.id === body.id);
+        if (existing) {
+          return {
+            id: existing.id,
+            expected_pence: existing.value.expected_pence,
+            already_logged: true,
+            auto_settled: Boolean(existing.value.settlement),
+          };
+        }
+      }
       const calc = calculateCore(body.prices);
       const autoLog = Boolean(store.maintenance.config.auto_log_profit);
       let autoPence = calc.expected_pence;
@@ -2048,7 +3223,7 @@
       }
 
       const row = {
-        id: nextId("bet"),
+        id: body.id || nextId("bet"),
         value: {
           book: body.book || "",
           exchange: body.exchange || store.settings.value.exchange,
@@ -2066,27 +3241,57 @@
       };
       data.bets.unshift(row);
       saveStore(store);
-      return { id: row.id, auto_settled: autoLog };
+      return { id: row.id, expected_pence: calc.expected_pence, already_logged: false, auto_settled: autoLog };
     }
     if (path === "/api/bets/acca" && method === "POST") {
+      if (body?.id) {
+        const existing = data.bets.find(b => b.id === body.id);
+        if (existing) {
+          return { id: existing.id, expected_pence: null, already_logged: true, auto_settled: false };
+        }
+      }
       const legs = body.legs || [];
       const back = legs.reduce((p, l) => p * l.back, 1);
       const stake = Number(body.scope?.stake || 10);
+      let taskRow = null;
       if (body.scope?.task_id) {
         const tIdx = data.tasks.findIndex(t => t.id === body.scope.task_id);
-        if (tIdx !== -1) data.tasks.splice(tIdx, 1);
+        if (tIdx !== -1) {
+          taskRow = data.tasks[tIdx];
+          if (taskRow.value.club_id) {
+            const c = data.clubs.find(cl => cl.id === taskRow.value.club_id);
+            if (c) {
+              if (taskRow.value.mode === "qualifying") c.done_qualifying += 1;
+              else c.done_free += 1;
+            }
+          }
+          data.tasks.splice(tIdx, 1);
+        }
       }
+      const mode = taskRow?.value.mode || body.scope?.mode || "qualifying";
+      const boostPct = mode === "boost" ? Number(taskRow?.value.plan?.boost_pct ?? body.scope?.boost_pct ?? 0) : null;
+      const boostedBack = boostPct && validBoostPct(boostPct) ? Math.round(boostedOdds(back, boostPct) * 10000) / 10000 : null;
+      const stakeReturned = mode === "freebet" && Boolean(taskRow?.value.plan?.free_stake_returned);
       const row = {
-        id: nextId("bet"),
+        id: body.id || nextId("bet"),
         value: {
-          book: body.scope?.book || "",
+          book: taskRow?.value.book || body.scope?.book || "",
           exchange: body.exchange || store.settings.value.exchange,
-          event: legs.length + "-fold Accumulator",
-          selection: legs.map(l => l.selection).join(" · "),
-          mode: "qualifying",
+          event: taskRow?.value.title || (legs.length + "-fold Accumulator"),
+          selection: legs.length + "-leg acca",
+          mode,
+          offer_group: taskRow?.value.offer_group || null,
+          offer_label: taskRow?.value.offer_label || null,
           logged_at: new Date().toISOString(),
           prices: null,
-          acca: { back, stake_pence: pence(stake), stake_returned: false, legs },
+          acca: {
+            back: Math.round(back * 1000000) / 1000000,
+            stake_pence: pence(stake),
+            stake_returned: stakeReturned,
+            boost_pct: boostPct,
+            boosted_back: boostedBack,
+            legs,
+          },
           expected_pence: null,
           settlement: null,
           withdrawals: [],
@@ -2094,13 +3299,14 @@
       };
       data.bets.unshift(row);
       saveStore(store);
-      return { id: row.id, auto_settled: false };
+      return { id: row.id, expected_pence: null, already_logged: false, auto_settled: false };
     }
     const betSettle = path.match(/^\/api\/bets\/([^/]+)\/settlement$/);
     if (betSettle && method === "PUT") {
       const id = decodeURIComponent(betSettle[1]);
       const bet = data.bets.find(b => b.id === id);
       if (!bet) throw new ApiError(404, "Bet not found.");
+      if (bet.value.settlement) throw new ApiError(409, "This bet is already settled.");
       const net = Number(body?.net);
       if (!Number.isFinite(net)) throw new ApiError(400, "Enter a valid net result.");
       bet.value.settlement = { date: ukDateString(0), net_pence: pence(net) };
@@ -2112,7 +3318,17 @@
         bet.value.withdrawals.push({ venue: "exchange", account: bet.value.exchange, amount_pence: pence(Number(body.exchange_withdrawal)), withdrawn_at: null });
       }
       saveStore(store);
-      return bet;
+      return null;
+    }
+    const betOffer = path.match(/^\/api\/bets\/([^/]+)\/offer$/);
+    if (betOffer && method === "PUT") {
+      const id = decodeURIComponent(betOffer[1]);
+      const bet = data.bets.find(b => b.id === id);
+      if (!bet) throw new ApiError(404, "Bet not found.");
+      bet.value.offer_group = body?.offer_group || null;
+      bet.value.offer_label = body?.offer_label || null;
+      saveStore(store);
+      return null;
     }
     const betWith = path.match(/^\/api\/bets\/([^/]+)\/withdrawals\/([^/]+)$/);
     if (betWith && method === "PUT") {
@@ -2124,16 +3340,21 @@
         if (w) w.withdrawn_at = new Date().toISOString();
         saveStore(store);
       }
-      return { ok: true };
+      return null;
     }
 
     // Settings, Theme, Sports, Maintenance
     if (path === "/api/settings" && method === "GET") return buildSettingsPayload();
     if (path === "/api/settings" && method === "PUT") {
       if (body?.provider) store.settings.provider = body.provider;
-      if (body?.value) store.settings.value = { ...store.settings.value, ...body.value };
+      if (body?.value) {
+        store.settings.value = { ...store.settings.value, ...body.value };
+        if (body.value.exchange && Number.isFinite(body.value.commission)) {
+          store.settings.commission_rates[body.value.exchange] = body.value.commission;
+        }
+      }
       saveStore(store);
-      return buildSettingsPayload();
+      return null;
     }
     if (path === "/api/settings/provider" && method === "PUT") {
       if (body?.provider) store.settings.provider = body.provider;
@@ -2143,17 +3364,17 @@
     if (path === "/api/settings/matched-exchange" && method === "PUT") {
       store.settings.value.matched_exchange = body?.matched_exchange || null;
       saveStore(store);
-      return buildSettingsPayload();
+      return null;
     }
     if (path === "/api/settings/auto-refresh" && method === "PUT") {
       store.settings.value.auto_refresh_enabled = Boolean(body?.enabled);
       saveStore(store);
-      return { enabled: store.settings.value.auto_refresh_enabled };
+      return { auto_refresh_enabled: store.settings.value.auto_refresh_enabled };
     }
     if (path === "/api/settings/api-limits" && method === "PUT") {
       store.settings.api_limits = { ...store.settings.api_limits, ...body };
       saveStore(store);
-      return store.settings.api_limits;
+      return null;
     }
     if (path === "/api/settings/external-api" && method === "PUT") {
       store.settings.external_api.enabled = Boolean(body?.enabled);
@@ -2173,12 +3394,22 @@
     const keyMatch = path.match(/^\/api\/settings\/keys\/([^/]+)$/);
     if (keyMatch) {
       const prov = decodeURIComponent(keyMatch[1]);
+      if (method === "PUT" && !String(body?.key ?? "").trim()) {
+        throw new ApiError(400, "Enter an API key before saving.");
+      }
       store.settings.keys[prov] = method === "PUT";
       saveStore(store);
-      return { ok: true };
+      return null;
     }
     if (path === "/api/settings/sports" && method === "PUT") {
-      store.settings.sports = body?.sports || defaultSports();
+      const rawSports = Array.isArray(body?.sports) ? body.sports : defaultSports();
+      if (!rawSports.length) throw new ApiError(400, "Keep at least one sport configured.");
+      store.settings.sports = rawSports.map(sp => ({
+        id: sp.id && String(sp.id).trim() ? slugify(sp.id) : (slugify(sp.name) || nextId("sport")),
+        name: String(sp.name ?? "").trim() || "Sport",
+        enabled: Boolean(sp.enabled),
+        leagues: (sp.leagues || []).map(l => ({ key: String(l.key ?? "").trim().toLowerCase(), name: String(l.name ?? "").trim() })).filter(l => l.key && l.name),
+      })).filter(sp => sp.leagues.length > 0);
       saveStore(store);
       return store.settings.sports;
     }
@@ -2188,7 +3419,19 @@
       return store.settings.sports;
     }
     if (path === "/api/settings/theme" && method === "PUT") {
-      store.settings.theme = { ...defaultTheme(), ...body };
+      const hexFields = ["banner_start", "banner_end", "accent", "background", "usage_high", "usage_mid", "usage_low"];
+      const next = { ...defaultTheme(), ...store.settings.theme };
+      for (const k of hexFields) {
+        if (body?.[k] !== undefined) {
+          const val = String(body[k]).trim().toLowerCase();
+          if (!/^#[0-9a-f]{6}$/.test(val)) throw new ApiError(400, "Enter valid #RRGGBB hex colours.");
+          next[k] = val;
+        }
+      }
+      if (body?.banner_angle !== undefined) next.banner_angle = Math.max(0, Math.min(360, Math.trunc(Number(body.banner_angle) || 180)));
+      if (body?.usage_warn_pct !== undefined) next.usage_warn_pct = Math.max(5, Math.min(99, Math.trunc(Number(body.usage_warn_pct) || 80)));
+      if (body?.usage_smooth !== undefined) next.usage_smooth = Boolean(body.usage_smooth);
+      store.settings.theme = next;
       saveStore(store);
       return store.settings.theme;
     }
@@ -2199,9 +3442,17 @@
     }
     if (path === "/api/maintenance" && method === "GET") return store.maintenance;
     if (path === "/api/maintenance" && method === "PUT") {
-      store.maintenance.config = { ...store.maintenance.config, ...body };
+      const days = Math.trunc(Number(body?.bet_retention_days));
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        throw new ApiError(400, "Enter a bet retention period between 1 and 3,650 days.");
+      }
+      store.maintenance.config = {
+        bet_retention_days: days,
+        auto_log_profit: Boolean(body?.auto_log_profit),
+        profit_strategy: ["lesser", "greater", "fifty_fifty"].includes(body?.profit_strategy) ? body.profit_strategy : "lesser",
+      };
       saveStore(store);
-      return store.maintenance;
+      return null;
     }
 
     // Profiles
@@ -2243,27 +3494,278 @@
       }
     }
 
-    // Gmail / Email scanner stubs
-    if (path === "/api/gmail" && method === "GET") return { ...store.settings.email_scanner, offers: [] };
+    // Email Offer Scanner (full interactive sample inbox)
+    if (path === "/api/gmail" && method === "GET") {
+      const rates = computeHistoricalRates(data);
+      const offers = (data.gmailOffers || [])
+        .filter(o => !o.dismissed)
+        .map(o => {
+          const legs = [];
+          for (let i = 0; i < (o.qualifying_count || 0); i += 1) {
+            legs.push({ mode: "qualifying", format: o.qualifying_format || "single", stake: o.qualifying_stake });
+          }
+          for (let i = 0; i < (o.free_count || 0); i += 1) {
+            legs.push({ mode: "freebet", format: o.reward_format || "single", stake: o.free_stake, stake_returned: Boolean(o.free_stake_returned) });
+          }
+          return { ...o, ev: evaluateOfferLegs(rates, legs) };
+        });
+      return { ...store.settings.email_scanner, offers };
+    }
     if (path === "/api/gmail/enabled" && method === "PUT") {
       store.settings.email_scanner.enabled = Boolean(body?.enabled);
       saveStore(store);
       return store.settings.email_scanner;
     }
-    if (path.startsWith("/api/gmail/")) {
-      return { ok: true, offers: [], message: "Email scanning is disabled in the browser demo." };
+    if (path === "/api/gmail/imap" && method === "PUT") {
+      const email = String(body?.email ?? "").trim();
+      if (!email || !email.includes("@")) throw new ApiError(400, "Enter a valid email address.");
+      store.settings.email_scanner.email = email;
+      store.settings.email_scanner.host = String(body?.host ?? "imap.gmail.com").trim() || "imap.gmail.com";
+      store.settings.email_scanner.port = Math.trunc(Number(body?.port) || 993);
+      store.settings.email_scanner.mailbox = String(body?.mailbox ?? "INBOX").trim() || "INBOX";
+      if (body?.password) store.settings.email_scanner.has_password = true;
+      store.settings.email_scanner.configured = Boolean(store.settings.email_scanner.email && store.settings.email_scanner.has_password);
+      saveStore(store);
+      return null;
+    }
+    if (path === "/api/gmail/imap" && method === "DELETE") {
+      store.settings.email_scanner.email = "";
+      store.settings.email_scanner.has_password = false;
+      store.settings.email_scanner.configured = false;
+      store.settings.email_scanner.enabled = false;
+      saveStore(store);
+      return null;
+    }
+    if (path === "/api/gmail/config" && method === "PUT") {
+      store.settings.email_scanner.config = {
+        ...store.settings.email_scanner.config,
+        keywords: Array.isArray(body?.keywords) ? body.keywords : store.settings.email_scanner.config.keywords,
+        lookback_days: Math.trunc(Number(body?.lookback_days) || 7),
+        max_messages: Math.trunc(Number(body?.max_messages) || 50),
+        filters: body?.filters || store.settings.email_scanner.config.filters,
+        auto_add_todos: Boolean(body?.auto_add_todos),
+        delete_after_add: Boolean(body?.delete_after_add),
+      };
+      saveStore(store);
+      return null;
+    }
+    if (path === "/api/gmail/test" && method === "POST") {
+      return { ok: true, message: "Demo IMAP check passed (simulated TLS EXAMINE on " + (store.settings.email_scanner.mailbox || "INBOX") + " — zero network calls)." };
+    }
+    if (path === "/api/gmail/scan" && method === "POST") {
+      if (!data.gmailOffers || !data.gmailOffers.some(o => !o.dismissed)) {
+        data.gmailOffers = buildSampleGmailOffers();
+      }
+      store.settings.email_scanner.config.last_scan_at = new Date().toISOString();
+      const visible = data.gmailOffers.filter(o => !o.dismissed);
+      saveStore(store);
+      return {
+        scanned: 18,
+        matched: visible.length,
+        new_offers: visible.filter(o => !o.added_task_id).length,
+        auto_added_offers: 0,
+        auto_added_tasks: 0,
+        deleted_emails: 0,
+        skipped_bet_builder: 2,
+        skipped_non_sports: 5,
+        skipped_format: 0,
+        skipped_negative_ev: 0,
+        offers: visible,
+      };
+    }
+    const gmailOfferMatch = path.match(/^\/api\/gmail\/offers\/([^/]+)\/(.+)$/);
+    if (gmailOfferMatch && method === "POST") {
+      const msgId = decodeURIComponent(gmailOfferMatch[1]);
+      const action = gmailOfferMatch[2];
+      const offer = (data.gmailOffers || []).find(o => o.message_id === msgId);
+      if (!offer) throw new ApiError(404, "Email offer not found.");
+      if (action === "add-todo") {
+        const book = body?.book || offer.detected_book;
+        const created = handleApi("/api/tasks/batch", "POST", {
+          book,
+          title: offer.subject,
+          note: offer.snippet,
+          qualifying_count: offer.qualifying_count || 0,
+          qualifying_stake: offer.qualifying_stake,
+          qualifying_acca: offer.qualifying_format === "accumulator" ? offer.qualifying_acca : null,
+          free_count: offer.free_count || 0,
+          free_stake: offer.free_stake,
+          free_acca: offer.reward_format === "accumulator" ? offer.reward_acca : null,
+          plan: { free_stake_returned: Boolean(offer.free_stake_returned), filters: { min_back: offer.min_odds ?? null } },
+        });
+        offer.added_task_id = created[0]?.id || "added";
+        let email_deleted = false;
+        if (body?.delete_email) {
+          offer.dismissed = true;
+          email_deleted = true;
+        }
+        saveStore(store);
+        return { added: created.length, email_deleted, deleted_destination: email_deleted ? "[Gmail]/Bin" : null, remaining_in_email: 0 };
+      }
+      if (action === "delete-email") {
+        offer.dismissed = true;
+        saveStore(store);
+        return { ok: true, destination: "[Gmail]/Bin" };
+      }
+      if (action === "dismiss") {
+        offer.dismissed = true;
+        saveStore(store);
+        return null;
+      }
     }
 
-    // Data Export
+    // Data Export & Import (JSON + RFC-4180 CSV)
     if (path === "/api/data/export" && method === "GET") {
-      return { schema: "dockodds.export.v1", exported_at: new Date().toISOString(), ...activeData(), settings: store.settings.value };
+      return {
+        __raw: true,
+        contentType: "application/json; charset=utf-8",
+        filename: "dockodds-export-" + ukDateString(0) + ".json",
+        body: JSON.stringify(buildExportBundle(data), null, 2),
+      };
+    }
+    if (path === "/api/data/export/bets.csv" && method === "GET") {
+      return {
+        __raw: true,
+        contentType: "text/csv; charset=utf-8",
+        filename: "dockodds-bets-" + ukDateString(0) + ".csv",
+        body: buildBetsCsv(data),
+      };
+    }
+    if (path === "/api/data/import" && method === "POST") {
+      const mode = url.searchParams.get("mode") === "replace" ? "replace" : "merge";
+      const bundle = body || (rawBody ? JSON.parse(rawBody) : null);
+      if (!bundle || bundle.format !== "dockodds.export.v1" || !bundle.data) {
+        throw new ApiError(400, 'Unsupported export format. Expected format "dockodds.export.v1".');
+      }
+      const src = bundle.data;
+      const mergeById = (existing, incoming) => {
+        if (mode === "replace") return [...incoming];
+        const map = new Map(existing.map(r => [r.id, r]));
+        for (const r of incoming) map.set(r.id, r);
+        return [...map.values()];
+      };
+      const inBooks = Array.isArray(src.books) ? src.books : [];
+      const inTasks = Array.isArray(src.tasks) ? src.tasks : [];
+      const inClubs = Array.isArray(src.clubs) ? src.clubs : [];
+      const inBets = Array.isArray(src.bets) ? src.bets : [];
+      const inDeposits = Array.isArray(src.deposits) ? src.deposits : [];
+
+      if (mode === "replace") data.hasHistoricalSeed = false;
+      if (inBooks.length || mode === "replace") data.books = mergeById(data.books, inBooks);
+      if (inTasks.length || mode === "replace") data.tasks = mergeById(data.tasks, inTasks);
+      if (inClubs.length || mode === "replace") data.clubs = mergeById(data.clubs, inClubs);
+      if (inBets.length || mode === "replace") data.bets = mergeById(data.bets, inBets);
+      if (inDeposits.length || mode === "replace") data.deposits = mergeById(data.deposits, inDeposits);
+      if (src.exchange_balances && typeof src.exchange_balances === "object") {
+        data.exchangeBalances = { ...data.exchangeBalances, ...src.exchange_balances };
+      }
+      let settings_imported = false;
+      if (src.settings) {
+        if (src.settings.default) { store.settings.value = { ...store.settings.value, ...src.settings.default }; settings_imported = true; }
+        if (src.settings.maintenance) { store.maintenance.config = { ...store.maintenance.config, ...src.settings.maintenance }; settings_imported = true; }
+        if (src.settings.theme) { store.settings.theme = { ...defaultTheme(), ...src.settings.theme }; settings_imported = true; }
+        if (Array.isArray(src.settings.sports) && src.settings.sports.length) { store.settings.sports = src.settings.sports; settings_imported = true; }
+      }
+      saveStore(store);
+      return {
+        mode,
+        books: inBooks.length,
+        tasks: inTasks.length,
+        clubs: inClubs.length,
+        bets: inBets.length,
+        deposits: inDeposits.length,
+        settings_imported,
+        total_records: inBooks.length + inTasks.length + inClubs.length + inBets.length + inDeposits.length,
+      };
+    }
+    if (path === "/api/data/import/bets-csv" && method === "POST") {
+      const rows = parseCsv(rawBody || "");
+      if (rows.length < 2) throw new ApiError(400, "CSV file must contain a header row and at least one bet row.");
+      const headers = rows[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
+      const col = (...names) => headers.findIndex(h => names.includes(h));
+      const cId = col("id");
+      const cDate = col("date", "loggedat", "timestamp");
+      const cBook = col("bookmaker", "book", "bookie");
+      const cEvent = col("event", "match", "fixture");
+      const cSel = col("selection", "bet", "pick");
+      const cType = col("bettype", "type", "mode");
+      const cStake = col("stake");
+      const cBack = col("backodds", "back");
+      const cLay = col("layodds", "lay");
+      const cEx = col("exchange");
+      const cComm = col("commissionpct", "commission");
+      const cSr = col("stakereturned", "sr");
+      const cProfit = col("profit", "net", "pnl");
+      const cStatus = col("status");
+      const cGrp = col("offergroup");
+      const cLbl = col("offerlabel");
+
+      let imported = 0;
+      let updated = 0;
+      let created_books = 0;
+      for (const r of rows.slice(1)) {
+        const bookRaw = (cBook >= 0 ? r[cBook] : "").trim();
+        let bookId = "";
+        if (bookRaw) {
+          const norm = bookIdentity(bookRaw);
+          let found = data.books.find(b => b.id === norm || bookIdentity(b.value.name) === norm);
+          if (!found && norm) {
+            found = {
+              id: norm,
+              value: { name: bookRaw, feed: norm, category: "good", saved_category: "good", related_to: null, balance: null, free_bet_balance: null, balance_updated_at: null, daily_offer: null, welcome_offer: null },
+            };
+            data.books.push(found);
+            created_books += 1;
+          }
+          bookId = found?.id || norm;
+        }
+        const id = (cId >= 0 && r[cId]?.trim()) ? r[cId].trim() : nextId("csvbet");
+        const modeRaw = (cType >= 0 ? r[cType] : "").trim().toLowerCase();
+        const mode = modeRaw.includes("free") ? "freebet" : modeRaw.includes("boost") ? "boost" : modeRaw.includes("manual") ? "manual" : "qualifying";
+        const stake = cStake >= 0 ? Number(r[cStake].replace(/[£€$,\s+]/g, "")) : NaN;
+        const back = cBack >= 0 ? Number(r[cBack]) : NaN;
+        const lay = cLay >= 0 ? Number(r[cLay]) : NaN;
+        const comm = cComm >= 0 && r[cComm] !== "" ? Number(r[cComm].replace("%", "")) : store.settings.value.commission;
+        const sr = cSr >= 0 && /^(true|1|yes|sr)$/i.test(r[cSr].trim());
+        const profit = cProfit >= 0 && r[cProfit].trim() !== "" ? Number(r[cProfit].replace(/[£€$,\s+]/g, "")) : NaN;
+        const status = (cStatus >= 0 ? r[cStatus] : "").trim().toLowerCase();
+        const loggedAt = (cDate >= 0 && !Number.isNaN(Date.parse(r[cDate]))) ? new Date(r[cDate]).toISOString() : new Date().toISOString();
+        const prices = validOdds(back) && validOdds(lay) && validStake(stake)
+          ? { back, lay, stake, commission: validCommission(comm) ? comm : 2, mode, stake_returned: sr, boost_pct: 0 }
+          : null;
+        const settlement = status === "settled" || (Number.isFinite(profit) && status !== "open")
+          ? { date: loggedAt.slice(0, 10), net_pence: Number.isFinite(profit) ? pence(profit) : 0 }
+          : null;
+        const betRow = {
+          id,
+          value: {
+            book: bookId,
+            exchange: (cEx >= 0 && r[cEx]?.trim()) || store.settings.value.exchange,
+            event: (cEvent >= 0 && r[cEvent]?.trim()) || "Imported bet",
+            selection: (cSel >= 0 && r[cSel]?.trim()) || "Selection",
+            mode,
+            offer_group: (cGrp >= 0 && r[cGrp]?.trim()) || null,
+            offer_label: (cLbl >= 0 && r[cLbl]?.trim()) || null,
+            logged_at: loggedAt,
+            prices,
+            expected_pence: Number.isFinite(profit) ? pence(profit) : (prices ? calculateCore(prices).expected_pence : null),
+            settlement,
+            withdrawals: [],
+          },
+        };
+        const existingIdx = data.bets.findIndex(b => b.id === id);
+        if (existingIdx !== -1) { data.bets[existingIdx] = betRow; updated += 1; }
+        else { data.bets.unshift(betRow); imported += 1; }
+      }
+      saveStore(store);
+      return { imported, updated, created_books, total_rows: rows.length - 1 };
     }
 
     throw new ApiError(404, "Endpoint not implemented in browser demo: " + method + " " + path);
   }
 
   /* -------------------------------------------------------------------------
-   * Patch window.fetch in browser & mount subtle top demo banner
+   * Patch window.fetch in browser & mount subtle top demo banner (standalone)
    * ------------------------------------------------------------------------- */
 
   if (typeof window !== "undefined") {
@@ -2272,14 +3774,22 @@
       const url = typeof input === "string" ? input : input?.url || "";
       if (url.startsWith("/api/")) {
         const method = (init.method || "GET").toUpperCase();
+        const rawBody = typeof init.body === "string" ? init.body : null;
         let body = null;
-        if (init.body != null && typeof init.body === "string" && init.body.trim().startsWith("{")) {
-          try { body = JSON.parse(init.body); } catch { body = null; }
+        if (rawBody != null && rawBody.trim().startsWith("{")) {
+          try { body = JSON.parse(rawBody); } catch { body = null; }
         }
         try {
-          const result = handleApi(url, method, body);
+          const result = handleApi(url, method, body, rawBody);
           if (result === null) {
             return new Response(null, { status: 204 });
+          }
+          if (result && result.__raw) {
+            const headers = { "content-type": result.contentType };
+            if (result.filename) {
+              headers["content-disposition"] = 'attachment; filename="' + result.filename + '"';
+            }
+            return new Response(result.body, { status: 200, headers });
           }
           return new Response(JSON.stringify(result), {
             status: 200,
@@ -2330,13 +3840,11 @@
       });
       right.append(resetBtn);
 
-      if (!inFrame) {
-        const backLink = document.createElement("a");
-        backLink.href = "../";
-        backLink.textContent = "← Back to dockodds.co.uk";
-        backLink.style.cssText = "color:#c7f3df;text-decoration:none;font-weight:640;padding:.2rem .45rem;";
-        right.append(backLink);
-      }
+      const backLink = document.createElement("a");
+      backLink.href = "../";
+      backLink.textContent = "← Back to dockodds.co.uk";
+      backLink.style.cssText = "color:#c7f3df;text-decoration:none;font-weight:640;padding:.2rem .45rem;";
+      right.append(backLink);
 
       const deploy = document.createElement("a");
       deploy.href = "https://railway.com/deploy/kMG_79";
@@ -2350,12 +3858,10 @@
       document.body.prepend(bar);
     }
 
-    // Default to Odds Search if no hash was given (great first impression!)
     if (!window.location.hash) {
       window.location.hash = "#matches";
     }
 
-    // Listen for parent landing-page navigation messages (quick-jump toolbar)
     window.addEventListener("message", event => {
       if (event.origin !== window.location.origin) return;
       const msg = event.data;
@@ -2368,7 +3874,6 @@
       }
     });
 
-    // Notify parent frame whenever the active page changes so the toolbar URL bar stays in sync
     function notifyParentHash() {
       if (window.self !== window.top && window.parent) {
         try {
@@ -2378,17 +3883,23 @@
     }
     window.addEventListener("hashchange", notifyParentHash);
 
-    // Auto-select Coral & run initial saved-odds search on first load so Odds Search isn't blank
     let autoSeedDone = false;
+    let bootObserver = null;
     function autoSeedInitialMatches() {
       if (autoSeedDone) return;
       const ws = document.getElementById("workspace");
+      const matchesPage = document.getElementById("matches");
       const bookSel = document.getElementById("match-book");
       const compareBtn = document.getElementById("compare");
       if (!ws || ws.hidden || !bookSel || !compareBtn) return;
       if (bookSel.options.length <= 1) return;
-      autoSeedDone = true;
       notifyParentHash();
+      if (matchesPage && matchesPage.hidden) return;
+      autoSeedDone = true;
+      if (bootObserver) {
+        bootObserver.disconnect();
+        bootObserver = null;
+      }
       if (!bookSel.value && [...bookSel.options].some(o => o.value === "coral")) {
         bookSel.value = "coral";
         bookSel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -2400,7 +3911,11 @@
       }
     }
 
-    const bootObserver = new MutationObserver(autoSeedInitialMatches);
+    window.addEventListener("hashchange", () => {
+      window.setTimeout(autoSeedInitialMatches, 60);
+    });
+
+    bootObserver = new MutationObserver(autoSeedInitialMatches);
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", () => {
         mountDemoBanner();
@@ -2422,6 +3937,7 @@
       evaluateCalculator,
       handleApi,
       createDefaultStore,
+      parseCsv,
     };
   }
 })();

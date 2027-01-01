@@ -4,15 +4,45 @@ export function newRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const supportedCurrencies = new Set(["GBP", "EUR", "USD", "AUD", "CAD"]);
+const CURRENCY_SYMBOLS = {
+  GBP: "£",
+  EUR: "€",
+  USD: "$",
+  AUD: "A$",
+  CAD: "C$",
+};
+const supportedCurrencies = new Set(Object.keys(CURRENCY_SYMBOLS));
+let activeCurrency = "GBP";
 let currencyFmt = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 const ukTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" });
 const ukDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/London" });
 const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
+export function currencySymbol() {
+  return CURRENCY_SYMBOLS[activeCurrency] ?? "£";
+}
+
+export function syncCurrencyLabels(root = document) {
+  const sym = currencySymbol();
+  for (const el of root.querySelectorAll("[data-currency-label]")) {
+    el.textContent = el.dataset.currencyLabel.replaceAll("{sym}", sym);
+  }
+  for (const el of root.querySelectorAll("[data-currency-zero]")) {
+    el.textContent = money(0);
+  }
+  for (const el of root.querySelectorAll("[data-currency-placeholder]")) {
+    el.placeholder = el.dataset.currencyPlaceholder.replaceAll("{sym}", sym);
+  }
+  for (const btn of root.querySelectorAll("button.chip[data-stake]")) {
+    btn.textContent = sym + btn.dataset.stake;
+  }
+}
+
 export function setCurrency(code) {
   const clean = supportedCurrencies.has(code) ? code : "GBP";
+  activeCurrency = clean;
   currencyFmt = new Intl.NumberFormat("en-GB", { style: "currency", currency: clean });
+  if (typeof document !== "undefined") syncCurrencyLabels(document);
 }
 
 export const money = value => currencyFmt.format(value);
@@ -36,7 +66,9 @@ export const providerName = value => ({
 export const exchangeName = value => ({
   smarkets: "Smarkets", betfair_ex_uk: "Betfair Exchange", matchbook: "Matchbook",
 })[value] ?? "Betfair Exchange";
-export const modeName = value => ({ qualifying: "Qualifying", freebet: "Free bet", manual: "Manual" })[value];
+export const modeName = value => ({
+  qualifying: "Qualifying", freebet: "Free bet", boost: "Boosted", manual: "Manual",
+})[value];
 
 export function element(tag, text, className) {
   const item = document.createElement(tag);

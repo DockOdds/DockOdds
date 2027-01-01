@@ -5,16 +5,24 @@ import { setupDailyOffers } from "./daily.js";
 import { setupGmail } from "./gmail.js";
 import { setupLedger } from "./ledger.js";
 import { setupMatcher } from "./matches.js";
+import { setupOverall } from "./overall.js";
 import { setupSettings } from "./settings.js";
 import { setupSummaries } from "./summaries.js";
 import { setupTasks } from "./tasks.js";
 import { $, api, badge, dateTime, element, notice, providerName, run, setCountBadge, setCurrency, submit } from "./ui.js";
 
-const pages = ["summaries", "bookies", "matches", "calculators", "tasks", "daily", "clubs", "gmail", "history", "settings"];
+const pages = ["overall", "summaries", "bookies", "matches", "calculators", "tasks", "daily", "clubs", "gmail", "history", "settings"];
 let workspace;
 let access;
 const renderHistory = setupLedger(() => workspace);
 const renderSummaries = setupSummaries(() => workspace);
+const renderOverall = setupOverall({
+  onSwitchProfile: async (profileId, profileName, targetPage = "summaries") => {
+    const updated = await api("/api/profiles/select", "POST", { id: profileId });
+    location.hash = targetPage;
+    await applyProfileSwitch(updated, "Switched to " + profileName + ".");
+  },
+});
 
 async function switchExchange(exchange) {
   if (!workspace || workspace.settings.value.exchange === exchange) return;
@@ -534,6 +542,7 @@ async function reload({ resetMatcher = false } = {}) {
   setCurrency(settings.value.currency);
   applyTheme(settings.theme);
   renderProfiles(profiles);
+  $("nav-overall").hidden = (profiles?.items?.length ?? 0) < 2;
   renderApiUsage(settings);
   $("nav-gmail").hidden = !Boolean(settings.email_scanner?.enabled);
   const dailySummary = settings.daily_offers ?? { configured_count: 0, remaining_today: 0 };
@@ -661,6 +670,7 @@ async function showPage() {
       if (id === page) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+    if (page === "overall") await renderOverall();
     if (page === "bookies") await bookies.load();
     if (page === "calculators") calculatorsView.computeNow();
     if (page === "daily") await dailyView.load();
@@ -682,6 +692,11 @@ $("nav-api-toggle").addEventListener("click", () => setApiPaneOpen(!apiPaneOpen)
 $("api-pane-close").addEventListener("click", () => setApiPaneOpen(false));
 $("nav-user-toggle").addEventListener("click", () => setUserPaneOpen(!userPaneOpen));
 $("user-pane-close").addEventListener("click", () => setUserPaneOpen(false));
+$("user-pane-overall").addEventListener("click", () => {
+  setUserPaneOpen(false);
+  location.hash = "overall";
+  window.scrollTo(0, 0);
+});
 $("user-pane").addEventListener("click", event => event.stopPropagation());
 document.addEventListener("click", event => {
   if (!userPaneOpen) return;

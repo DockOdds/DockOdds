@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     books,
-    calculator::pence,
+    calculator::{Mode, boosted_odds, pence, valid_boost_pct},
     calculators::MoneyBackScope,
     football,
     ledger::Fixture,
@@ -46,6 +46,10 @@ pub struct Request {
     sport: Option<String>,
     league: Option<String>,
     stake: Option<f64>,
+    #[serde(default)]
+    mode: Option<Mode>,
+    #[serde(default)]
+    boost_pct: Option<f64>,
     #[serde(default)]
     money_back: Option<MoneyBackScope>,
     #[serde(flatten)]
@@ -98,6 +102,10 @@ pub(crate) struct RecordedAcca {
     comparison: Acca,
     stake_pence: i64,
     stake_returned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boost_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boosted_back: Option<f64>,
     mapped_exchange: Option<&'static str>,
 }
 
@@ -201,6 +209,17 @@ pub async fn list(State(app): State<Shared>, Json(input): Json<Request>) -> Resu
                 scope.settings.commission,
                 mb,
             )
+        } else if scope.mode == Mode::Boost
+            && let Some(boost_pct) = scope.boost_pct
+        {
+            combinations::best_boosted(
+                loaded.quotes,
+                &input.rules,
+                usize::from(limit),
+                scope.stake,
+                scope.settings.commission,
+                boost_pct,
+            )
         } else {
             combinations::closest(loaded.quotes, &input.rules, usize::from(limit))
         };
@@ -252,15 +271,37 @@ impl Request {
         let loaded = load_quotes(db, &scope, &scope.targets, &self.rules, Utc::now())?;
         let mut quotes = loaded.quotes;
         quotes.retain(|quote| picks.iter().any(|pick| pick.matches(quote)));
-        let (mut matches, _) = combinations::closest(quotes, &self.rules, 1);
+        let (mut matches, _) = if scope.mode == Mode::Boost
+            && let Some(boost_pct) = scope.boost_pct
+        {
+            combinations::best_boosted(
+                quotes,
+                &self.rules,
+                1,
+                scope.stake,
+                scope.settings.commission,
+                boost_pct,
+            )
+        } else {
+            combinations::closest(quotes, &self.rules, 1)
+        };
         let comparison = matches.pop().ok_or(Error(
             StatusCode::CONFLICT,
             "These legs or prices are no longer available. Search saved odds again.",
         ))?;
+        let boosted_back = if scope.mode == Mode::Boost {
+            scope
+                .boost_pct
+                .map(|pct| (boosted_odds(comparison.back(), pct) * 10_000.0).round() / 10_000.0)
+        } else {
+            None
+        };
         let recorded = RecordedAcca {
             comparison,
             stake_pence: pence(scope.stake),
             stake_returned: scope.stake_returned,
+            boost_pct: scope.boost_pct,
+            boosted_back,
             mapped_exchange: scope.mapped_exchange,
         };
         Ok((task, recorded))
@@ -290,6 +331,16 @@ impl Request {
         if let Some(mb) = self.money_back {
             mb.validate()?;
         }
+        if self.mode == Some(Mode::Boost) && self.task_id.is_none() && !self.boost_pct.is_some_and(valid_boost_pct) {
+            return Err(Error::bad(
+                "Enter a profit boost percentage above 0% and up to 1,000%.",
+            ));
+        }
+        if self.boost_pct.is_some_and(|pct| !valid_boost_pct(pct)) {
+            return Err(Error::bad(
+                "Enter a profit boost percentage above 0% and up to 1,000%.",
+            ));
+        }
         self.rules.validate()
     }
 
@@ -308,8 +359,9 @@ impl Request {
             next_3_days: true,
             task_id: self.task_id.clone(),
             stake: self.stake,
-            mode: None,
+            mode: self.mode,
             stake_returned: false,
+            boost_pct: self.boost_pct,
             money_back: None,
         };
         let (mut scope, details) = search_for_format(app, db, &input, Format::Accumulator)?;
@@ -326,6 +378,11 @@ impl Request {
                 || self
                     .stake
                     .is_some_and(|stake| pence(stake) != pence(scope.stake))
+                || (task.mode == Mode::Boost
+                    && self
+                        .boost_pct
+                        .zip(task.plan.boost_pct)
+                        .is_some_and(|(req, saved)| (req - saved).abs() > 1e-6))
             {
                 return Err(Error::bad(
                     "Keep the stake and acca requirements from the to-do.",

@@ -1,5 +1,5 @@
 import {
-  $, api, badge, button, dateTime, element, notice, number, run, setCountBadge, submit,
+  $, api, badge, button, dateTime, element, notice, number, run, setCountBadge, signedMoney, submit,
 } from "./ui.js";
 
 const kindMeta = {
@@ -126,7 +126,7 @@ export function setupDailyOffers({ reload, openAddTodo }) {
       mark_done: $("daily-bet-mark-done").checked,
     });
     if (res?.skipped_negative_ev) {
-      const evText = res.ev?.true_ev != null ? " (True EV £" + Number(res.ev.true_ev).toFixed(2) + ")" : "";
+      const evText = res.ev?.true_ev != null ? " (True EV " + signedMoney(Number(res.ev.true_ev)) + ")" : "";
       throw new Error("Skipped: negative True EV based on your historical rates" + evText + ".");
     }
     const name = activeItem.book_name;

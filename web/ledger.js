@@ -59,6 +59,9 @@ export function setupLedger(workspace) {
         badges.append(badge("+" + value.prices.boost_pct + "% → " + eff.toFixed(2), "good"));
       }
     }
+    if (value.hidden_from_overall) {
+      badges.append(badge("Hidden from Overall", "warn"));
+    }
     detail.append(badges);
     if (value.acca?.legs?.length) {
       const acca = value.acca;
@@ -83,6 +86,17 @@ export function setupLedger(workspace) {
     if (pence != null) {
       const amount = pence / 100;
       actions.append(element("strong", signedMoney(amount), amountClass(amount)));
+    }
+    const multiUser = (workspace()?.profiles?.items?.length ?? 0) > 1;
+    if (multiUser || value.hidden_from_overall) {
+      const nextHidden = !value.hidden_from_overall;
+      const visBtn = button(value.hidden_from_overall ? "Show in Overall" : "Hide", () => run(visBtn, "history-status", async () => {
+        await api(betPath(row.id) + "/visibility", "PUT", { hidden: nextHidden });
+        await load();
+        notice("history-status", nextHidden ? "Bet hidden from Overall." : "Bet visible in Overall.", "success");
+      }), "small");
+      visBtn.setAttribute("aria-pressed", String(Boolean(value.hidden_from_overall)));
+      actions.append(visBtn);
     }
     if (open) actions.append(button("Settle", () => showSettlement(row), "primary small"));
     item.append(actions);

@@ -260,7 +260,8 @@ function renderProfiles(profiles) {
 
     const renameBtn = element("button", renamingUserId === item.id ? "Cancel" : "Rename", "small");
     renameBtn.type = "button";
-    renameBtn.addEventListener("click", () => {
+    renameBtn.addEventListener("click", event => {
+      event.stopPropagation();
       renamingUserId = renamingUserId === item.id ? null : item.id;
       notice("user-pane-status");
       renderProfiles(workspace.profiles);
@@ -654,11 +655,15 @@ $("nav-api-toggle").addEventListener("click", () => setApiPaneOpen(!apiPaneOpen)
 $("api-pane-close").addEventListener("click", () => setApiPaneOpen(false));
 $("nav-user-toggle").addEventListener("click", () => setUserPaneOpen(!userPaneOpen));
 $("user-pane-close").addEventListener("click", () => setUserPaneOpen(false));
+$("user-pane").addEventListener("click", event => event.stopPropagation());
 document.addEventListener("click", event => {
   if (!userPaneOpen) return;
   const pane = $("user-pane");
   const menu = $("nav-user-menu");
-  if (!pane.contains(event.target) && !menu.contains(event.target)) {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  const inside = path.includes(pane) || path.includes(menu)
+    || pane.contains(event.target) || menu.contains(event.target);
+  if (!inside) {
     setUserPaneOpen(false);
   }
 });

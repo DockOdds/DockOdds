@@ -1,7 +1,8 @@
 import { accaRules } from "./accas.js";
 import {
-  $, api, badge, bookName, button, dueBadge, element, goodBookOptions, modeName, money,
-  newRequestId, notice, number, options, run, setCountBadge, signedMoney, submit, todoTitleWithBook,
+  $, api, badge, bookName, button, currencySymbol, dueBadge, element, goodBookOptions, modeName,
+  money, newRequestId, notice, number, options, run, setCountBadge, signedMoney, submit,
+  todoTitleWithBook,
 } from "./ui.js";
 
 export function setupTasks({ open, reload }) {
@@ -297,7 +298,7 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
   stakeInput.min = "0.01";
   stakeInput.max = "10000";
   stakeInput.step = "0.01";
-  stakeInput.placeholder = "Stake (£)";
+  stakeInput.placeholder = "Stake (" + currencySymbol() + ")";
   stakeInput.setAttribute("aria-label", "Stake amount for " + task.title);
   stakeInput.value = task.stake != null ? String(task.stake) : "";
 
@@ -309,11 +310,13 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
   }, "small");
 
   const presets = element("div", null, "presets");
+  const sym = currencySymbol();
   for (const amount of [1, 2, 5, 10, 20, 25]) {
-    const chip = button("£" + amount, () => {
+    const chip = button(sym + amount, () => {
       stakeInput.value = String(amount);
       stakeInput.focus();
     }, "chip");
+    chip.dataset.stake = String(amount);
     presets.append(chip);
   }
 
@@ -336,7 +339,7 @@ function taskRow(row, workspace, offerEv, open, reload, inGroup = false) {
       if (raw !== "") {
         const parsed = Number(raw);
         if (!Number.isFinite(parsed) || parsed < 0.01 || parsed > 10000) {
-          throw new Error("Enter a positive stake between £0.01 and £10,000, or leave blank.");
+          throw new Error("Enter a positive stake between " + money(0.01) + " and " + money(10000) + ", or leave blank.");
         }
         stake = parsed;
       }

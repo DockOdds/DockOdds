@@ -112,7 +112,7 @@ function renderFundedBalances(deposits, directory) {
   const list = $("summary-funded-bookies");
   if (!list) return;
   if (!funded.length) {
-    list.replaceChildren(element("li", "No bookmakers or exchanges currently have a recorded balance above £0.00.", "empty-row"));
+    list.replaceChildren(element("li", "No bookmakers or exchanges currently have a recorded balance above " + money(0) + ".", "empty-row"));
     return;
   }
 

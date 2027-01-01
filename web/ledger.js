@@ -1,7 +1,7 @@
 import { appendLegs } from "./accas.js";
 import {
-  $, accountName, amountClass, api, badge, bookName, button, dateTime, element, modeName,
-  money, notice, number, run, setCountBadge, signedMoney, submit,
+  $, accountName, amountClass, api, badge, bookName, button, currencySymbol, dateTime, element,
+  modeName, money, notice, number, run, setCountBadge, signedMoney, submit,
 } from "./ui.js";
 
 export function setupLedger(workspace) {
@@ -89,8 +89,9 @@ export function setupLedger(workspace) {
     $("settlement-event").textContent = [bet.event, bet.selection].filter(Boolean).join(" · ");
     $("settlement-book-label").hidden = !bet.book;
     $("settlement-exchange-label").hidden = !bet.exchange;
-    $("settlement-book-caption").textContent = "Withdraw from " + bookName(workspace(), bet.book) + " (£)";
-    $("settlement-exchange-caption").textContent = "Withdraw from " + accountName(workspace(), "exchange", bet.exchange) + " (£)";
+    const sym = currencySymbol();
+    $("settlement-book-caption").textContent = "Withdraw from " + bookName(workspace(), bet.book) + " (" + sym + ")";
+    $("settlement-exchange-caption").textContent = "Withdraw from " + accountName(workspace(), "exchange", bet.exchange) + " (" + sym + ")";
     $("settlement-summary").hidden = true;
     $("settlement-quick").hidden = true;
     notice("settlement-status");
